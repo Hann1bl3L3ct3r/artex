@@ -512,7 +512,16 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 		case "root_domain":
 			id, err = as.UpsertRootDomain(db.UpsertRootDomainReq{Domain: a.Domain, ICP: a.ICP, TaskID: req.TaskID})
 		case "ip":
+			// Host-level credentials (a local administrator, a domain account):
+			// validated before the host is written, merged in after.
+			a.Auth, err = db.NormalizeAuth(a.Auth, db.AuthSourceOperator, false)
+			if err != nil {
+				break
+			}
 			id, err = as.UpsertIP(db.UpsertIPReq{IP: a.IP, BoundDomains: a.BoundDomains, OpenPorts: a.OpenPorts, TaskID: req.TaskID})
+			if err == nil {
+				err = as.AppendAssetAuth(id, a.Auth)
+			}
 		case "subdomain":
 			id, err = as.UpsertSubdomain(db.UpsertSubdomainReq{Domain: a.Domain, RecordType: a.RecordType, RecordValue: a.RecordValue, ICP: a.ICP, TaskID: req.TaskID})
 		case "app":

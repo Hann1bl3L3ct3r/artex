@@ -148,22 +148,29 @@ func setAuthField(entry map[string]any, key, value string) {
 	entry[key] = value
 }
 
-// authMergeSQL is the value assigned to assets.auth when an upsert meets an
-// existing row. Two entries are the same credential when type, username,
-// password and token all match. The stored entry wins, so a credential an agent
-// reports again is neither duplicated nor relabelled, and stored order is kept.
-const authMergeSQL = `(
+// authMergeExpr is the SQL value of assets.auth after merging the incoming
+// jsonb[] expression into the stored entries. Two entries are the same
+// credential when type, username, password and token all match. The stored
+// entry wins, so a credential reported again is neither duplicated nor
+// relabelled, and stored order is kept.
+func authMergeExpr(incoming string) string {
+	return `(
         SELECT COALESCE(array_agg(merged.elem ORDER BY merged.ord), '{}'::jsonb[])
         FROM (
             SELECT DISTINCT ON (
                 lower(COALESCE(u.elem->>'type','')), COALESCE(u.elem->>'username',''),
                 COALESCE(u.elem->>'password',''), COALESCE(u.elem->>'token','')
             ) u.elem, u.ord
-            FROM unnest(assets.auth || EXCLUDED.auth) WITH ORDINALITY AS u(elem, ord)
+            FROM unnest(assets.auth || ` + incoming + `) WITH ORDINALITY AS u(elem, ord)
             ORDER BY lower(COALESCE(u.elem->>'type','')), COALESCE(u.elem->>'username',''),
                      COALESCE(u.elem->>'password',''), COALESCE(u.elem->>'token',''), u.ord
         ) merged
     )`
+}
+
+// authMergeSQL is the merge used by the service upserts, where the incoming
+// entries are the row that met the conflict.
+var authMergeSQL = authMergeExpr("EXCLUDED.auth")
 
 // SetAssetAuth replaces the credentials stored on a service or ip asset. Callers
 // pass entries through NormalizeAuth first. An empty list clears them.
@@ -178,6 +185,32 @@ func (s *AssetStore) SetAssetAuth(id int64, items []map[string]any) error {
 	if err != nil {
 		return err
 	}
+	return s.authWriteResult(res, id)
+}
+
+// AppendAssetAuth merges credentials into the ones stored on a service or ip
+// asset, with the same rule as the service upserts. It is how a credential is
+// attached to a host, whose upsert carries no credentials of its own.
+func (s *AssetStore) AppendAssetAuth(id int64, items []map[string]any) error {
+	if len(items) == 0 {
+		return nil
+	}
+	authJSON, err := marshalJSONBArray(items)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.Exec(
+		`UPDATE assets SET auth = `+authMergeExpr("$1::jsonb[]")+` WHERE id = $2 AND type IN ('service','ip')`,
+		authJSON, id)
+	if err != nil {
+		return err
+	}
+	return s.authWriteResult(res, id)
+}
+
+// authWriteResult turns "no row updated" into the reason: the asset is missing,
+// or it is of a type that carries no credentials.
+func (s *AssetStore) authWriteResult(res sql.Result, id int64) error {
 	if n, _ := res.RowsAffected(); n > 0 {
 		return nil
 	}

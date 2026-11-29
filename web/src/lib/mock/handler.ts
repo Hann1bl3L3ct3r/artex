@@ -493,7 +493,11 @@ function mockAssetCounts(taskID?: string | null): Record<string, number> {
 }
 
 function mockAssetMatchesDSL(asset: Asset, dsl: string): boolean {
+  // has_auth is the one field the demo evaluates for real: the Credentials tab is built on it.
+  const hasAuth = /\bhas_auth==?(true|false)\b/i.exec(dsl);
+  if (hasAuth && (hasAuth[1].toLowerCase() === "true") !== (asset.auth ?? []).length > 0) return false;
   const query = dsl
+    .replaceAll(/\bhas_auth==?(?:true|false)\b/gi, " ")
     .replaceAll(/[()"]/g, " ")
     .replaceAll(/\b(?:AND|OR)\b/gi, " ")
     .replaceAll(/\b[a-z_][a-z0-9_]*(?:==|!=|>=|<=|=|>|<)/gi, " ")
@@ -1891,6 +1895,44 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const offset = Number(q.get("offset") ?? 0);
     const page = list.slice(offset, offset + limit).map((asset) => (taskID ? mockAssetForTask(taskID, asset) : asset));
     return { count: page.length, total: list.length, assets: page };
+  }
+  if (path === "/assets" && m === "POST") {
+    const results: { index: number; id: number; type: string }[] = [];
+    const inputs = Array.isArray(b.assets) ? (b.assets as Record<string, unknown>[]) : [];
+    inputs.forEach((input, index) => {
+      const type = input.type === "ip" ? "ip" : "service";
+      const url = typeof input.url === "string" ? input.url : undefined;
+      const ip = typeof input.ip === "string" ? input.ip : undefined;
+      const domain = typeof input.domain === "string" ? input.domain : undefined;
+      const port = typeof input.port === "number" ? input.port : undefined;
+      const serviceName = typeof input.service_name === "string" ? input.service_name : undefined;
+      let asset = mockAssets.find(
+        (item) =>
+          item.type === type &&
+          (type === "ip"
+            ? item.ip === ip
+            : url
+              ? item.url === url
+              : item.ip === ip && item.domain === domain && item.port === port && item.service_name === serviceName),
+      );
+      if (!asset) {
+        asset = {
+          id: mockAssets.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+          type,
+          task_ids: [],
+          last_seen: new Date().toISOString(),
+          ...(url ? { url, service_type: "http", domain: new URL(url).hostname } : {}),
+          ...(type === "service" && !url ? { service_type: "other", service_name: serviceName, port } : {}),
+          ...(ip ? { ip } : {}),
+          ...(domain ? { domain } : {}),
+        };
+        mockAssets.push(asset);
+      }
+      const entries = Array.isArray(input.auth) ? (input.auth as Record<string, unknown>[]) : [];
+      asset.auth = [...(asset.auth ?? []), ...entries.map((entry) => ({ ...entry, source: "operator" }))];
+      results.push({ index, id: asset.id, type });
+    });
+    return { results, errors: [] };
   }
   if (seg[0] === "assets" && seg[2] === "auth" && m === "PUT") {
     const asset = mockAssets.find((item) => item.id === Number(seg[1]));

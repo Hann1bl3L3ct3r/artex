@@ -262,3 +262,106 @@ func TestDSLHasAuth(t *testing.T) {
 		t.Error("has_auth must reject operators other than = and ==")
 	}
 }
+
+// A credential the operator enters for a target that no task has recorded is not
+// read by an isolated task. It reaches the task once the task records the same
+// target, or at once when the task shares global assets.
+func TestOperatorCredentialVisibilityFollowsTaskAssets(t *testing.T) {
+	d, av2, _ := testSetup(t)
+	defer d.Close()
+	defer d.Exec(`DELETE FROM assets WHERE ip = '10.61.7.50'`)
+
+	operator := []map[string]any{{"type": "password", "username": "tester", "password": "s3cret", "source": AuthSourceOperator}}
+	id, err := av2.UpsertOtherService(UpsertOtherServiceReq{IP: "10.61.7.50", Port: 22, ServiceName: "ssh", Auth: operator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := d.CreateTask("credential visibility", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteTask(task.ID)
+
+	sees := func() bool {
+		t.Helper()
+		assets, err := av2.QueryDSLInScope("ip==10.61.7.50 AND has_auth==true", "service", task.ID, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(assets) == 1 && assets[0].ID == id && len(assets[0].Auth) == 1
+	}
+	if sees() {
+		t.Fatal("an isolated task read a credential on an asset it never recorded")
+	}
+
+	on, off := true, false
+	if _, err := d.UpdateTask(task.ID, TaskPatch{ShareGlobalAssets: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if !sees() {
+		t.Fatal("a task sharing global assets should read the credential")
+	}
+	if _, err := d.UpdateTask(task.ID, TaskPatch{ShareGlobalAssets: &off}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The task finds the same service; the stored operator entry comes with it.
+	if _, err := av2.UpsertOtherService(UpsertOtherServiceReq{IP: "10.61.7.50", Port: 22, ServiceName: "ssh", TaskID: task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if !sees() {
+		t.Fatal("the task recorded the target but does not read its credential")
+	}
+	if got := assetAuth(t, av2, id); len(got) != 1 || got[0]["source"] != AuthSourceOperator {
+		t.Fatalf("operator entry changed when the task recorded the target: %v", got)
+	}
+}
+
+// A host has no credentials in its own upsert; they are merged in afterwards
+// with the same rule as a service.
+func TestAppendAssetAuth(t *testing.T) {
+	d, av2, _ := testSetup(t)
+	defer d.Close()
+	defer d.Exec(`DELETE FROM assets WHERE ip = '10.61.7.40' OR domain = 'appendauth.example.org' OR root_domain = 'appendauth.example.org'`)
+
+	host, err := av2.UpsertIP(UpsertIPReq{IP: "10.61.7.40"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := NormalizeAuth([]map[string]any{{"username": "administrator", "password": "Local-Admin-1"}}, AuthSourceOperator, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := av2.AppendAssetAuth(host, first); err != nil {
+		t.Fatal(err)
+	}
+	second, err := NormalizeAuth([]map[string]any{
+		{"username": "administrator", "password": "Local-Admin-1", "description": "same credential again"},
+		{"type": "hash", "username": "administrator", "token": "nt-hash"},
+	}, AuthSourceAgent, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := av2.AppendAssetAuth(host, second); err != nil {
+		t.Fatal(err)
+	}
+	got := assetAuth(t, av2, host)
+	if len(got) != 2 || got[0]["source"] != AuthSourceOperator || got[1]["type"] != "hash" {
+		t.Fatalf("host credentials not merged: %v", got)
+	}
+
+	// Nothing to append is not a write.
+	if err := av2.AppendAssetAuth(-1, nil); err != nil {
+		t.Errorf("empty append: %v", err)
+	}
+	if err := av2.AppendAssetAuth(-1, first); !errors.Is(err, ErrAssetNotFound) {
+		t.Errorf("missing asset: err=%v want ErrAssetNotFound", err)
+	}
+	root, err := av2.UpsertRootDomain(UpsertRootDomainReq{Domain: "appendauth.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := av2.AppendAssetAuth(root, first); !errors.Is(err, ErrAssetAuthUnsupported) {
+		t.Errorf("root domain: err=%v want ErrAssetAuthUnsupported", err)
+	}
+}
