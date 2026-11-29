@@ -14,6 +14,7 @@ import type {
   AgentTrigger,
   ArchiveBatchItem,
   Asset,
+  AssetAuthEntry,
   AssetInterceptRule,
   AssetInterceptRuleInput,
   Audit,
@@ -780,6 +781,9 @@ export const api = {
     get<Record<string, number>>(`/assets/counts${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`),
   deleteAssets: (ids: number[]) =>
     http<{ deleted: number }>("/assets", { method: "DELETE", body: JSON.stringify({ ids }) }),
+  // Replaces the credentials stored on one service or ip asset; an empty list clears them.
+  setAssetAuth: (id: number, auth: AssetAuthEntry[]) =>
+    http<{ auth: AssetAuthEntry[] }>(`/assets/${id}/auth`, { method: "PUT", body: JSON.stringify({ auth }) }),
   // task-scoped view of the same endpoint — server-side paginated like `assets`
   taskAssets: (taskId: string, type = "", limit = 50, offset = 0) =>
     get<{ count: number; total: number; assets: Asset[] }>(

@@ -251,6 +251,20 @@ export interface TaskAssetView {
   items: TaskAssetItem[];
 }
 
+// One credential stored on a service or ip asset. `source` is set by the server:
+// "operator" for entries added in the console, "agent" for ones found in testing.
+// Rows recorded before the format was fixed may carry other fields.
+export interface AssetAuthEntry {
+  type?: string;
+  username?: string;
+  password?: string;
+  token?: string;
+  description?: string;
+  status?: string;
+  source?: string;
+  [key: string]: unknown;
+}
+
 // ---- New unified asset model (new backend) ----
 export type NewAssetType = "root_domain" | "ip" | "subdomain" | "app" | "service" | "endpoint";
 
@@ -282,7 +296,7 @@ export interface Asset {
   content_length?: number;
   page_title?: string;
   technologies?: string[];
-  auth?: Record<string, unknown>[];
+  auth?: AssetAuthEntry[];
   method?: string;
   params?: Record<string, unknown>[];
   extra?: Record<string, unknown>;

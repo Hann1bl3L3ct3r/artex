@@ -65,7 +65,7 @@ func isKnownField(f string) bool {
 	_, s := knownStringFields[f]
 	_, a := knownArrayFields[f]
 	_, n := knownNumericFields[f]
-	return s || a || n || f == "company_id" || f == "task_id"
+	return s || a || n || f == "company_id" || f == "task_id" || f == "has_auth"
 }
 
 // ── tokeniser ────────────────────────────────────────────────────────────────
@@ -329,6 +329,20 @@ func (b *whereBuilder) buildLeaf(e Expr) (string, error) {
 			return "", fmt.Errorf("company_id requires an integer value: %s", e.Value)
 		}
 		return "company_id = " + b.next(n), nil
+	}
+
+	// has_auth: whether the asset carries any credential entry
+	if f == "has_auth" {
+		if e.Op != "=" && e.Op != "==" {
+			return "", fmt.Errorf("field has_auth does not support operator %s", e.Op)
+		}
+		switch strings.ToLower(e.Value) {
+		case "true", "1", "yes":
+			return "cardinality(auth) > 0", nil
+		case "false", "0", "no":
+			return "cardinality(auth) = 0", nil
+		}
+		return "", fmt.Errorf("has_auth requires true or false: %s", e.Value)
 	}
 
 	// numeric fields

@@ -183,9 +183,25 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 						"description": "List of fingerprints / tech stack, e.g. [\"Nginx\",\"Vue\",\"Bootstrap\"] (optional)",
 					},
 					"auth": map[string]any{
-						"type":        "array",
-						"description": "List of discovered credentials; each entry has fields such as type/username/password (optional; appended, not overwritten)",
-						"items":       map[string]any{"type": "object"},
+						"type": "array",
+						"description": "Credentials you found that work on, or belong to, this service (optional, type service only). Record every credential here, in these fields, and nowhere else in a different shape. " +
+							"Appended to what is stored; a credential already stored is not duplicated.",
+						"items": obj(map[string]any{
+							"type": map[string]any{
+								"type":        "string",
+								"enum":        db.AuthTypes,
+								"description": "What the secret is. password: an account password; token: a bearer/session/JWT token; api_key; cookie; ssh_key: a private key; hash: e.g. an NT hash; other.",
+							},
+							"username":    str("Account name, including any domain or realm (alice@corp.example). Leave out for a bare token or key."),
+							"password":    str("The password (type password)."),
+							"token":       str("Any secret that is not a password: token, API key, cookie value, private key, hash."),
+							"description": str("Where you found it and what it gives access to, in one sentence."),
+							"status": map[string]any{
+								"type":        "string",
+								"enum":        db.AuthStatuses,
+								"description": "valid = you logged in with it in this run; invalid = you tried and it was rejected; unverified = not tried (default).",
+							},
+						}),
 					},
 					// service (other, non-HTTP)
 					"service_name": str("Service name, e.g. ssh/mysql/redis (required for a non-HTTP service)"),
@@ -309,6 +325,12 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					})
 
 				case "service":
+					// The source of a credential is set here, never taken from the model:
+					// an agent cannot record an entry as operator-supplied.
+					item.Auth, err = db.NormalizeAuth(item.Auth, db.AuthSourceAgent, true)
+					if err != nil {
+						break
+					}
 					// distinguish HTTP vs other by presence of url
 					if item.URL != "" {
 						// agent may send "ip" or "service_ip" for the enrichment IP; accept both
@@ -600,9 +622,10 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 	return readTool(
 		"list_assets",
 		"Query the asset store: search with a DSL expression, or fetch directly by id/ids; pagination is supported. By default returns only the assets of this task and directly linked tasks; once the user enables \"Share global assets\", global assets can be queried.\n"+
+			"Credentials: service and ip assets carry an auth array. Entries with source=operator were supplied for this test; entries with source=agent were found during testing. Use them where they apply: on the asset they are stored on, or on another target inside the test scope. Find them with has_auth==true.\n"+
 			"DSL: field=value fuzzy (ILIKE) | field==value exact | field!=value exclude | numeric fields support > >= < <= | bare word = full-text fuzzy; combine with AND/OR (AND binds tighter), parentheses may be used for grouping. The asset type goes in the separate type parameter, not in the DSL.\n"+
 			"When id/ids is not passed, dsl must be non-empty (an unconditional full query is not allowed).\n"+
-			"Available fields: domain (root/sub/service domain), root_domain, ip, url, page_title, icp, service_name, app_name, method (e.g. GET/POST), service_type (http|other), record_type (e.g. A/CNAME), technology (array; = fuzzy, == exact), port/status_code/company_id (integers).\n"+
+			"Available fields: domain (root/sub/service domain), root_domain, ip, url, page_title, icp, service_name, app_name, method (e.g. GET/POST), service_type (http|other), record_type (e.g. A/CNAME), technology (array; = fuzzy, == exact), port/status_code/company_id (integers), has_auth (true|false: whether the asset has credentials).\n"+
 			"Examples: status_code>=400 AND technology=shiro ; (port==80 OR port==443) AND technology=nginx",
 		obj(map[string]any{
 			"dsl":    str(`DSL query expression (see the tool description for syntax/fields). Must be non-empty when id/ids is not passed.`),

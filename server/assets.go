@@ -518,6 +518,11 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 		case "app":
 			id, err = as.UpsertApp(db.UpsertAppReq{Name: a.AppName, BundleID: a.BundleID, Category: a.Category, Description: a.Description, ICP: a.AppICP, TaskID: req.TaskID})
 		case "service":
+			// The API is the operator's path: entries are stamped as operator-supplied.
+			a.Auth, err = db.NormalizeAuth(a.Auth, db.AuthSourceOperator, false)
+			if err != nil {
+				break
+			}
 			if a.URL != "" {
 				svcIP := a.ServiceIP
 				if svcIP == "" {
@@ -547,4 +552,47 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 		results = append(results, result{Index: i, ID: id, Type: a.Type})
 	}
 	writeJSON(w, 200, map[string]any{"results": results, "errors": errs})
+}
+
+// =====================================================================
+// PUT /api/assets/{id}/auth
+// =====================================================================
+
+// setAssetAuth replaces the credentials stored on one service or ip asset. It is
+// the console's edit path: the body carries the full list, so removing an entry
+// is sending the list without it. Entries without a source are stamped as
+// operator-supplied; an entry an agent recorded keeps its source when edited.
+func (s *Server) setAssetAuth(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid id")
+		return
+	}
+	var req struct {
+		Auth []map[string]any `json:"auth"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	items, err := db.NormalizeAuth(req.Auth, db.AuthSourceOperator, false)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	switch err := as.SetAssetAuth(id, items); {
+	case errors.Is(err, db.ErrAssetNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, db.ErrAssetAuthUnsupported):
+		writeErr(w, 400, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, map[string]any{"auth": items})
+	}
 }

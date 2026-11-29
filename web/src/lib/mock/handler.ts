@@ -1892,6 +1892,13 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const page = list.slice(offset, offset + limit).map((asset) => (taskID ? mockAssetForTask(taskID, asset) : asset));
     return { count: page.length, total: list.length, assets: page };
   }
+  if (seg[0] === "assets" && seg[2] === "auth" && m === "PUT") {
+    const asset = mockAssets.find((item) => item.id === Number(seg[1]));
+    if (!asset) throw new Error("asset not found");
+    const entries = Array.isArray(b.auth) ? (b.auth as Record<string, unknown>[]) : [];
+    asset.auth = entries.map((entry) => ({ ...entry, source: entry.source === "agent" ? "agent" : "operator" }));
+    return { auth: asset.auth };
+  }
   if (path === "/assets" && m === "DELETE") {
     const ids = new Set(Array.isArray(b.ids) ? b.ids.map(Number) : []);
     let deleted = 0;

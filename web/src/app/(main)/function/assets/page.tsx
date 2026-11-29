@@ -8,7 +8,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   GlobeIcon,
-  KeyRoundIcon,
   LayoutTemplateIcon,
   LinkIcon,
   type LucideIcon,
@@ -19,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { AssetAuthDialog } from "@/components/asset-auth-dialog";
 import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { IntelligencePanel } from "@/components/intelligence-panel";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
@@ -541,7 +541,7 @@ function AssetsContent() {
         <TabsContent value="ip" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "IP", ui("screen.ace9cc9aa062fe"), ui("screen.dd799f925f944f"), ui("screen.b4de56b75bf521"), ""]}
+            cols={["", "IP", ui("screen.ace9cc9aa062fe"), ui("screen.dd799f925f944f"), ui("screen.b4de56b75bf521"), "Credentials", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -567,6 +567,9 @@ function AssetsContent() {
                     items={(a.open_ports ?? []).map((p) => (p.service ? `${p.port}/${p.service}` : String(p.port)))}
                     mono
                   />
+                </TableCell>
+                <TableCell>
+                  <AssetAuthDialog asset={a} onSaved={refresh} />
                 </TableCell>
                 <TableCell className="w-8 pl-0">
                   <Button
@@ -693,7 +696,7 @@ function AssetsContent() {
               ui("screen.06f7d73412128f"),
               ui("screen.c3405f8c7d9d39"),
               ui("screen.0d6a14a9ab254e"),
-              ui("screen.d2d648bd1c94b7"),
+              "Credentials",
               "",
             ]}
             loaded={loaded}
@@ -755,20 +758,7 @@ function AssetsContent() {
                     <Chips items={a.technologies ?? []} />
                   </TableCell>
                   <TableCell>
-                    {(a.auth ?? []).length === 0 ? (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    ) : (
-                      (a.auth ?? []).map((authItem, i) => {
-                        const item = authItem as Record<string, string>;
-                        const label = item.type || item.username || ui("screen.d2d648bd1c94b7");
-                        return (
-                          <span key={i} className="inline-flex items-center gap-1 text-[11px]">
-                            <KeyRoundIcon className="size-3 text-muted-foreground" />
-                            <span className="font-mono">{label}</span>
-                          </span>
-                        );
-                      })
-                    )}
+                    <AssetAuthDialog asset={a} onSaved={refresh} />
                   </TableCell>
                   <TableCell className="w-8 pl-0">
                     <Button
