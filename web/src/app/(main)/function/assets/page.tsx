@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { AddCredentialDialog, AssetAuthDialog, assetLabel } from "@/components/asset-auth-dialog";
+import { AddCredentialDialog, AssetAuthDialog, assetLabel, CompanyAuthDialog } from "@/components/asset-auth-dialog";
 import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { IntelligencePanel } from "@/components/intelligence-panel";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
@@ -348,7 +348,12 @@ function AssetsContent() {
 
   const companyName = (id?: number) => (id ? (companyById.get(id) ?? "") : "");
 
-  const tabCounts: Record<string, number> = { ...counts, company: companies.length, credential: credentialCount };
+  const companiesWithCredentials = companies.filter((c) => (c.auth?.length ?? 0) > 0);
+  const tabCounts: Record<string, number> = {
+    ...counts,
+    company: companies.length,
+    credential: credentialCount + companiesWithCredentials.length,
+  };
   const totalAssets = Object.values(counts).reduce((a, b) => a + b, 0);
 
   // rows are already the current server-side page.
@@ -427,8 +432,9 @@ function AssetsContent() {
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> {ui("screen.aee88743413144")}
           </Button>
           <AddCredentialDialog
-            onSaved={() => {
-              setTab("credential");
+            companies={companies}
+            onSaved={(kind) => {
+              setTab(kind === "company" ? "company" : "credential");
               refresh();
             }}
           />
@@ -459,6 +465,7 @@ function AssetsContent() {
                     <TableHead>{ui("screen.409d0719010a46")}</TableHead>
                     <TableHead className="w-24 text-right">{ui("screen.ae4728f0882849")}</TableHead>
                     <TableHead>{ui("screen.c3f497207f2e9c")}</TableHead>
+                    <TableHead>Credentials</TableHead>
                     <TableHead className="w-36 text-right">{ui("screen.ed31fbb483ee1b")}</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -485,6 +492,9 @@ function AssetsContent() {
                           <span className="text-xs text-muted-foreground">{ui("screen.8d66a21a659363")}</span>
                         )}
                       </TableCell>
+                      <TableCell>
+                        <CompanyAuthDialog company={c} onSaved={refresh} />
+                      </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <EditScopeDialog company={c} onSaved={refresh} />
@@ -507,7 +517,7 @@ function AssetsContent() {
                   ))}
                   {companies.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
                         {ui("screen.1b38865e529a92")}
                       </TableCell>
                     </TableRow>
@@ -565,7 +575,15 @@ function AssetsContent() {
         <TabsContent value="ip" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "IP", ui("screen.ace9cc9aa062fe"), ui("screen.dd799f925f944f"), ui("screen.b4de56b75bf521"), "Credentials", ""]}
+            cols={[
+              "",
+              "IP",
+              ui("screen.ace9cc9aa062fe"),
+              ui("screen.dd799f925f944f"),
+              ui("screen.b4de56b75bf521"),
+              "Credentials",
+              "",
+            ]}
             loaded={loaded}
             total={total}
             page={page}
@@ -855,6 +873,34 @@ function AssetsContent() {
         {/* Credentials */}
         <TabsContent value="credential" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
+          {/* Credentials given for a whole engagement live on the company, not on an asset. */}
+          {companiesWithCredentials.length > 0 && (
+            <Card className="max-h-56 shrink-0 overflow-auto py-0">
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-card">
+                  <TableRow>
+                    <TableHead>Company (whole engagement)</TableHead>
+                    <TableHead>Credentials</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {companiesWithCredentials.map((c) => (
+                    <TableRow key={c.id}>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <CompanyAvatar name={c.name} logo={c.logo} />
+                          <span className="font-medium">{c.name}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <CompanyAuthDialog company={c} onSaved={refresh} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          )}
           <AssetCard
             cols={["Used on", "Kind", "Company", "Credentials"]}
             loaded={loaded}
@@ -863,7 +909,7 @@ function AssetsContent() {
             size={size}
             onSize={setSize}
             onPage={setPage}
-            emptyText='No credentials yet. Click "Add credential" in the top right; agents add the ones they find here too.'
+            emptyText='No credentials on a target yet. Click "Add credential" in the top right; agents add the ones they find here too.'
           >
             {slice(tabData("credential")).map((a) => (
               <TableRow key={a.id}>

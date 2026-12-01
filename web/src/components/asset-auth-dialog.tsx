@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { Asset, AssetAuthEntry } from "@/lib/types";
+import type { Asset, AssetAuthEntry, Company } from "@/lib/types";
 
 // Mirrors db.AuthTypes / db.AuthStatuses on the server.
 const AUTH_TYPES = ["password", "token", "api_key", "cookie", "ssh_key", "hash", "other"];
@@ -30,6 +30,8 @@ const NO_STATUS = "unverified";
 const SOURCE_LABEL: Record<string, string> = { agent: "found by agent", operator: "operator" };
 const PLAINTEXT_NOTE =
   "Stored in plaintext and shown to the agents of every task that has recorded this target, and of any task with Share global assets on. Agents send it to the model provider.";
+const COMPANY_NOTE =
+  "Credentials you were given for this engagement. Stored in plaintext and given to the agents of every task this company is linked to, from the start of the task. Agents send them to the model provider.";
 
 // Default ports of the services a credential is usually for; the port field is
 // filled from this when it is still empty.
@@ -205,20 +207,33 @@ interface Row {
 }
 
 /**
- * The credentials cell of a service or ip row, and the editor behind it.
- * Saving replaces the asset's whole list, so removing a row removes the entry.
+ * A credentials cell and the editor behind it. owner is the row that holds the
+ * list: a service or ip asset, or a company. Saving replaces the whole list, so
+ * removing a row removes the entry.
  */
-export function AssetAuthDialog({ asset, onSaved }: { asset: Asset; onSaved: () => void }) {
+function AuthListDialog({
+  owner,
+  label,
+  description,
+  save,
+  onSaved,
+}: {
+  owner: { auth?: AssetAuthEntry[] };
+  label: string;
+  description: string;
+  save: (auth: AssetAuthEntry[]) => Promise<unknown>;
+  onSaved: () => void;
+}) {
   const [open, setOpen] = React.useState(false);
   const [rows, setRows] = React.useState<Row[]>([]);
   const [busy, setBusy] = React.useState(false);
   const nextKey = React.useRef(0);
-  const stored = asset.auth ?? [];
+  const stored = owner.auth ?? [];
 
   React.useEffect(() => {
     if (!open) return;
-    setRows((asset.auth ?? []).map((entry) => ({ key: nextKey.current++, entry: { ...entry }, shown: false })));
-  }, [open, asset]);
+    setRows((owner.auth ?? []).map((entry) => ({ key: nextKey.current++, entry: { ...entry }, shown: false })));
+  }, [open, owner]);
 
   const update = (key: number, change: Partial<Row>) => {
     setRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...change } : row)));
@@ -231,10 +246,7 @@ export function AssetAuthDialog({ asset, onSaved }: { asset: Asset; onSaved: () 
   const submit = async () => {
     setBusy(true);
     try {
-      await api.setAssetAuth(
-        asset.id,
-        rows.map((row) => row.entry),
-      );
+      await save(rows.map((row) => row.entry));
       toast.success(rows.length === 0 ? "Credentials cleared" : `Saved ${rows.length} credentials`);
       setOpen(false);
       onSaved();
@@ -251,7 +263,7 @@ export function AssetAuthDialog({ asset, onSaved }: { asset: Asset; onSaved: () 
         <button
           type="button"
           className="flex max-w-56 flex-wrap items-center gap-x-2 gap-y-0.5 rounded px-1 py-0.5 text-left hover:bg-muted"
-          aria-label={`Edit credentials of ${assetLabel(asset)}`}
+          aria-label={`Edit credentials of ${label}`}
         >
           {stored.length === 0 ? (
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -271,8 +283,8 @@ export function AssetAuthDialog({ asset, onSaved }: { asset: Asset; onSaved: () 
       </DialogTrigger>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Credentials · {assetLabel(asset)}</DialogTitle>
-          <DialogDescription>{PLAINTEXT_NOTE} Agents add what they find here as well.</DialogDescription>
+          <DialogTitle>Credentials · {label}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
         <div className="flex max-h-[55vh] flex-col gap-3 overflow-auto py-1 pr-1">
@@ -307,9 +319,40 @@ export function AssetAuthDialog({ asset, onSaved }: { asset: Asset; onSaved: () 
   );
 }
 
-type TargetKind = "web" | "service" | "host";
+/** The credentials cell of a service or ip row. Agents write to the same list. */
+export function AssetAuthDialog({ asset, onSaved }: { asset: Asset; onSaved: () => void }) {
+  return (
+    <AuthListDialog
+      owner={asset}
+      label={assetLabel(asset)}
+      description={`${PLAINTEXT_NOTE} Agents add what they find here as well.`}
+      save={(auth) => api.setAssetAuth(asset.id, auth)}
+      onSaved={onSaved}
+    />
+  );
+}
+
+/**
+ * The credentials cell of a company row: what the operator was given for the
+ * engagement. Tasks linked to the company have these from their first round.
+ */
+export function CompanyAuthDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  return (
+    <AuthListDialog
+      owner={company}
+      label={company.name}
+      description={COMPANY_NOTE}
+      save={(auth) => api.setCompanyAuth(company.id, auth)}
+      onSaved={onSaved}
+    />
+  );
+}
+
+export type CredentialTargetKind = "company" | "web" | "service" | "host";
+type TargetKind = CredentialTargetKind;
 
 const TARGET_KINDS: { key: TargetKind; label: string }[] = [
+  { key: "company", label: "Company (the whole engagement)" },
   { key: "web", label: "Web application" },
   { key: "service", label: "Network service (SSH, FTP, SMB, RDP…)" },
   { key: "host", label: "Host" },
@@ -322,13 +365,21 @@ function isIPAddress(value: string): boolean {
 }
 
 /**
- * Adds one credential to a target the operator names. The target - a web
- * application, a network service or a host - is created if the asset store does
- * not have it yet, so a credential can be entered before anything was scanned.
+ * Adds one credential. A credential given for the whole engagement goes on the
+ * company, and every task linked to that company has it from the start. A
+ * credential for one target - a web application, a network service or a host -
+ * goes on that target, which is created if the asset store does not have it yet.
  */
-export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
+export function AddCredentialDialog({
+  companies = [],
+  onSaved,
+}: {
+  companies?: Company[];
+  onSaved: (kind: CredentialTargetKind) => void;
+}) {
   const [open, setOpen] = React.useState(false);
   const [kind, setKind] = React.useState<TargetKind>("web");
+  const [companyId, setCompanyId] = React.useState("");
   const [url, setURL] = React.useState("");
   const [host, setHost] = React.useState("");
   const [service, setService] = React.useState("ssh");
@@ -337,9 +388,16 @@ export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
   const [shown, setShown] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
 
+  // The company target is offered once a company exists, and is then the default:
+  // it is the one that reaches a task's agents before they have found anything.
+  const kinds = companies.length > 0 ? TARGET_KINDS : TARGET_KINDS.filter((k) => k.key !== "company");
+  const company = companies.find((c) => String(c.id) === companyId);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the form resets when the dialog opens, not when the company list reloads behind it.
   React.useEffect(() => {
     if (!open) return;
-    setKind("web");
+    setKind(companies.length > 0 ? "company" : "web");
+    setCompanyId(companies.length === 1 ? String(companies[0].id) : "");
     setURL("");
     setHost("");
     setService("ssh");
@@ -370,23 +428,29 @@ export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
         ...(isIPAddress(address) ? { ip: address } : { domain: address }),
       };
     }
-  } else if (isIPAddress(address)) {
+  } else if (kind === "host" && isIPAddress(address)) {
     target = { type: "ip", ip: address };
   }
+  const ready = kind === "company" ? !!company : !!target;
 
   const submit = async () => {
-    if (!target) return;
+    if (!ready) return;
     setBusy(true);
     try {
-      const res = await api.addAssetCredential({ ...target, auth: [entry] });
-      const failure = res.errors?.[0]?.error;
-      if (failure) {
-        toast.error(`Not saved: ${failure}`);
-        return;
+      if (kind === "company" && company) {
+        // The company endpoint replaces the list, so the new entry is appended to what the page loaded.
+        await api.setCompanyAuth(company.id, [...(company.auth ?? []), entry]);
+      } else if (target) {
+        const res = await api.addAssetCredential({ ...target, auth: [entry] });
+        const failure = res.errors?.[0]?.error;
+        if (failure) {
+          toast.error(`Not saved: ${failure}`);
+          return;
+        }
       }
       toast.success("Credential saved");
       setOpen(false);
-      onSaved();
+      onSaved(kind);
     } catch (e) {
       toast.error(`Save failed: ${String((e as Error)?.message ?? e)}`);
     } finally {
@@ -405,8 +469,10 @@ export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
         <DialogHeader>
           <DialogTitle>Add credential</DialogTitle>
           <DialogDescription>
-            Name what the credential is for. The target is created if it is not in the asset store yet and is claimed by
-            the company whose scope it matches. {PLAINTEXT_NOTE}
+            A credential you were given for the engagement goes on the company: every task linked to that company has it
+            from the start. A credential for one target goes on that target, which is created if it is not in the asset
+            store yet; a task's agents see it once that task has recorded the target. Stored in plaintext; agents send
+            it to the model provider.
           </DialogDescription>
         </DialogHeader>
 
@@ -419,7 +485,7 @@ export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {TARGET_KINDS.map((k) => (
+                  {kinds.map((k) => (
                     <SelectItem key={k.key} value={k.key}>
                       {k.label}
                     </SelectItem>
@@ -428,6 +494,26 @@ export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
               </SelectContent>
             </Select>
           </Field>
+
+          {kind === "company" && (
+            <Field>
+              <FieldLabel htmlFor="cred-company">Company</FieldLabel>
+              <Select value={companyId} onValueChange={setCompanyId}>
+                <SelectTrigger id="cred-company">
+                  <SelectValue placeholder="Choose a company" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {companies.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
 
           {kind === "web" && (
             <Field>
@@ -502,7 +588,7 @@ export function AddCredentialDialog({ onSaved }: { onSaved: () => void }) {
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={busy || !target || isIncomplete(entry)}>
+          <Button onClick={submit} disabled={busy || !ready || isIncomplete(entry)}>
             {busy ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>

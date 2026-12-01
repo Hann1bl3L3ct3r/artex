@@ -452,6 +452,8 @@ export interface Company {
   logo?: string; // remote icon URL; if empty, the frontend uses the first letter of the name
   asset_count: number;
   scope?: ScopeRow[];
+  // Credentials the operator was given for the engagement; tasks linked to the company read them.
+  auth?: AssetAuthEntry[];
 }
 
 // ---- Exploration graph (per task) ----

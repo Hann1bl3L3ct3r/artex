@@ -2136,6 +2136,13 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     company.scope = reset ? scopeResult.rows : [...(company.scope ?? []), ...scopeResult.rows];
     return { added: scopeResult.rows.length, skipped: scopeResult.skipped, invalid: scopeResult.invalid };
   }
+  if (seg[0] === "companies" && seg[2] === "auth" && m === "PUT") {
+    const company = mockCompanies.find((item) => item.id === Number(seg[1]));
+    if (!company) throw new Error("Company not found");
+    const entries = Array.isArray(b.auth) ? (b.auth as Record<string, unknown>[]) : [];
+    company.auth = entries.map((entry) => ({ ...entry, source: "operator" }));
+    return { auth: company.auth };
+  }
   if (seg[0] === "companies" && seg.length === 2 && m === "DELETE") {
     const id = Number(seg[1]);
     const index = mockCompanies.findIndex((item) => item.id === id);

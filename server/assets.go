@@ -85,6 +85,11 @@ func (s *Server) listCompanies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// The console edits company credentials, so this response carries them.
+	if err := cs.LoadCompanyAuth(companies); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, companies)
 }
 
@@ -171,7 +176,52 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"company": c, "scope": scope})
+	auth, err := cs.CompanyAuth(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"company": c, "scope": scope, "auth": auth})
+}
+
+// =====================================================================
+// PUT /api/companies/{id}/auth
+// =====================================================================
+
+// setCompanyAuth replaces the credentials stored on a company: the ones the
+// operator was given for the engagement. The body carries the full list, so
+// removing an entry is sending the list without it. Only the operator writes
+// here, so every entry is stamped as operator-supplied.
+func (s *Server) setCompanyAuth(w http.ResponseWriter, r *http.Request) {
+	cs := s.companyStore()
+	if cs == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid id")
+		return
+	}
+	var req struct {
+		Auth []map[string]any `json:"auth"`
+	}
+	if !decodeCompanyMutationRequest(w, r, &req) {
+		return
+	}
+	items, err := db.NormalizeAuth(req.Auth, db.AuthSourceOperator, true)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	switch err := cs.SetCompanyAuth(id, items); {
+	case errors.Is(err, db.ErrCompanyNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, map[string]any{"auth": items})
+	}
 }
 
 // =====================================================================

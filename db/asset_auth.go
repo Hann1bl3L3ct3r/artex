@@ -12,13 +12,15 @@ import (
 // Credentials on an asset (assets.auth)
 // =====================================================================
 //
-// assets.auth is the one place credentials live: the ones an operator supplies
-// for testing and the ones agents find. Each entry is a JSON object with the
-// fields below. Entries are stored and returned in plaintext - agents read them
-// through list_assets in order to use them. What keeps one engagement's
-// credentials away from another's task is the visibility rule list_assets applies:
-// a task reads the assets it and its linked tasks recorded. A task with
-// share_global_assets enabled reads every asset, credentials included.
+// assets.auth holds the credentials that belong to one target: the ones agents
+// find there and the ones an operator attaches to it. Credentials an operator is
+// given for a whole engagement live on the company instead (company_auth.go) and
+// share this entry format. Each entry is a JSON object with the fields below.
+// Entries are stored and returned in plaintext - agents read them through
+// list_assets in order to use them. What keeps one engagement's credentials away
+// from another's task is the visibility rule list_assets applies: a task reads the
+// assets it and its linked tasks recorded. A task with share_global_assets enabled
+// reads every asset, credentials included.
 //
 //	type        what the secret is; see AuthTypes. Older rows may hold other values.
 //	username    account name, including any domain ("CORP\alice", "alice@corp.example")

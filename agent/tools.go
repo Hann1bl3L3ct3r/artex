@@ -526,6 +526,12 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 	// summaries in a separate field so their intents never enter this task's
 	// frontier or get mistaken for locally claimable work.
 	out["related_tasks"] = t.relatedTaskOverviews()
+	// credentials: what the operator supplied for the engagement (stored on the companies
+	// linked to this task), without secret values. Outside the coverage switch on purpose:
+	// Workers get this block too, since they are the ones that use a credential.
+	if block := t.credentialOverview(); block != nil {
+		out["credentials"] = block
+	}
 	// coverage: a rough reference for asset test coverage - the share of assets within the scope (task_scope) touched by a fact
 	// + by_type (total/tested per type). To see the specific untested assets the agent calls list_untested_assets on demand and judges for itself. Task context only.
 	// When the asset-coverage feature is off (coverageDisabled): keep only host_count (awareness of the number of target hosts),
@@ -2088,6 +2094,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// list_assets: search the whole asset store by DSL when planning (complements the "untested within scope" view of list_untested_assets
 		// with the ability to "query the whole store by domain/fingerprint/port/status code and other conditions").
 		t.listAssets(),
+		// list_credentials: the secret values of the operator-supplied credentials the overview lists.
+		t.listCredentials(),
 		// add_company_scope: when planning, a domain/IP/CIDR/ICP/keyword can be added to a company's asset scope (matching assets are claimed automatically).
 		t.addCompanyScope(),
 		// add_task_scope: add a root domain / subdomain / IP this task has discovered to its test scope (the coverage denominator).

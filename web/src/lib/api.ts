@@ -834,6 +834,9 @@ export const api = {
       reason,
       reset: true,
     }),
+  // Replaces the credentials stored on a company (the ones given for the engagement).
+  setCompanyAuth: (id: number, auth: AssetAuthEntry[]) =>
+    http<{ auth: AssetAuthEntry[] }>(`/companies/${id}/auth`, { method: "PUT", body: JSON.stringify({ auth }) }),
   deleteCompany: (id: number, deleteAssets = false) =>
     http<{ deleted: number; assets_deleted: number }>(`/companies/${id}`, {
       method: "DELETE",
