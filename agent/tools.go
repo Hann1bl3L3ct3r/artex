@@ -526,6 +526,13 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 	// summaries in a separate field so their intents never enter this task's
 	// frontier or get mistaken for locally claimable work.
 	out["related_tasks"] = t.relatedTaskOverviews()
+	// scope: where the operator authorized testing (the rules of the linked companies and
+	// the targets stated on the task). A new task has no assets yet, so this is what
+	// discovery starts from. Outside the coverage switch: it is the boundary, not a metric,
+	// and Workers need it as much as the Planner.
+	if block := t.scopeOverview(); block != nil {
+		out["scope"] = block
+	}
 	// credentials: what the operator supplied for the engagement (stored on the companies
 	// linked to this task), without secret values. Outside the coverage switch on purpose:
 	// Workers get this block too, since they are the ones that use a credential.
@@ -549,6 +556,11 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 					if cov.Denominator == 0 {
 						m["pct"] = nil
 						m["status"] = "scope not anchored"
+						if cov.ScopeRows > 0 {
+							// A scope is set but nothing in it has been recorded: the usual
+							// state of a new task, not a missing scope.
+							m["status"] = "scope set (see the scope block); no asset recorded in it yet"
+						}
 					} else {
 						m["pct"] = cov.Pct
 					}
