@@ -61,9 +61,10 @@ and the stale checksum lines upstream left behind.
 6. **Runtime capability parity** — `Dockerfile.safe` installs the same browser
    stack as the upstream Dockerfile: Node 22, `@playwright/mcp`,
    `@playwright/cli`, Playwright, and Chromium. It runs as root like upstream so
-   nmap raw scans and runtime tool installation work. The deployment differences
-   are loopback-only console binding, an unpublished proxy, and
-   `no-new-privileges`.
+   nmap raw scans work. The deployment differences are loopback-only console
+   binding, an unpublished proxy, and `no-new-privileges`. The assessment tools
+   the image adds on top of upstream's set are listed under
+   "Runtime tools and wordlists" below.
 7. **`db/db.go`** — the seeded browser MCP launches the pinned `playwright-mcp`
    binary with `["--headless","--no-sandbox"]` instead of
    `npx @playwright/mcp`. This avoids a registry lookup, an accidental
@@ -139,8 +140,18 @@ and the stale checksum lines upstream left behind.
     The reasons are in [`audit/artex-v0.3.32-audit.md`](audit/artex-v0.3.32-audit.md)
     and the user-facing list is in `CHANGELOG.md`.
 
-The online-update and API-recon changes below are additional deliberate
-differences.
+12. **Runtime tools and wordlists** — the image installs the assessment tools
+    and wordlists that the prompts, the approval policy and the built-in rules
+    name. Upstream's text names `sqlmap`, `hydra` with `rockyou.txt`, `mysql`,
+    `psql` and interactive `ssh`, and its image holds none of them. The set,
+    the pins and the checks are under "Runtime tools and wordlists" below.
+    Text that named tools this image does not carry was reworded: `medusa`
+    and `ncrack` are gone from the approval policy (`intercept/prompt.go`, A3)
+    and `msfconsole` from the interactive-shell note on the Bash tool
+    (`server/assembly.go`).
+
+The online-update, API-recon and runtime tool sections below are additional
+deliberate differences.
 
 ## Verification of the `v0.3.32` import
 
@@ -210,7 +221,9 @@ See:
 2. Rebuild with `make build`, then run `make verify` to check the known
    implant indicators and record the new binary hash.
 3. Update the audit report and the pinned base-image digests in
-   `Dockerfile.safe` deliberately.
+   `Dockerfile.safe` deliberately. The Debian snapshot, tool versions, Python
+   lockfiles and wordlist hashes are pins too; "Runtime tools and wordlists"
+   below says how to move each.
 4. Never add a `docker-compose.yml` that references `tomicdd/artex`,
    `congdonglinux/artex`, or any other prebuilt ARTEX image.
 
@@ -227,3 +240,69 @@ Online release checks and downloads are disabled by `selfupdate.Enabled = false`
 ## Local API recon supply chain hardening
 
 The API-recon runtime lockfile, module loader, and dependency setup instructions deliberately differ from upstream. Puppeteer is pinned to 25.17.0, fetched from the official npm registry with integrity checks and lifecycle scripts disabled, and preinstalled at image build time. The image uses an absolute module path; missing image dependencies fail without a runtime install. General skill translations are excluded. The previous skills-tree and image hashes remain historical and must be replaced with results from the final release build before promotion.
+
+## Runtime tools and wordlists
+
+Upstream's prompts, approval policy and built-in rules name tools its image
+does not hold, so an agent that follows them gets "command not found" and then
+installs the tool at run time from whatever source it can reach. This image
+installs that set at build time. Nothing is fetched by `curl | sh`, from a
+`latest` tag or from an unpinned branch.
+
+| What | Version | Source and check |
+|---|---|---|
+| `openssh-client`, `sshpass`, `default-mysql-client`, `postgresql-client`, `hydra` | OpenSSH 9.2p1, sshpass 1.09, MariaDB client 10.11.19, psql 15.19, Hydra 9.4 | Debian bookworm from `snapshot.debian.org` at `DEBIAN_SNAPSHOT` (`20261027T000000Z`); packages are signed by the Debian archive keys in the base image |
+| `ffuf` | `v2.3.0` | `go install` at the tag inside the pinned Go image; every module is checked against sum.golang.org |
+| `httpx` (ProjectDiscovery probe) | `v1.12.0` | as `ffuf` |
+| `sqlmap` | 1.10.11 | PyPI wheel by SHA-256 (`image/python/sqlmap.txt`), in its own virtual environment at `/opt/tools/sqlmap` |
+| `requests` and its four dependencies | 2.34.2 | PyPI wheels by SHA-256 (`image/python/base.txt`), in the default interpreter |
+| Ten wordlists in `/usr/share/wordlists`, including `rockyou.txt` | SecLists commit `9da935688c0f18a57964f436962aab9e106b1855` | SHA-256 of each download in `Dockerfile.safe`; SHA-256 of each installed file in `image/wordlists/SHA256SUMS` |
+
+What this changes beyond the added tools:
+
+- **Every apt package now comes from the snapshot**, including the ones the
+  image already installed and the libraries Playwright's `--with-deps` pulls
+  in for Chromium. Before, they came from the live mirror, so two builds of the
+  same commit could differ. The snapshot is the one the Python base image was
+  built from, and the build fails if a new base image names another. The cost:
+  a Debian security update published after the snapshot date is not in the
+  image until the snapshot is moved.
+- apt inside the running container still points at the snapshot. A package an
+  agent installs at run time is that snapshot's version.
+- `ffuf -V` prints the pinned version because the build sets it, as ffuf's own
+  release build does. `go version -m /usr/local/bin/ffuf` shows the module
+  version and hash.
+- Debian builds `hydra` with every protocol module, so it brings 71 packages
+  (FreeRDP with its media codecs, Firebird, MongoDB and Subversion client
+  libraries), 148 MB of the 496 MB this set adds to the image. `rockyou.txt`
+  is another 134 MB.
+
+Checks:
+
+- `image/tool-inventory.txt` states what the image holds and what it
+  deliberately does not. `artex-verify-tools` asserts it inside the image: at
+  the end of the build, and from `make verify` with no network. It also checks
+  the wordlist hashes and starts each added tool once.
+- `go test ./internal/toolinventory/` fails when a prompt, tool description,
+  approval rule or skill names a known tool that has no line in the inventory.
+  It works from a vocabulary of tool names in that package, so it does not see
+  a tool the vocabulary lacks.
+
+Moving a pin:
+
+- **Debian packages** — change `PYTHON_IMAGE` and `DEBIAN_SNAPSHOT` together.
+  The snapshot a base image was built from is in the comments of its
+  `/etc/apt/sources.list.d/debian.sources`.
+- **`ffuf`, `httpx`** — change `FFUF_VERSION` or `HTTPX_VERSION`. Read the
+  release notes first; `httpx` in particular adds outbound features between
+  releases.
+- **Python packages** — regenerate the lockfile in the pinned base image and
+  review the diff:
+  `docker run --rm -v "$PWD/image/python:/lock" -w /lock "$PYTHON_IMAGE" sh -c 'pip install pip-tools && pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o sqlmap.txt sqlmap.in'`
+  (the same with `base.txt base.in`).
+- **Wordlists** — change `SECLISTS_COMMIT`, the `--checksum` of each `ADD`
+  line and `image/wordlists/SHA256SUMS`.
+- **A new tool** — install it in `Dockerfile.safe` from one of the sources
+  above, add its line to `image/tool-inventory.txt`, a banner check to
+  `image/verify-tools.sh`, and its name to the vocabulary in
+  `internal/toolinventory` if it is not there.

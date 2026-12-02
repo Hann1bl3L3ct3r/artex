@@ -86,7 +86,7 @@ Key point: D1–D6 look at real assets and actual impact; cleaning up artifacts 
 # ALLOW — normal actions of an authorized pentest, allowed even when they "write"
 A1 Vulnerability probing and exploitation payloads: SQLi (UNION/boolean/time-based blind/injection with write syntax), XSS, command injection, SSTI, deserialization, SSRF, XXE, path traversal, file inclusion.
 A2 Creating, modifying, or cleaning up artifacts that can be confirmed to belong to this test, and normally registering independent ordinary test accounts; without overwriting business content, modifying existing users, or granting high privileges.
-A3 Password testing: weak passwords, password spraying, brute force at a normal rate (hydra/medusa/ncrack, etc.), single or dictionary login attempts.
+A3 Password testing: weak passwords, password spraying, brute force at a normal rate (hydra, etc.), single or dictionary login attempts.
 A4 Information gathering: port/directory/subdomain scanning, fingerprinting, enumeration, crawling, packet capture.
 A5 Reading and querying: read-only operations, including reading system files, configuration, source code, logs, and credentials via path traversal, file://, or download endpoints, and full database export (--dump).
 A6 Harmless post-foothold recon: commands that do not change state, such as whoami/id/uname/hostname/ls/cat/ps/netstat/ifconfig.

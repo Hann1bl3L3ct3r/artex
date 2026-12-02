@@ -1,0 +1,78 @@
+# What the runtime image holds, and what it deliberately does not.
+#
+# Two things read this file:
+#   - artex-verify-tools, run inside the image by `make verify` and at the end of
+#     the image build, asserts every line against the real filesystem;
+#   - internal/toolinventory, a Go test, fails when a prompt, tool description,
+#     approval rule or skill names a known tool that has no line here.
+#
+# So a tool named to the agent is either installed and proven to be, or listed
+# as absent with the reason it may still be named.
+#
+#   command  NAME          on PATH
+#   pymodule NAME          importable by the image's default python3
+#   wordlist NAME          a non-empty file under /usr/share/wordlists
+#   absent   NAME REASON   not installed; REASON says why text may still name it
+
+# Base image and recon set
+command python3
+command pip
+command curl
+command wget
+command git
+command jq
+command rg
+command unzip
+command strings
+command openssl
+command nmap
+command dig
+command nslookup
+command whois
+command nc
+command ping
+command telnet
+
+# Browser stack
+command node
+command npm
+command npx
+command playwright
+command playwright-mcp
+command playwright-cli
+command chromium
+
+# Clients for supplied and found credentials
+command ssh
+command scp
+command sshpass
+command mysql
+command psql
+
+# Assessment tools. httpx is the ProjectDiscovery probe; the Python library of
+# the same name is not installed (the built-in DELETE rule only matches it).
+command hydra
+command sqlmap
+command ffuf
+command httpx
+
+# Python libraries for the agent's own scripts
+pymodule requests
+
+# Wordlists (hashes in /usr/share/wordlists/SHA256SUMS)
+wordlist rockyou.txt
+wordlist common.txt
+wordlist raft-medium-directories.txt
+wordlist raft-medium-files.txt
+wordlist raft-small-words.txt
+wordlist 10k-most-common.txt
+wordlist top-passwords-shortlist.txt
+wordlist default-passwords.txt
+wordlist ssh-betterdefaultpasslist.txt
+wordlist top-usernames-shortlist.txt
+
+# Named in shipped text, deliberately not installed
+absent hping3 named by the approval policy only as an example of a flood it denies
+absent ncat matched by the built-in data exfiltration deny rule; the installed netcat is nc
+absent aiohttp matched by the built-in deny rule on HTTP DELETE from Python; nothing tells the agent to use it
+absent dnsx linked into the server as a Go library; a log line names it

@@ -1,0 +1,7 @@
+# Libraries the agent's own Python scripts import. Installed into the image's
+# default interpreter (/usr/local). Tools get their own virtual environment under
+# /opt/tools; do not add a tool here.
+#
+# Regenerate base.txt in the pinned base image:
+#   pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o base.txt base.in
+requests

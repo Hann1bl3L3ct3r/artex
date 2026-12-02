@@ -3,13 +3,17 @@
 # FailSafe ARTEX full build.
 #
 # Builds ARTEX v0.3.32 from source with the upstream runtime capabilities:
-# Node 22, Playwright MCP/CLI, Chromium, and the usual recon tools. It does not
-# pull a prebuilt ARTEX image. The runtime runs as root, as upstream does, so
-# nmap raw scans and runtime tool installation work; the compose file still
-# binds the console to localhost and adds no-new-privileges.
+# Node 22, Playwright MCP/CLI, Chromium, and the usual recon tools, plus the
+# assessment tools and wordlists that the prompts and the approval policy name
+# (image/tool-inventory.txt lists them). It does not pull a prebuilt ARTEX
+# image. The runtime runs as root, as upstream does, so nmap raw scans work;
+# the compose file still binds the console to localhost and adds
+# no-new-privileges.
 #
-# Base images and Playwright packages are pinned. Update them deliberately,
-# then re-audit.
+# Everything is pinned: base images by digest, Debian packages by archive
+# snapshot, Go tools by version, Python packages by hash, wordlists by commit
+# and SHA-256. Update them deliberately, then re-audit. UPSTREAM.md records
+# each pin and how to move it.
 
 ARG GO_IMAGE=golang:1.26.10@sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551
 ARG NODE_IMAGE=node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
@@ -18,6 +22,19 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:e697c81897302a4c4333bade000d98
 ARG PLAYWRIGHT_MCP_VERSION=0.0.85
 ARG PLAYWRIGHT_CLI_VERSION=0.1.24
 ARG PLAYWRIGHT_VERSION=1.65.0
+
+# Debian packages are installed from this snapshot.debian.org timestamp and not
+# from the live mirror, so a rebuild gets the same package versions. It is the
+# snapshot the Python base image was built from; the runtime stage checks that.
+ARG DEBIAN_SNAPSHOT=20261027T000000Z
+
+# Built from source by the pinned Go image. The Go checksum database verifies
+# the module and each of its dependencies.
+ARG FFUF_VERSION=v2.3.0
+ARG HTTPX_VERSION=v1.12.0
+
+# The SecLists commit the wordlists are taken from.
+ARG SECLISTS_COMMIT=9da935688c0f18a57964f436962aab9e106b1855
 
 FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /src/web
@@ -43,14 +60,93 @@ RUN CGO_ENABLED=0 go build \
       -ldflags="-buildid= -X main.version=v0.3.32-failsafe.1" \
       -o /out/artex ./cmd/artex
 
+# ffuf and the ProjectDiscovery httpx probe, built from source at exact
+# versions. `go install module@version` ignores this repository's go.mod; with
+# no go.sum of its own it checks every module it downloads against
+# sum.golang.org.
+FROM ${GO_IMAGE} AS tools-builder
+ARG FFUF_VERSION
+ARG HTTPX_VERSION
+ENV CGO_ENABLED=0 \
+    GOBIN=/out \
+    GOFLAGS=-trimpath \
+    GOPROXY=https://proxy.golang.org \
+    GOSUMDB=sum.golang.org
+# -s -w drops the symbol and debug tables; the module versions and hashes that
+# `go version -m` prints are kept. ffuf's source carries a placeholder version
+# that its release build overwrites, so do the same or `ffuf -V` reports
+# "2.1.0-dev" for every release.
+RUN go install \
+      -ldflags="-s -w -buildid= -X github.com/ffuf/ffuf/v2/pkg/ffuf.VERSION=${FFUF_VERSION#v} -X github.com/ffuf/ffuf/v2/pkg/ffuf.VERSION_APPENDIX=" \
+      "github.com/ffuf/ffuf/v2@${FFUF_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION}"
+
+# A named subset of SecLists. BuildKit refuses a download whose SHA-256 differs
+# from the one written here, and the result is checked again against the
+# manifest that ships in the image.
+FROM ${PYTHON_IMAGE} AS wordlists
+ARG SECLISTS_COMMIT
+ARG SECLISTS=https://raw.githubusercontent.com/danielmiessler/SecLists/${SECLISTS_COMMIT}
+WORKDIR /wordlists
+ADD --checksum=sha256:47fb86ca6fb3f97e5491161581900d6d99851fb16764eacddf16aa85617c956a \
+    ${SECLISTS}/Discovery/Web-Content/common.txt ./
+ADD --checksum=sha256:a9626959f818d9e198259665c5a88053b7b061c538f46da215d172bcba305fe9 \
+    ${SECLISTS}/Discovery/Web-Content/raft-medium-directories.txt ./
+ADD --checksum=sha256:0a0ae977d8227256d4c4f3a2b96ddbe620c37bba861fe3d28eb529e1aa929e14 \
+    ${SECLISTS}/Discovery/Web-Content/raft-medium-files.txt ./
+ADD --checksum=sha256:1aadf7dafde5ca68f5e5160c9206f7be6f6fc701775cdea30ba01bbb6d8db8ad \
+    ${SECLISTS}/Discovery/Web-Content/raft-small-words.txt ./
+ADD --checksum=sha256:68782d6a4a19a4768d5f15dd66bd534e7a33055cc755411e33f16d18c50fdcce \
+    ${SECLISTS}/Passwords/Common-Credentials/10k-most-common.txt ./
+ADD --checksum=sha256:963fba2556fcec7ec1d8234c65dda3b7943c6b38d28146121ffa3562a5837966 \
+    ${SECLISTS}/Passwords/Common-Credentials/top-passwords-shortlist.txt ./
+ADD --checksum=sha256:6ebb74eaa70eea703c689e29810390008f47501591dc9d62f52ce0a96a287359 \
+    ${SECLISTS}/Passwords/Default-Credentials/default-passwords.txt ./
+ADD --checksum=sha256:774952c118d8939037329d3dda78dbac793de4007a25dc3719918dc1a4936d91 \
+    ${SECLISTS}/Passwords/Default-Credentials/ssh-betterdefaultpasslist.txt ./
+ADD --checksum=sha256:dc44775d12dcdb4027017623ffaa935a018944839ce4b204ccb0c6ef566db5dd \
+    ${SECLISTS}/Usernames/top-usernames-shortlist.txt ./
+ADD --checksum=sha256:47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172 \
+    ${SECLISTS}/Passwords/Leaked-Databases/rockyou.txt.tar.gz /tmp/
+COPY image/wordlists/SHA256SUMS ./
+# rockyou.txt is the archive's only member. Write it through stdout so the
+# archive cannot place a file anywhere else.
+RUN set -eux; \
+    tar -xzOf /tmp/rockyou.txt.tar.gz rockyou.txt > rockyou.txt; \
+    chmod 0644 ./*; \
+    sha256sum -c SHA256SUMS; \
+    test "$(ls | wc -l)" -eq "$(($(wc -l < SHA256SUMS) + 1))"
+
 FROM ${PYTHON_IMAGE} AS runtime
 ARG PLAYWRIGHT_MCP_VERSION
 ARG PLAYWRIGHT_CLI_VERSION
 ARG PLAYWRIGHT_VERSION
+ARG DEBIAN_SNAPSHOT
+
+# Point apt at the snapshot. The base image names the snapshot it was built
+# from in a comment and then uses the live mirror; fail if that comment is not
+# this snapshot, so a base image update cannot move the packages unnoticed.
+# Snapshot Release files are past their validity date by design, hence
+# Check-Valid-Until; package signatures are still verified. Playwright's
+# --with-deps below installs through the same sources.
+RUN set -eux; \
+    src=/etc/apt/sources.list.d/debian.sources; \
+    snapshot=http://snapshot.debian.org/archive; \
+    grep -qxF "# $snapshot/debian/${DEBIAN_SNAPSHOT}" "$src"; \
+    grep -qxF "# $snapshot/debian-security/${DEBIAN_SNAPSHOT}" "$src"; \
+    sed -i \
+      -e "s|^URIs: http://deb[.]debian[.]org/debian\$|URIs: $snapshot/debian/${DEBIAN_SNAPSHOT}|" \
+      -e "s|^URIs: http://deb[.]debian[.]org/debian-security\$|URIs: $snapshot/debian-security/${DEBIAN_SNAPSHOT}|" \
+      "$src"; \
+    test "$(grep -c "^URIs: $snapshot/" "$src")" -eq 2; \
+    test "$(grep -c '^URIs:' "$src")" -eq 2; \
+    printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'Acquire::Retries "5";' \
+      > /etc/apt/apt.conf.d/90artex-snapshot
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates ripgrep curl wget vim git jq unzip tzdata binutils \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
+      openssh-client sshpass default-mysql-client postgresql-client hydra \
     && rm -rf /var/lib/apt/lists/*
 
 # Bring Node 22 in from the pinned builder stage. COPY dereferences the npm/npx
@@ -100,6 +196,28 @@ RUN cd /opt/api-recon-runtime \
     && npm ci --ignore-scripts \
     && npm cache clean --force \
     && rm -rf /root/.npm
+
+# Python packages, by lockfile with hashes and wheels only (no setup.py runs at
+# build time). base.txt is what the agent's own scripts import and goes into
+# the default interpreter. A tool gets its own virtual environment under
+# /opt/tools, so its dependencies cannot change what an agent script imports,
+# and only its entry point is linked onto PATH.
+COPY image/python/ /opt/tools/lock/
+RUN set -eux; \
+    export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore; \
+    pip install --require-hashes --only-binary :all: -r /opt/tools/lock/base.txt; \
+    python3 -m venv /opt/tools/sqlmap; \
+    /opt/tools/sqlmap/bin/pip install --require-hashes --only-binary :all: -r /opt/tools/lock/sqlmap.txt; \
+    ln -s /opt/tools/sqlmap/bin/sqlmap /usr/local/bin/sqlmap
+
+COPY --from=tools-builder /out/ffuf /out/httpx /usr/local/bin/
+COPY --from=wordlists /wordlists/ /usr/share/wordlists/
+
+# The inventory states what the image holds; the script asserts it. Run it here
+# so a layer that failed quietly fails the build. `make verify` runs it again.
+COPY image/tool-inventory.txt /app/tool-inventory.txt
+COPY --chmod=0755 image/verify-tools.sh /usr/local/bin/artex-verify-tools
+RUN artex-verify-tools
 
 WORKDIR /app
 COPY --from=go-builder /out/artex /app/artex
