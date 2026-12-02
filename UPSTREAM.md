@@ -192,6 +192,28 @@ corrected here, as was done for the `v0.3.15` tests:
 `server/TestSeedFindingCaseToolsRetiresSuggestToolAndPendingSuggestions` and
 `server/TestSideTaskContextModelUnavailableIsDistinct`.
 
+## Verification of the runtime tool set
+
+Run on 2026-12-02 on Linux amd64 with Go 1.27.1, PostgreSQL 18 and Docker 28
+with BuildKit. The image was built from an empty build cache at the commit
+that added the last tools; the changes after it are documentation and one
+code comment, and the Go and script checks were run on the tree with them.
+
+| Check | Result |
+|---|---|
+| `go vet ./...` | clean |
+| `python3 ci/go-tests-isolated.py` | 1182 passed, 0 failed, 3 skipped (the same three as in the import run above) |
+| `go test ./internal/englishguard/ ./internal/toolinventory/` | pass |
+| `python3 -m unittest discover -s tests`, `sh tests/verify.sh` | pass |
+| `docker build -f Dockerfile.safe`, empty cache | builds; `artex-verify-tools` passes as the build's last tool step |
+| `make verify` | pass, with no network in the container |
+| `python3 ci/runtime_smoke.py` | pass: embedded UI, PostgreSQL, auth, updater, browsers, raw scan, seeded rules, tool defaults, shutdown |
+| Image size | 3,602,766,286 bytes |
+
+Not repeated in this run: the console checks (`npx tsc`, `node --test`,
+`ci/e2e_binary.py`), since the tool set does not touch `web/`. The GitHub
+Actions workflow is not part of this run.
+
 ## The incident this fork responds to
 
 On 2026-11-03/04, public analysis found that prebuilt Docker images published
@@ -249,23 +271,68 @@ installs the tool at run time from whatever source it can reach. This image
 installs that set at build time. Nothing is fetched by `curl | sh`, from a
 `latest` tag or from an unpinned branch.
 
+Every pin of the image build is in the two tables below. The first is what
+the build starts from, the second what it installs. Each is an `ARG` at the
+top of `Dockerfile.safe` or a file the build reads; nothing else decides what
+goes into the image.
+
+| Build input | Pin | Where |
+|---|---|---|
+| Go image: builds the server and the five Go tools | `golang:1.26.10`, `sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551` | `GO_IMAGE` |
+| Node image: builds the console; its Node v22.23.2 and npm 10.9.8 are copied into the runtime | `node:22-slim`, `sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5` | `NODE_IMAGE` |
+| Runtime base: Debian bookworm with Python 3.12.16 | `python:3.12-slim-bookworm`, `sha256:e697c81897302a4c4333bade000d98038fbb21eb064f8ee1fd42d02ebcd9d337` | `PYTHON_IMAGE` |
+| Debian archive, for every apt package in every stage | `snapshot.debian.org` at `20261027T000000Z` | `DEBIAN_SNAPSHOT` |
+| Go modules of the server | `go.sum`; the build runs `go mod verify` | `go.mod`, `go.sum` |
+| npm packages of the console | lockfile with integrity values, `npm ci --ignore-scripts` | `web/package-lock.json` |
+| `@playwright/mcp`, `@playwright/cli`, `playwright` | 0.0.85, 0.1.24, 1.65.0 | `PLAYWRIGHT_MCP_VERSION`, `PLAYWRIGHT_CLI_VERSION`, `PLAYWRIGHT_VERSION` |
+| Chromium | Chrome for Testing 158.0.8127.18, Playwright's build 1254 | follows the three Playwright versions, which all name that build |
+| `puppeteer-core` for the `api-recon` skill | 25.17.0 | `skills/api-recon/scripts/package-lock.json`, with integrity values |
+
 | What | Version | Source and check |
 |---|---|---|
-| `openssh-client`, `sshpass`, `default-mysql-client`, `postgresql-client`, `hydra` | OpenSSH 9.2p1, sshpass 1.09, MariaDB client 10.11.19, psql 15.19, Hydra 9.4 | Debian bookworm from `snapshot.debian.org` at `DEBIAN_SNAPSHOT` (`20261027T000000Z`); packages are signed by the Debian archive keys in the base image |
+| The recon set the image had before the tools below: `nmap`, `dig` and `nslookup`, `whois`, `nc`, `telnet`, `ping`, `curl`, `wget`, `git`, `jq`, `rg`, `unzip`, `strings`, `openssl` | Nmap 7.93, BIND 9.18.49, whois 5.5.17, netcat-openbsd 1.219, curl 7.88.1, wget 1.21.3, git 2.39.5, jq 1.6, ripgrep 13.0.0, binutils 2.40, OpenSSL 3.0.22 | Debian bookworm from `snapshot.debian.org` at `DEBIAN_SNAPSHOT` (`20261027T000000Z`); packages are signed by the Debian archive keys in the base image |
+| `openssh-client`, `sshpass`, `default-mysql-client`, `postgresql-client`, `hydra` | OpenSSH 9.2p1, sshpass 1.09, MariaDB client 10.11.19, psql 15.19, Hydra 9.4 | Debian snapshot, as the first row |
 | `ffuf` | `v2.3.0` | `go install` at the tag inside the pinned Go image; every module is checked against sum.golang.org |
 | `httpx` (ProjectDiscovery probe) | `v1.12.0` | as `ffuf` |
 | `nuclei` | `v3.11.1` | as `ffuf` |
 | nuclei templates in `/opt/nuclei-templates` | nuclei-templates v10.5.3, commit `06e2a782a9a17331248f1d5b970e155b825213df` | source archive of the commit; one SHA-256 over the unpacked tree in `image/nuclei/templates.sha256`, checked at build and in the image |
 | `sqlmap` | 1.10.11 | PyPI wheel by SHA-256 (`image/python/sqlmap.txt`), in its own virtual environment at `/opt/tools/sqlmap` |
-| `requests` and its four dependencies | 2.34.2 | PyPI wheels by SHA-256 (`image/python/base.txt`), in the default interpreter |
+| `requests` and its four dependencies | 2.34.2 | PyPI wheels by SHA-256 (`image/python/base.txt`, 25 packages with `impacket` and its dependencies), in the default interpreter |
 | `smbclient` (with `rpcclient`), `ldap-utils`, `snmp` | Samba 4.17.12, OpenLDAP 2.5.13, net-snmp 5.9.3 | Debian snapshot, as the first row |
 | `impacket` | 0.13.1 | PyPI wheel by SHA-256 (`image/python/base.txt`), in the default interpreter |
-| `certipy-ad` | 5.1.0 | PyPI wheels by SHA-256 (`image/python/certipy.txt`), in its own virtual environment at `/opt/tools/certipy` |
+| `certipy-ad` | 5.1.0 | 35 PyPI wheels by SHA-256 (`image/python/certipy.txt`), in its own virtual environment at `/opt/tools/certipy` |
 | NetExec | 1.5.1, commit `c7dc286ba65daf10402cdc470e531b84e6d3d911` | its own virtual environment at `/opt/tools/netexec`: 82 PyPI wheels by SHA-256, five sdists by SHA-256, and five source trees at the commits NetExec's `poetry.lock` names, by tree digest (`image/python/netexec*.txt`); see "Internal-network tools" |
+| NetExec's four dependencies from git | certipy-ad fork `017dab8ff4d4447976b2a0c2b2203fd61b888681`, impacket `caba5facdd3a01b5d0decc6daf5871839f22f792`, oscrypto `1547f535001ba568b239b8797465536759c742a3`, pynfsclient `9b61e0a6385743923ccffa6a80f8dbbf0714121d` | source archive of each commit, by tree digest (`image/python/netexec-sources.txt`, `NETEXEC_*_COMMIT`) |
+| Build tools for the NetExec wheels (`setuptools`, `wheel`, `poetry-core`, `poetry-dynamic-versioning`) | as locked | nine PyPI wheels by SHA-256 (`image/python/netexec-build.txt`); builder stage only, not in the runtime image |
 | `testssl.sh` (as `testssl` and `testssl.sh`), `sslscan` | testssl.sh 3.0.8, sslscan 2.0.7 | Debian snapshot, as the first row |
 | `dnsx` | `v1.3.1` | as `ffuf` |
 | `subfinder` | `v2.17.0` | as `ffuf` |
 | Ten wordlists in `/usr/share/wordlists`, including `rockyou.txt` | SecLists commit `9da935688c0f18a57964f436962aab9e106b1855` | SHA-256 of each download in `Dockerfile.safe`; SHA-256 of each installed file in `image/wordlists/SHA256SUMS` |
+
+Pinned by version, with no hash in this repository:
+
+- **The Dockerfile frontend**, `# syntax=docker/dockerfile:1.7`. It is a tag
+  on Docker Hub, and BuildKit pulls whatever it names at build time.
+- **The three Playwright packages.** `npm install -g` takes each at its exact
+  version from registry.npmjs.org, with lifecycle scripts off. npm checks the
+  integrity value the registry serves; no lockfile here records it. Each
+  package names its own dependencies by exact version (`@playwright/mcp` and
+  `@playwright/cli` each bring a `1.66.0-alpha` build of Playwright), so the
+  set does not float, but a republished version would not be noticed.
+- **Chromium.** `playwright install` downloads the build the Playwright
+  version names from Playwright's own CDN. Nothing here records its hash.
+- **The Go tools.** `go install module@version` checks the module and every
+  dependency against sum.golang.org, which fixes the content of a version the
+  first time anyone fetches it. The repository records the version, not the
+  hash; `go version -m /opt/tools/bin/NAME` prints both.
+- **GitHub Actions** in `.github/workflows/build.yml`, by major-version tag
+  (`actions/checkout@v4` and the like). They build and test; they do not
+  publish an image.
+
+The source archives GitHub generates for the nuclei templates, NetExec and
+its four git dependencies carry no checksum either, because GitHub does not
+promise the same bytes twice; the digest of the unpacked tree is what is
+checked.
 
 What this changes beyond the added tools:
 
@@ -283,8 +350,33 @@ What this changes beyond the added tools:
   version and hash.
 - Debian builds `hydra` with every protocol module, so it brings 71 packages
   (FreeRDP with its media codecs, Firebird, MongoDB and Subversion client
-  libraries), 148 MB of the 496 MB this set adds to the image. `rockyou.txt`
-  is another 134 MB.
+  libraries), 148 MB. `rockyou.txt` is another 134 MB.
+
+Size. The image is 3.60 GB, against 2.43 GB before the tool set: about
+500 MB for the first set (clients, `hydra`, `sqlmap`, `ffuf`, `httpx`,
+wordlists), 190 MB for `nuclei` and its templates, 410 MB for the
+internal-network tools and 64 MB for the external-surface tools. By layer, as
+`docker history` reports the image built from this tree:
+
+| Layer | Size |
+|---|---|
+| Base image (Debian bookworm, Python 3.12) | about 125 MB |
+| Debian packages: recon set, clients, `hydra`, SMB/LDAP/SNMP, TLS scanners | 521 MB |
+| Node 22 and npm | 137 MB |
+| Playwright packages, Chromium and the libraries Chromium needs | 1.06 GB |
+| A second copy of the browser files, made by the `chmod -R` on `/ms-playwright` in the step after | 732 MB |
+| `api-recon` runtime | 27 MB |
+| `requests`, `impacket`, `sqlmap` | 105 MB |
+| `certipy-ad` environment | 83 MB |
+| NetExec environment | 234 MB |
+| `ffuf`, `httpx`, `nuclei`, `dnsx`, `subfinder` | 267 MB |
+| Wordlists | 141 MB |
+| nuclei templates | 47 MB (85 MB on disk: 14,178 small files) |
+| Server binary, and a second copy made by the `chmod +x` after it | 58 MB twice |
+
+A first build with an empty cache took 12.5 GB of disk on the test host: the
+image, the three base images and BuildKit's cache of the builder stages.
+`docker builder prune` returns all but the image.
 
 Checks:
 
@@ -500,18 +592,21 @@ External-surface tools:
 
 Limits on the assessment tools:
 
-- **Defaults.** `hydra`, `ffuf` and `httpx` on `PATH` are links to
-  `artex-tool-wrapper`, which puts the flags in `image/tool-defaults.txt`
-  (`/app/tool-defaults.txt` in the image) before the caller's arguments:
-  `hydra -t 4`, `ffuf -t 10 -rate 50`, `httpx -duc -t 10 -rl 50`. The tools'
-  own defaults are 16 tasks, 40 threads with no rate limit, and 50 threads at
-  150 requests per second. All three take the last occurrence of a flag, so a
-  value the agent passes replaces the default. `-duc` stops `httpx` asking its
-  vendor's update service for a newer version on every run. The real binaries
-  are `/usr/bin/hydra` and `/opt/tools/bin/{ffuf,httpx}`. If the file or a
-  tool's line is missing the wrapper refuses to run the tool. To change a
-  limit for one engagement, mount an edited file over
-  `/app/tool-defaults.txt`.
+- **Defaults.** Six tools on `PATH` are links to `artex-tool-wrapper`, which
+  puts the flags in `image/tool-defaults.txt` (`/app/tool-defaults.txt` in
+  the image) before the caller's arguments: `hydra`, `ffuf`, `httpx`, and
+  `nuclei`, `dnsx` and `subfinder`, whose lines are described in their own
+  sections above. For the first three: `hydra -t 4`, `ffuf -t 10 -rate 50`,
+  `httpx -duc -t 10 -rl 50`. The tools' own defaults are 16 tasks, 40 threads
+  with no rate limit, and 50 threads at 150 requests per second. All three
+  take the last occurrence of a flag, so a value the agent passes replaces
+  the default. `-duc` stops `httpx` asking its vendor's update service for a
+  newer version on every run. The real binaries are `/usr/bin/hydra` and
+  `/opt/tools/bin/{ffuf,httpx,nuclei,dnsx,subfinder}`. If the file or a
+  tool's line is missing the wrapper refuses to run the tool. The flags are
+  left out only for a call with no arguments on a terminal, so that the bare
+  command prints its usage; a piped run gets them. To change a limit for one
+  engagement, mount an edited file over `/app/tool-defaults.txt`.
 - **Ceilings.** Eleven `[Built-in]` intercept rules
   (`db/intercept_tool_rules.go`, seeded once under
   `intercept_default_rules_v5`). Denied: `hydra -t` above 16 or `-T` above 64;
@@ -541,7 +636,17 @@ Moving a pin:
 
 - **Debian packages** — change `PYTHON_IMAGE` and `DEBIAN_SNAPSHOT` together.
   The snapshot a base image was built from is in the comments of its
-  `/etc/apt/sources.list.d/debian.sources`.
+  `/etc/apt/sources.list.d/debian.sources`. Every package version in the pin
+  table moves with it: read them again from the new image
+  (`dpkg-query -W`) and correct the table.
+- **Go image** — change `GO_IMAGE`, tag and digest together. It builds the
+  server and the five Go tools, so all six binaries change; `go.mod` of each
+  tool states the Go version it needs.
+- **Node image and Playwright** — change `NODE_IMAGE`, or the three
+  `PLAYWRIGHT_*_VERSION` arguments together: `@playwright/mcp` and
+  `@playwright/cli` each carry their own copy of Playwright, and the build
+  installs a Chromium for each copy. The seeded browser MCP arguments
+  (`db/db.go`) and `make verify` start that Chromium; run both.
 - **`nuclei`** — change `NUCLEI_VERSION`; for its templates see "nuclei" above.
   Read `nuclei -h` of the new version against `db/intercept_nuclei_rules.go`:
   a new flag that fetches, uploads or updates needs a rule before it ships.
@@ -549,6 +654,8 @@ Moving a pin:
   release notes first; `httpx` in particular adds outbound features between
   releases. Check that the flags in `image/tool-defaults.txt` and in the rate
   rules still mean the same thing.
+- **`dnsx`, `subfinder`, impacket, certipy-ad, NetExec** — see "Moving a pin"
+  under "External-surface tools" and "Internal-network tools" above.
 - **Python packages** — regenerate the lockfile in the pinned base image and
   review the diff:
   `docker run --rm -v "$PWD/image/python:/lock" -w /lock "$PYTHON_IMAGE" sh -c 'pip install pip-tools && pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o sqlmap.txt sqlmap.in'`

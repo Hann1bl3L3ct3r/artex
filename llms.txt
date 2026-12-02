@@ -32,6 +32,8 @@ Use this file as a concise entry point for AI agents and LLMs working with this 
 - `selfupdate/`: Local bootstrap recovery (`Enabled = false` at compile time; remote checks/downloads disabled).
 - `internal/englishguard/`: CI test enforcing English-only shipped source (`ci/english_allowlist.txt`).
 - `internal/toolguard/`: Per-command memory, timeout, and PID limits for Bash and script tools.
+- `internal/toolinventory/`: Reads `image/tool-inventory.txt` and `image/tool-defaults.txt`, builds the note that tells agents what the image holds, and fails the tests when shipped text names a tool the inventory lacks.
+- `image/`: What `Dockerfile.safe` installs beyond the application: the tool inventory, the tool wrapper and its defaults, Python lockfiles, wordlist and nuclei template hashes, and `artex-verify-tools`.
 - `web/`: Next.js 16 / React 19 static-exported console embedded into the Go binary via `-tags embedui`.
 - `skills/`: Agent skills (`api-recon`, `playwright-cli`, `scopesentry`).
 - `Dockerfile.safe`, `docker-compose.safe.yml`, `Makefile`: Source-built, digest-pinned container distribution and `make verify` checks.
@@ -43,6 +45,7 @@ Use this file as a concise entry point for AI agents and LLMs working with this 
 3. Keep CORS credential-free (`Access-Control-Allow-Credentials` never set), console loopback-bound (`127.0.0.1:8787`), and recording proxy unpublished by default.
 4. Keep shipped code, prompts, UI copy, and docs in English (`go test ./internal/englishguard/...` must pass).
 5. Preserve offensive testing capabilities (root container parity, `nmap -sS`, Node 22, pinned Playwright/Chromium, skills, MCP) unless an explicit capability decision is made.
+6. A tool named to an agent is installed at build time from a pinned source and has a line in `image/tool-inventory.txt`, or is listed there as absent; nothing is fetched at run time, from a `latest` tag, or by `curl | sh` (`UPSTREAM.md`, "Runtime tools and wordlists").
 
 ## External Links
 

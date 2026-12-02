@@ -87,6 +87,19 @@ scope, rules of engagement, and applicable law.
 - Node 22 is copied from the pinned `node:22-slim` stage. `@playwright/mcp`,
   `@playwright/cli`, and `playwright` are installed at pinned versions, and
   Chromium is installed with `playwright install --with-deps chromium`.
+- Every Debian package comes from one `snapshot.debian.org` timestamp, the
+  one the base image was built from. A Debian security update published after
+  that date is not in the image until the snapshot is moved.
+- The assessment tools are installed at build time: Go tools built from
+  source at exact versions, Python tools from PyPI wheels by SHA-256 in a
+  virtual environment each, NetExec and the nuclei templates from one commit
+  each with a digest of the source tree, wordlists by SHA-256. `make verify`
+  asserts the set against `image/tool-inventory.txt` with no network.
+- Not pinned by a hash in this repository: the Dockerfile frontend
+  (`docker/dockerfile:1.7`), the three Playwright packages and the Chromium
+  build they download, and the Go tools, which are checked against
+  sum.golang.org by version. [`UPSTREAM.md`](UPSTREAM.md) lists every pin and
+  how to move it.
 - Release artifacts should be published with SHA-256 checksums and, once
   available, a signed image and SBOM. Signing is not yet automated.
 

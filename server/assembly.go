@@ -291,9 +291,10 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	} else {
 		imageToolNote = inv.AgentNote()
 	}
-	// The limits the image's wrapper puts on hydra, ffuf and httpx follow the
-	// inventory, and only when there is one: without it the process is not in
-	// the image and no wrapper is in front of those tools.
+	// The defaults the image's wrapper puts in front of its tools
+	// (image/tool-defaults.txt) follow the inventory, and only when there is
+	// one: without it the process is not in the image and no wrapper is in
+	// front of those tools.
 	if imageToolNote != "" {
 		if defaults, err := toolinventory.LoadImageDefaults(); err != nil {
 			log.Printf("[tools] tool defaults unreadable; agents are not told the image's limits: %v", err)

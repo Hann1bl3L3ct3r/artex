@@ -92,6 +92,7 @@ Security teams wanted ARTEX's multi-agent capability without pulling opaque preb
 - **Zero prebuilt ARTEX images:** `Dockerfile.safe` builds both the Next.js static console and the Go binary from this repository on digest-pinned base images.
 - **No remote self-update:** online release checks and binary downloads are compiled off (`selfupdate.Enabled = false`).
 - **Repeatable verification:** `make verify` checks every built image for known implant indicators, verifies Playwright/Chromium execution and `nmap -sS`, and prints the binary SHA-256 and image ID.
+- **Pinned tools, not runtime installs:** the assessment tools come from a Debian archive snapshot, Go builds at exact versions, PyPI wheels by hash, and source archives by commit and digest. [`UPSTREAM.md`](UPSTREAM.md) lists every pin.
 - **Public audit trail:** every imported upstream release is reviewed and documented under [`audit/`](audit/).
 
 </details>
@@ -112,7 +113,7 @@ Autonomous agents excel at broad, relentless exploration: enumerating attack sur
 ### Prerequisites
 
 - **Docker Engine with Compose v2** (standalone `docker-compose` also works; `make` detects either).
-- **~5 GB free disk** (Node 22, Playwright, and Chromium account for most of the image).
+- **~15 GB free disk for the first build.** The image is 3.6 GB, about half of it Node 22, Playwright, and Chromium; a build from an empty cache used 12.5 GB with its base images and builder stages, which `docker builder prune` returns afterwards.
 - **An LLM provider key** — Anthropic, OpenAI (Chat Completions or Responses API), Google Gemini, OpenAI-compatible gateways/local models, or **GlassBreak**.
 
 ### Run with Docker Compose
@@ -170,12 +171,23 @@ CGO_ENABLED=0 go build \
   -o artex ./cmd/artex
 ```
 
-Run `./artex -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788` with `ARTEX_PG_DSN` pointing at PostgreSQL. The bare binary does not bundle Node, Playwright, Chromium, or recon CLI tools — use `Dockerfile.safe` for full runtime capability.
+Run `./artex -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788` with `ARTEX_PG_DSN` pointing at PostgreSQL.
+
+The bare binary is the server and the console, nothing else. Compared with the image it leaves out:
+
+- **The browser runtime:** Node 22, Playwright MCP/CLI, Chromium, and the locked Puppeteer runtime of the `api-recon` skill. The browser tools and that skill need them on the host.
+- **The assessment tools and wordlists:** `nmap`, the SSH and database clients, `hydra`, `sqlmap`, `ffuf`, `httpx`, `nuclei` with its templates, `impacket`, NetExec, `certipy`, `smbclient`, `ldapsearch`, `snmpwalk`, `testssl.sh`, `sslscan`, `dnsx`, `subfinder`, and `/usr/share/wordlists` ([`image/tool-inventory.txt`](image/tool-inventory.txt) is the full list). Agents get whatever the host has on `PATH`, at whatever version it has.
+- **The inventory in the agent's instructions:** the server reads `/app/tool-inventory.txt` and `/app/tool-defaults.txt` and tells every agent what is installed and at which limits. With no file there it says nothing, and an agent finds out by trying. `ARTEX_TOOL_INVENTORY` and `ARTEX_TOOL_DEFAULTS` point the server at files elsewhere; write them to match the host.
+- **The tool wrapper:** in the image, `hydra`, `ffuf`, `httpx`, `nuclei`, `dnsx` and `subfinder` start with lowered limits and no update check, `nuclei` runs only the templates baked into the image, and `dnsx` asks the container's own resolver. On a host each runs at its own defaults: `nuclei` downloads and updates its templates and uses its vendor's interactsh servers, and `dnsx` sends every query to public resolvers. The built-in intercept rules live in the database, so the ceilings and the approval holds apply either way.
+- **The container:** agent commands run on the host itself, as the user that started `artex`.
+
+Use `Dockerfile.safe` for the full, verified runtime.
 
 ## Key Capabilities
 
 - **Autonomous multi-agent orchestration:** A Goals agent structures objectives, an event-driven Planner maintains the exploration graph, and concurrent Workers (live-scalable 1–50 across a multi-model pool) execute intents. A Main Conversation Agent lets operators steer, pause, resume, or re-steer closed tasks in place.
 - **Full offensive toolchain:** Shell and file tools with per-command resource guards, Playwright MCP/CLI + bundled Chromium, preinstalled locked `api-recon` runtime, custom Python tools, DNS/network recon, and raw SYN scans with `nmap`.
+- **Pinned assessment tools in the image:** `hydra`, `sqlmap`, `ffuf`, `httpx`, `nuclei` with a fixed template set, `impacket`, NetExec, `certipy`, SMB/LDAP/SNMP and SSH/database clients, `testssl.sh`, `sslscan`, `dnsx`, `subfinder`, and ten wordlists including `rockyou.txt`. Agents are told what is installed, the fast tools start at lowered limits, and built-in rules hold runtime installs, relays, password sprays, directory writes and third-party lookups for the operator.
 - **Traffic capture, Repeater & identity diffing:** Embedded MITM recording proxy with SQLite FTS5 trigram search, a Burp-style Repeater preserving raw request targets, and `diff_identity` for deterministic BOLA/IDOR comparison across recorded exchanges.
 - **Out-of-band callback fabric (OAST):** Opt-in loopback HTTP callback listener (`ARTEX_OAST=1`) exposing `oast_token` and `oast_poll` for blind SSRF, XXE, and OOB injection confirmation.
 - **Evidence-backed findings, cases & retests:** Findings retain task/asset lineage, bound HTTP traffic, reproduction screenshots, AI auto-merge into unified cases, remarks/editing, IM/email/webhook notifications, and a dedicated retest workflow (`reproduced`, `fixed`, `inconclusive`).
@@ -223,6 +235,8 @@ flowchart TD
 | **Online self-update** | Enabled, points upstream | Compiled off (`selfupdate.Enabled = false`); repo fixed to `failsafe-security/artex` |
 | **Extra capabilities** | — | Opt-in HTTP OAST fabric (`oast/`), `diff_identity` BOLA comparison, hot-path perf & WAL optimizations |
 | **Runtime parity** | Root + Node 22 + Playwright + Chromium + `nmap` | Preserved (`no-new-privileges` + container mem/PID caps added in compose) |
+| **Assessment tools** | Prompts and rules name `sqlmap`, `hydra`, `rockyou.txt`, `mysql`, `psql` and `ssh`; the image holds none, so agents install them at run time | Installed at build time from pinned sources, asserted by `make verify`, and listed to the agent ([`image/tool-inventory.txt`](image/tool-inventory.txt)) |
+| **Runtime installs & tool limits** | No rule for `apt`, `pip`, `npx` or `curl \| sh`; tools run at their own defaults | Installs held for the operator; lowered tool defaults with denied ceilings; relay, sprays, directory writes and `subfinder` runs held for the operator |
 
 See [`UPSTREAM.md`](UPSTREAM.md) and [`audit/artex-v0.3.32-audit.md`](audit/artex-v0.3.32-audit.md) for the full line-by-line delta.
 
@@ -250,7 +264,7 @@ Verify a locally built Docker image:
 make verify
 ```
 
-This asserts known implant markers (`verifyCaptcha`, `tomicdd`, `congdonglinux`) are absent from `/app/artex`, validates Node, Playwright MCP/CLI, headless Chromium launch, and `nmap -sS`, and prints the binary SHA-256 and image ID.
+This asserts known implant markers (`verifyCaptcha`, `tomicdd`, `congdonglinux`) are absent from `/app/artex`, validates Node, Playwright MCP/CLI, headless Chromium launch, and `nmap -sS`, and prints the binary SHA-256 and image ID. It also runs `artex-verify-tools` with no network: every line of `image/tool-inventory.txt` against the filesystem, the wordlist and nuclei template hashes, and a start or loopback self-test of each assessment tool.
 
 Every push and pull request runs four GitHub Actions jobs (`.github/workflows/build.yml`):
 
@@ -270,7 +284,7 @@ ARTEX_PG_DSN=postgres://user:pass@127.0.0.1:5432/artex_test?sslmode=disable go t
 
 | Guide | Purpose |
 | --- | --- |
-| [`UPSTREAM.md`](UPSTREAM.md) | Upstream provenance, deliberate changes from `RuoJi6/ARTEX`, and update policy |
+| [`UPSTREAM.md`](UPSTREAM.md) | Upstream provenance, deliberate changes from `RuoJi6/ARTEX`, every pin of the image build, and update policy |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability disclosure, deployment hardening, supply chain, and residual risks |
 | [`audit/artex-v0.3.32-audit.md`](audit/artex-v0.3.32-audit.md) | Full source-import security audit of upstream `v0.3.15` → `v0.3.32` |
 | [`audit/artex-v0.3.15-audit.md`](audit/artex-v0.3.15-audit.md) | Initial `v0.3.15` source audit and November 2026 implant analysis |
