@@ -76,6 +76,11 @@ type Inventory struct {
 	// Absent maps a name that is deliberately not installed to the reason
 	// shipped text may still mention it.
 	Absent map[string]string
+
+	// The installed names again, in file order, for text shown to an agent.
+	CommandList  []string
+	PyModuleList []string
+	WordlistList []string
 }
 
 // Load reads an inventory file. Blank lines and lines starting with '#' are
@@ -117,10 +122,13 @@ func Load(path string) (*Inventory, error) {
 		switch kind {
 		case "command":
 			inv.Commands[name] = true
+			inv.CommandList = append(inv.CommandList, name)
 		case "pymodule":
 			inv.PyModules[name] = true
+			inv.PyModuleList = append(inv.PyModuleList, name)
 		case "wordlist":
 			inv.Wordlists[name] = true
+			inv.WordlistList = append(inv.WordlistList, name)
 		case "absent":
 			if len(fields) < 3 {
 				return nil, fmt.Errorf("%s:%d: absent %q needs a reason", path, n, name)

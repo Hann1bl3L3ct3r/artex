@@ -3,10 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/toolinventory"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -32,6 +36,8 @@ func TestWireTools(t *testing.T) {
 	}
 	defer pg.Close()
 
+	// No image inventory here, so Bash gets no inventory note either.
+	t.Setenv(toolinventory.PathEnv, filepath.Join(t.TempDir(), "none.txt"))
 	wireTools(pg, nil) // nil domainReg: test only covers filter/decoration, not injection
 	t.Cleanup(func() { agent.ToolResolve = nil })
 	// Prevent interactive-shell Bash decoration: if the worker agent has
@@ -100,6 +106,56 @@ func TestWireTools(t *testing.T) {
 	conf := props["confidence"].(map[string]any)
 	if conf["default"] != "inferred" {
 		t.Errorf("confidence.default = %v, want inferred", conf["default"])
+	}
+}
+
+// Inside the image, every agent that has Bash is told what the image holds and
+// that installing software needs approval. The text comes from the inventory
+// file the image build asserts, read when the tools are wired.
+func TestWireToolsTellsBashWhatTheImageHolds(t *testing.T) {
+	dsn, _, err := db.DSN()
+	if err != nil {
+		t.Skipf("no database config (%v) — skipping", err)
+	}
+	pg, err := db.Open(dsn)
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer pg.Close()
+
+	path := filepath.Join(t.TempDir(), "tool-inventory.txt")
+	inventory := "command sqlmap\ncommand hydra\npymodule requests\nwordlist rockyou.txt\nabsent hping3 named only as a denied flood\n"
+	if err := os.WriteFile(path, []byte(inventory), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(toolinventory.PathEnv, path)
+	t.Setenv("AGENT_CORE_DISABLE_INTERACTIVE_SHELL", "1")
+	wireTools(pg, nil)
+	t.Cleanup(func() { agent.ToolResolve = nil })
+
+	ts := agent.NewToolSet(nil, "")
+	base := append(ts.WorkerTools(), actool.DefaultTools()...)
+	plain := actool.NewBash().Description()
+	for _, agentKey := range []string{"worker", "planner"} {
+		bash, ok := names(agent.ToolResolve(context.Background(), agentKey, base))["Bash"]
+		if !ok {
+			t.Fatalf("%s lost Bash", agentKey)
+		}
+		desc := bash.Description()
+		if !strings.HasPrefix(desc, plain) {
+			t.Errorf("%s: the note replaced the Bash description instead of following it", agentKey)
+		}
+		for _, want := range []string{"sqlmap, hydra", "requests", toolinventory.WordlistDir + ": rockyou.txt", "Do not install software at run time"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s: Bash description lacks %q", agentKey, want)
+			}
+		}
+		if strings.Contains(desc, "hping3") {
+			t.Errorf("%s: Bash description advertises a tool the image does not hold", agentKey)
+		}
+		if strings.Count(desc, "Do not install software at run time") != 1 {
+			t.Errorf("%s: the note was appended more than once", agentKey)
+		}
 	}
 }
 

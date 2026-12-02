@@ -1,0 +1,134 @@
+package toolinventory
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestAgentNoteListsWhatTheInventoryDeclares(t *testing.T) {
+	inv, err := loadText(t, strings.Join([]string{
+		"command nmap",
+		"command hydra",
+		"pymodule requests",
+		"wordlist rockyou.txt",
+		"wordlist common.txt",
+		"absent hping3 named only as a denied flood",
+		"",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := inv.AgentNote()
+	for _, want := range []string{
+		"callable from Bash: nmap, hydra.",
+		"beyond its standard library: requests.",
+		"Wordlists are in " + WordlistDir + ": rockyou.txt, common.txt.",
+		"not listed here is not installed",
+		"Do not install software at run time",
+		"operator approval",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q:\n%s", want, note)
+		}
+	}
+	// A name that is deliberately absent is not advertised.
+	if strings.Contains(note, "hping3") {
+		t.Errorf("note names an absent tool:\n%s", note)
+	}
+	if !strings.HasPrefix(note, "\n\n") {
+		t.Error("note does not start a new paragraph of the tool description")
+	}
+}
+
+func TestAgentNoteIsEmptyWithoutAnInventory(t *testing.T) {
+	var none *Inventory
+	if note := none.AgentNote(); note != "" {
+		t.Errorf("nil inventory produced a note: %q", note)
+	}
+	empty, err := loadText(t, "# nothing declared\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note := empty.AgentNote(); note != "" {
+		t.Errorf("empty inventory produced a note: %q", note)
+	}
+}
+
+func TestLoadImageFollowsTheEnvironment(t *testing.T) {
+	root := t.TempDir()
+
+	// No file: no inventory and no error. A binary outside the image says nothing.
+	t.Setenv(PathEnv, filepath.Join(root, "missing.txt"))
+	inv, err := LoadImage()
+	if err != nil || inv != nil {
+		t.Fatalf("missing file: inventory=%v err=%v, want nil, nil", inv, err)
+	}
+
+	writeFile(t, root, "inventory.txt", "command sqlmap\n")
+	t.Setenv(PathEnv, filepath.Join(root, "inventory.txt"))
+	inv, err = LoadImage()
+	if err != nil || inv == nil || !inv.Commands["sqlmap"] {
+		t.Fatalf("present file: inventory=%+v err=%v", inv, err)
+	}
+
+	// A file that is there but malformed is an error, not silence.
+	writeFile(t, root, "broken.txt", "binary sqlmap\n")
+	t.Setenv(PathEnv, filepath.Join(root, "broken.txt"))
+	if _, err := LoadImage(); err == nil {
+		t.Fatal("a malformed inventory was accepted")
+	}
+}
+
+// The paths the server reads and tells agents about are the ones the image
+// build writes.
+func TestImagePathsMatchTheDockerfile(t *testing.T) {
+	root, err := FindRepoRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile.safe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"COPY " + InventoryPath + " " + ImagePath,
+		"COPY --from=wordlists /wordlists/ " + WordlistDir + "/",
+	} {
+		if !strings.Contains(string(dockerfile), want) {
+			t.Errorf("Dockerfile.safe has no line %q", want)
+		}
+	}
+	script, err := os.ReadFile(filepath.Join(root, "image", "verify-tools.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{ImagePath, "wordlists=" + WordlistDir} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("image/verify-tools.sh does not use %q", want)
+		}
+	}
+}
+
+// The note built from the shipped inventory stays short: it is part of the
+// Bash tool description and is sent with every request.
+func TestShippedInventoryNoteIsBounded(t *testing.T) {
+	root, err := FindRepoRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Load(filepath.Join(root, filepath.FromSlash(InventoryPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := inv.AgentNote()
+	for _, want := range []string{"sqlmap", "hydra", "ffuf", "httpx", "requests", WordlistDir, "rockyou.txt"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the shipped note does not mention %s", want)
+		}
+	}
+	if len(note) > 1500 {
+		t.Errorf("the shipped note is %d bytes; keep it under 1500", len(note))
+	}
+}

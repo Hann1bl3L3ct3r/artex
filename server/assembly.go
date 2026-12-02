@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/toolinventory"
 	"github.com/Autumn-27/artex/oast"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/skill"
@@ -282,6 +283,14 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	// bashInteractiveShellNote is appended to Bash's description ONLY for agents whose
 	// interactive_shell is on, so Bash points at shell_open for interactive programs
 	// without ever referencing a tool that isn't injected (§14.1/§14.2).
+	// imageToolNote is appended to Bash's description for every agent that has
+	// Bash. Empty when the process does not run in the image.
+	imageToolNote := ""
+	if inv, err := toolinventory.LoadImage(); err != nil {
+		log.Printf("[tools] tool inventory unreadable; agents are not told what is installed: %v", err)
+	} else {
+		imageToolNote = inv.AgentNote()
+	}
 	const bashInteractiveShellNote = "\n\nFor programs that need [interactive input] (interactive ssh login / REPLs such as mysql, psql, python / password or yes/no prompts / nc reverse shells), do not use Bash (it has no stdin and will hang); use shell_open to start an interactive session instead (shell_close when done). One-off, non-interactive commands still use Bash."
 	agent.ToolResolve = func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool {
 		rows, err := pg.ListTools()
@@ -348,6 +357,17 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			for i, t := range out {
 				if t.Name() == "Bash" {
 					out[i] = agent.DecorateTool(t, t.Description()+note, t.InputSchema())
+					break
+				}
+			}
+		}
+		// image inventory: what the runtime image holds, and that installing
+		// software needs approval. Unlike the shell hints above this is not
+		// operator-entered text: it is read from the file the image build asserts.
+		if imageToolNote != "" {
+			for i, t := range out {
+				if t.Name() == "Bash" {
+					out[i] = agent.DecorateTool(t, t.Description()+imageToolNote, t.InputSchema())
 					break
 				}
 			}

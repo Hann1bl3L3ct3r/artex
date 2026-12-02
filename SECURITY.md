@@ -40,8 +40,12 @@ scope, rules of engagement, and applicable law.
   execution.
 - **Expect root inside the container.** The image runs as root, matching
   upstream, so nmap raw scans work. Root also means an agent can install
-  software at run time; the image ships the tools its prompts name so that it
-  does not need to (`image/tool-inventory.txt`). Keep
+  software at run time. The image ships the tools its prompts name so that it
+  does not need to (`image/tool-inventory.txt`), and built-in intercept rules
+  hold `apt`, `pip`, `npm -g`, `npx`, `go install` and `curl | sh` for your
+  approval. Those rules are patterns, not a boundary: disable one and the
+  install runs, and a download saved to a file and run later is not matched.
+  Keep
   `no-new-privileges`, do not add `privileged: true`, and never mount the Docker
   socket. Treat the container as a high-value host if it is compromised.
 - **Review skills.** `skills/` is copied into the image. A skill can instruct

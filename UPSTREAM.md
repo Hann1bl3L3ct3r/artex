@@ -288,6 +288,21 @@ Checks:
   It works from a vocabulary of tool names in that package, so it does not see
   a tool the vocabulary lacks.
 
+Runtime installation:
+
+- Four `[Built-in]` intercept rules (`db/intercept_install_rules.go`, seeded
+  once under `intercept_default_rules_v4`) hold an install for the operator:
+  `apt` / `apt-get` / `aptitude` / `dpkg -i`; `pip` / `pipx`; `npm install -g`,
+  `npm exec`, `npm init <name>`, `npx`, `go install`, `gem install`,
+  `cargo install`; and a download piped into a shell or interpreter. They ask,
+  wait 300 seconds, then refuse. Upstream has no rule for any of these.
+- The Bash tool description of every agent ends with the image's inventory and
+  the rule on installing, built at startup from `/app/tool-inventory.txt`
+  (`ARTEX_TOOL_INVENTORY` overrides the path). No file, no note.
+- Not covered by a rule: a local `npm install`, and a download that is saved
+  and then run as separate commands. `npx` asks unless its first argument
+  starts with `--no`.
+
 Moving a pin:
 
 - **Debian packages** — change `PYTHON_IMAGE` and `DEBIAN_SNAPSHOT` together.

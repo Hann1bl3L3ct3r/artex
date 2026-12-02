@@ -74,6 +74,14 @@ try:
     expect(api('/api/auth/login', 'POST', {'username': 'ARTEX', 'password': 'wrong', 'captcha': 'smoke-canary'}), 401)
     expect(api('/api/auth/login', 'POST', {'username': 'ARTEX', 'password': password}), 200)
     expect(api('/api/tasks', token=token), 200)
+    # A fresh database holds the rules that put a runtime install in front of
+    # the operator, and the image holds the inventory agents are told about.
+    rules = expect(api('/api/intercept/rules', token=token), 200)
+    rules = rules if isinstance(rules, list) else rules.get('rules', [])
+    install_rules = [rule for rule in rules if rule['name'].startswith('[Built-in] Runtime install')]
+    assert len(install_rules) == 4, [rule['name'] for rule in rules]
+    assert all(rule['enabled'] and rule['action'] == 'ask' for rule in install_rules), install_rules
+    docker('exec', app, 'test', '-s', '/app/tool-inventory.txt')
     update = expect(api('/api/update/check?force=1', token=token), 200)
     assert update['disabled'] is True and update['has_update'] is False
     expect(api('/api/update/apply', 'POST', {}, token), 403)
