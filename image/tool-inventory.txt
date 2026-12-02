@@ -79,6 +79,16 @@ command impacket-secretsdump
 command ntlmrelayx.py
 command impacket-ntlmrelayx
 
+# External surface. testssl.sh installs the command testssl; both names are
+# on PATH. dnsx resolves through this container's resolver unless given -r.
+# subfinder asks third-party services about a domain, and a built-in rule
+# holds a run for the operator.
+command testssl
+command testssl.sh
+command sslscan
+command dnsx
+command subfinder
+
 # Python libraries for the agent's own scripts
 pymodule requests
 pymodule impacket
@@ -99,5 +109,4 @@ wordlist top-usernames-shortlist.txt
 absent hping3 named by the approval policy only as an example of a flood it denies
 absent ncat matched by the built-in data exfiltration deny rule; the installed netcat is nc
 absent aiohttp matched by the built-in deny rule on HTTP DELETE from Python; nothing tells the agent to use it
-absent dnsx linked into the server as a Go library; a log line names it
 absent masscan matched by the built-in rate rule, for a copy installed with operator approval

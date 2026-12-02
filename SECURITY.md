@@ -60,7 +60,13 @@ scope, rules of engagement, and applicable law.
   password list, and changes to directory objects for your approval; agree the
   lockout policy and what may be written to the directory with the client
   before you approve one, and note that a single password tried across a user
-  list is not held. Keep
+  list is not held. For the external surface the image holds `testssl.sh`,
+  `sslscan`, `dnsx` and `subfinder`. `dnsx` asks the container's own resolver
+  and not its built-in list of public ones, so the names it tries go where
+  your host's DNS goes; an agent can still point it at another server with
+  `-r`. `subfinder` works by sending the client's domain to third-party
+  services, and a built-in rule holds each run for your approval: approve it
+  only when passive enumeration is in the rules of engagement. Keep
   `no-new-privileges`, do not add `privileged: true`, and never mount the Docker
   socket. Treat the container as a high-value host if it is compromised.
 - **Review skills.** `skills/` is copied into the image. A skill can instruct

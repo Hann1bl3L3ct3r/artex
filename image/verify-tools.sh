@@ -97,7 +97,35 @@ banner 'max 7 tasks per 1 server' hydra -l probe -P "$probe" -t 7 127.0.0.1 ftp
 banner "Threads +: $ffuf_default([^0-9]|\$)" ffuf -u http://127.0.0.1:9/FUZZ -w "$probe"
 banner 'Threads +: 7([^0-9]|$)' ffuf -u http://127.0.0.1:9/FUZZ -w "$probe" -t 7
 rm -f "$probe" hydra.restore
-echo "tool defaults: applied"
+# A default that names @resolvers must reach the tool as this container's name
+# servers. The wrapper prints its command line instead of running it; standard
+# input is not a terminal here and there are no arguments, which is the piped
+# run that must not go out at the tool's own defaults.
+resolvers=$(awk '$1 == "nameserver" && $2 != "" { printf "%s%s", sep, $2; sep = "," }' /etc/resolv.conf 2> /dev/null)
+resolvers=${resolvers:-127.0.0.1}
+pinned=0
+while read -r name _ rest; do
+  case "$name" in
+    '' | '#'* | when) continue ;;
+  esac
+  case " $rest " in
+    *' @resolvers '*) ;;
+    *) continue ;;
+  esac
+  shown=$(ARTEX_TOOL_SHOW=1 "$name" < /dev/null)
+  case " $shown " in
+    *'@resolvers'*)
+      echo "tool defaults: $name is still given the word @resolvers: $shown"
+      exit 1
+      ;;
+    *" $resolvers "*) pinned=$((pinned + 1)) ;;
+    *)
+      echo "tool defaults: $name is not given the resolvers of /etc/resolv.conf ($resolvers): $shown"
+      exit 1
+      ;;
+  esac
+done < "$defaults"
+echo "tool defaults: applied; $pinned tools resolve through $resolvers"
 
 # nuclei: the pinned engine, the baked templates, and a scan with no network.
 # The digest is taken after nuclei has run, so it also shows that running it
@@ -220,6 +248,86 @@ fi
   exit 1
 }
 echo "internal-network tools: ok"
+
+# The external-surface tools. The two TLS scanners run against a server on
+# loopback: testssl.sh is a shell script that needs hexdump, ps and openssl at
+# run time, and only a scan shows they are all there.
+banner 'testssl +[0-9]+\.[0-9]' testssl --version
+banner 'testssl\.sh +[0-9]+\.[0-9]' testssl.sh --version
+banner '[0-9]+\.[0-9]+\.[0-9]+' sslscan --version
+tls=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tls/key.pem" -out "$tls/cert.pem" \
+  -days 2 -subj /CN=artex-selftest > /dev/null 2>&1
+openssl s_server -accept 127.0.0.1:18443 -cert "$tls/cert.pem" -key "$tls/key.pem" -www > /dev/null 2>&1 &
+server=$!
+tries=0
+until openssl s_client -connect 127.0.0.1:18443 < /dev/null > /dev/null 2>&1; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 50 ]; then
+    echo "TLS self-test: the loopback server did not come up"
+    kill "$server" 2> /dev/null || true
+    exit 1
+  fi
+  sleep 0.2
+done
+sslscan_out=$(sslscan --no-colour 127.0.0.1:18443 2>&1 || true)
+testssl_out=$(testssl.sh --quiet --color 0 --nodns none -p 127.0.0.1:18443 2>&1 || true)
+kill "$server" 2> /dev/null || true
+rm -rf "$tls"
+if ! printf '%s\n' "$sslscan_out" | grep -m 1 -E 'TLSv1\.3 +enabled'; then
+  echo "FAILED: sslscan did not report TLS 1.3 on the loopback server"
+  printf '%s\n' "$sslscan_out" | tail -n 10
+  exit 1
+fi
+if ! printf '%s\n' "$testssl_out" | grep -m 1 -E 'TLS 1\.3 +offered'; then
+  echo "FAILED: testssl.sh did not report TLS 1.3 on the loopback server"
+  printf '%s\n' "$testssl_out" | tail -n 10
+  exit 1
+fi
+# dnsx, against a resolver on loopback that answers every A query with one
+# documentation address. With no network this completes only if dnsx starts
+# without an update check and asks the resolver it was given.
+banner 'Current Version: [0-9]' dnsx -version
+stub=$(mktemp)
+cat > "$stub" << 'EOF'
+import socket
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind(("127.0.0.1", 53))
+while True:
+    query, peer = sock.recvfrom(2048)
+    end = 12
+    while query[end]:
+        end += query[end] + 1
+    question = query[12:end + 5]
+    answer = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([192, 0, 2, 53])
+    sock.sendto(query[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + question + answer, peer)
+EOF
+python3 "$stub" > /dev/null 2>&1 &
+server=$!
+tries=0
+until [ -n "$(dig +short +tries=1 +time=1 @127.0.0.1 ready.example.com A 2> /dev/null)" ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 20 ]; then
+    echo "dnsx self-test: the loopback resolver did not come up"
+    kill "$server" 2> /dev/null || true
+    exit 1
+  fi
+  sleep 0.2
+done
+dnsx_out=$(printf 'artex-selftest.example.com\n' | dnsx -silent -nc -a -resp -r 127.0.0.1 2>&1 || true)
+kill "$server" 2> /dev/null || true
+rm -f "$stub"
+if ! printf '%s\n' "$dnsx_out" | grep -m 1 -F '192.0.2.53'; then
+  echo "FAILED: dnsx did not resolve through the loopback resolver"
+  printf '%s\n' "$dnsx_out" | tail -n 10
+  exit 1
+fi
+# subfinder cannot do its work without the services it asks. Starting it and
+# listing its sources shows the binary runs with no update check.
+banner 'Current Version: v[0-9]' subfinder -version
+banner 'crtsh' subfinder -ls
+echo "external-surface tools: ok"
 
 # sqlmap runs from its own environment; the default interpreter must not see it.
 if python3 -c 'import sqlmap' > /dev/null 2>&1; then

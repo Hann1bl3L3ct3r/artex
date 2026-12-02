@@ -50,6 +50,10 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 		{"Bash", map[string]string{"command": "nuclei -uc -uq 'product:nginx' -ue shodan"}, "nuclei: targets from a search engine"},
 		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -ni=false"}, "nuclei: image defaults switched off"},
 		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -tags cve,dos"}, "nuclei: denial-of-service"},
+		// The external-surface tools.
+		{"Bash", map[string]string{"command": "dnsx -d example.com -w /usr/share/wordlists/raft-small-words.txt -t 500"}, "Rate limit: dnsx"},
+		{"Bash", map[string]string{"command": "cat hosts.txt | dnsx -silent -a -rl 0"}, "Rate limit: dnsx"},
+		{"Bash", map[string]string{"command": "subfinder -up"}, "Tool self-update: dnsx and subfinder"},
 		// An interactive shell is covered like Bash.
 		{"shell_send", map[string]string{"text": "hydra -l root -P pw.txt -t 48 10.0.0.5 ssh\n"}, "Rate limit: hydra"},
 	}
@@ -77,6 +81,9 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 		{"certipy shadow auto -u svc@corp.example.com -p pw -account srv01", "Directory write: certipy"},
 		{"addcomputer.py corp.example.com/svc:pw -computer-name 'EVIL$' -dc-ip 10.0.0.5", "Directory write: impacket"},
 		{"rbcd.py corp.example.com/svc:pw -delegate-from 'EVIL$' -delegate-to 'SRV01$' -action write", "Directory write: impacket"},
+		// subfinder tells third parties which domain is being assessed.
+		{"subfinder -d example.com -silent | httpx -silent -title", "Third-party disclosure: subfinder"},
+		{"cat domains.txt | subfinder -silent -o subs.txt", "Third-party disclosure: subfinder"},
 	}
 	for _, tc := range asks {
 		dec, matched := ic.Match("Bash", toolInput(t, map[string]string{"command": tc.command}))
@@ -118,6 +125,11 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 		"rbcd.py corp.example.com/svc:pw -delegate-to 'SRV01$' -dc-ip 10.0.0.5 -action read",
 		"certipy find -u svc@corp.example.com -p 'Winter2026!' -dc-ip 10.0.0.5 -vulnerable -stdout",
 		"certipy shadow list -u svc@corp.example.com -p pw -account srv01",
+		"dnsx -l hosts.txt -a -resp -t 50 -rl 200",
+		"cat hosts.txt | dnsx -silent -a -r 10.0.0.5",
+		"subfinder -ls",
+		"testssl.sh --quiet -p -S 10.0.0.5:443",
+		"sslscan --no-colour 10.0.0.5:443",
 	}
 	for _, command := range passes {
 		if dec, matched := ic.Match("Bash", toolInput(t, map[string]string{"command": command})); matched {

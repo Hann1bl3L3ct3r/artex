@@ -88,19 +88,28 @@ try:
     by_action = {'deny': set(), 'ask': set()}
     for rule in rules:
         if rule['name'].startswith(('[Built-in] Rate limit: ', '[Built-in] sqlmap: ', '[Built-in] Tool self-update: ', '[Built-in] nuclei: ',
-                                    '[Built-in] Relay: ', '[Built-in] Account lockout: ', '[Built-in] Directory write: ')):
+                                    '[Built-in] Relay: ', '[Built-in] Account lockout: ', '[Built-in] Directory write: ',
+                                    '[Built-in] Third-party disclosure: ')):
             assert rule['enabled'], rule
             by_action[rule['action']].add(rule['name'])
     # Nine denials for hydra, ffuf, httpx, nmap, masscan and sqlmap, eight for
-    # nuclei. Two asks for sqlmap, four for the internal-network tools.
-    assert len(by_action['deny']) == 17 and len(by_action['ask']) == 6, by_action
+    # nuclei, two for dnsx and subfinder. Two asks for sqlmap, four for the
+    # internal-network tools, one for subfinder.
+    assert len(by_action['deny']) == 19 and len(by_action['ask']) == 7, by_action
     # The internal-network tools start, by both names, from a running container.
     names = docker('exec', app, 'sh', '-c', 'for tool in nxc netexec certipy certipy-ad secretsdump.py impacket-secretsdump; do command -v "$tool"; done').stdout.split()
     assert len(names) == 6, names
     docker('exec', app, 'python3', '-c', 'import impacket, requests')
     docker('exec', app, 'test', '-s', '/app/tool-defaults.txt')
-    wrapped = docker('exec', app, 'sh', '-c', 'for tool in hydra ffuf httpx nuclei; do readlink -f "$(command -v "$tool")"; done').stdout.split()
-    assert wrapped == ['/usr/local/bin/artex-tool-wrapper'] * 4, wrapped
+    wrapped = docker('exec', app, 'sh', '-c', 'for tool in hydra ffuf httpx nuclei dnsx subfinder; do readlink -f "$(command -v "$tool")"; done').stdout.split()
+    assert wrapped == ['/usr/local/bin/artex-tool-wrapper'] * 6, wrapped
+    # dnsx is given the running container's own name servers, not its built-in
+    # list of public resolvers, also when its input comes from a pipe.
+    resolvers = docker('exec', app, 'sh', '-c', "awk '$1 == \"nameserver\" { print $2 }' /etc/resolv.conf | paste -sd, -").stdout.strip()
+    shown = docker('exec', app, 'sh', '-c', 'echo example.com | ARTEX_TOOL_SHOW=1 dnsx').stdout.split()
+    assert resolvers and shown[-2:] == ['-r', resolvers], (resolvers, shown)
+    names = docker('exec', app, 'sh', '-c', 'for tool in testssl testssl.sh sslscan; do command -v "$tool"; done').stdout.split()
+    assert len(names) == 3, names
     # nuclei scans with the baked templates from inside a container that has no
     # route out: this network is internal, so a download would fail the run.
     listed = docker('exec', app, 'sh', '-c', 'nuclei -tl -silent | wc -l').stdout.strip()

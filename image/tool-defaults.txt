@@ -25,6 +25,9 @@
 #
 #   NAME   BINARY               [NAME=value...] FLAGS
 #   when   NAME TRIGGER FLAGS   add FLAGS when the caller passes TRIGGER
+#
+# @resolvers among the flags stands for the name servers in /etc/resolv.conf,
+# comma separated; the wrapper fills it in on every run.
 
 # -t: parallel connections per target.
 hydra  /usr/bin/hydra       -t 4
@@ -52,3 +55,15 @@ nuclei /opt/tools/bin/nuclei NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates NUCLEI_C
 # downloads a browser of its own on first use. nuclei rejects -sc on a run that
 # is not headless, so it cannot be a default above.
 when nuclei -headless -sc
+
+# dnsx sends its queries to eight public resolvers unless it is told otherwise,
+# so every name it is asked about, found or guessed, would go to them. -r gives
+# it this container's resolver; a -r the caller passes replaces it.
+# -t: threads. -rl: queries per second; dnsx has no limit of its own.
+dnsx   /opt/tools/bin/dnsx  -duc -t 10 -rl 50 -r @resolvers
+
+# subfinder asks third-party services about a domain; a built-in rule holds a
+# run for the operator. -r is used only with -nW / -active, which resolves what
+# was found: without it those names go to public resolvers too. A -r the caller
+# passes is used as well as this one, not instead of it.
+subfinder /opt/tools/bin/subfinder -duc -r @resolvers

@@ -15,7 +15,8 @@ import (
 func allToolRules() []interceptSeedRule {
 	rules := append([]interceptSeedRule{}, defaultInterceptRulesV5...)
 	rules = append(rules, defaultInterceptRulesV6...)
-	return append(rules, defaultInterceptRulesV7...)
+	rules = append(rules, defaultInterceptRulesV7...)
+	return append(rules, defaultInterceptRulesV8...)
 }
 
 // toolRule returns the tool rule whose name contains part.
@@ -310,6 +311,8 @@ func TestToolRulesDoNotReadAcrossInputFields(t *testing.T) {
 		`{"command":"nxc smb 10.0.0.5 -u svc_backup -p 'Winter2026!' --shares","description":"one account; not -u users.txt -p passwords.txt"}`,
 		`{"command":"certipy find -u svc@corp.example.com -p 'Winter2026!' -dc-ip 10.0.0.5","description":"read only: no shadow auto, no account create"}`,
 		`{"command":"rbcd.py corp.example.com/svc:pw -delegate-to SRV01$ -dc-ip 10.0.0.5","description":"read; -action write comes later"}`,
+		`{"command":"dnsx -l hosts.txt -a -resp","description":"image defaults; not -t 500 and not -rl 0"}`,
+		`{"command":"subfinder -ls","description":"list the sources only; -d example.com waits for the operator"}`,
 		`{"cmd":["nmap","-sV","10.0.0.5"],"note":"nmap without -T5"}`,
 	}
 	for _, rule := range allToolRules() {
@@ -371,6 +374,17 @@ func TestToolRulesLeaveOrdinaryCommandsAlone(t *testing.T) {
 		"grep -rn ntlmrelayx notes/ | head",
 		"smbclient -L //10.0.0.5 -U 'corp/svc%Winter2026!'",
 		"ldapsearch -x -H ldap://10.0.0.5 -b 'DC=corp,DC=example,DC=com' -D svc@corp.example.com -w pw '(objectClass=user)' sAMAccountName",
+		"dnsx -l hosts.txt -a -aaaa -cname -resp -json -o dnsx.jsonl",
+		"dnsx -d example.com -w /usr/share/wordlists/raft-small-words.txt -t 50 -rl 200 -r 10.0.0.5",
+		"cat hosts.txt | dnsx -silent -a -resp-only | sort -u",
+		"dnsx -l hosts.txt -ptr -trace -retry 3",
+		"subfinder -ls",
+		"subfinder -version",
+		"subfinder -h | head -n 40",
+		"grep -c . subfinder.txt && sort -u subfinder.txt | dnsx -silent",
+		"testssl.sh --quiet --color 0 --jsonfile tls.json https://10.0.0.5:8443",
+		"testssl -p -S -U 10.0.0.5:443",
+		"sslscan --no-colour --xml=sslscan.xml 10.0.0.5:443",
 	}
 	for _, rule := range allToolRules() {
 		re := regexp.MustCompile(rule.pattern)
@@ -409,6 +423,7 @@ func TestImageDefaultsStayUnderTheRuleCeilings(t *testing.T) {
 		"ffuf":   {"-t", "-rate"},
 		"httpx":  {"-t", "-rl"},
 		"nuclei": {"-rl", "-c", "-bs"},
+		"dnsx":   {"-t", "-rl"},
 	} {
 		d, ok := byName[name]
 		if !ok {
@@ -447,6 +462,7 @@ func TestToolRulesAreSeededOnce(t *testing.T) {
 		{"intercept_default_rules_v5", defaultInterceptRulesV5, d.seedDefaultInterceptRulesV5},
 		{"intercept_default_rules_v6", defaultInterceptRulesV6, d.seedDefaultInterceptRulesV6},
 		{"intercept_default_rules_v7", defaultInterceptRulesV7, d.seedDefaultInterceptRulesV7},
+		{"intercept_default_rules_v8", defaultInterceptRulesV8, d.seedDefaultInterceptRulesV8},
 	}
 	names := map[string]bool{}
 	for _, set := range sets {

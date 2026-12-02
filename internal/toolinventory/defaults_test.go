@@ -99,6 +99,8 @@ func TestLoadDefaultsRejectsWhatTheWrapperCannotRun(t *testing.T) {
 		"command expansion":     "ffuf /opt/tools/bin/ffuf -t $(nproc)\n",
 		"environment only":      "nuclei /opt/tools/bin/nuclei NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates\n",
 		"environment late":      "nuclei /opt/tools/bin/nuclei -duc NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates\n",
+		"unknown @ word":        "dnsx /opt/tools/bin/dnsx -duc -r @resolver\n",
+		"unknown @ word, when":  "dnsx /opt/tools/bin/dnsx -duc\nwhen dnsx -trace -r @system\n",
 	} {
 		if _, err := loadDefaultsText(t, text); err == nil {
 			t.Errorf("%s: accepted %q", name, text)
@@ -152,6 +154,42 @@ func TestDefaultsNoteQuotesTheDefaults(t *testing.T) {
 	}
 	if !strings.HasPrefix(note, "\n\n") {
 		t.Error("note does not start a new paragraph of the tool description")
+	}
+}
+
+// @resolvers is a value the wrapper fills in. The loader keeps the word, the
+// note shows it and says what it stands for, and the wrapper script has the
+// same word.
+func TestResolversWordIsKeptAndExplained(t *testing.T) {
+	defaults, err := loadDefaultsText(t, strings.Join([]string{
+		"hydra /usr/bin/hydra -t 4",
+		"dnsx /opt/tools/bin/dnsx -duc -t 10 -rl 50 -r " + ResolversWord,
+		"",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := defaults[1].Command(); got != "dnsx -duc -t 10 -rl 50 -r @resolvers" {
+		t.Errorf("Command() = %q", got)
+	}
+	note := DefaultsNote(defaults)
+	if !strings.Contains(note, "-r @resolvers.") || !strings.Contains(note, "@resolvers is this environment's own DNS resolver.") {
+		t.Errorf("the note does not show and explain the word:\n%s", note)
+	}
+	if plain := DefaultsNote(defaults[:1]); strings.Contains(plain, "resolver") {
+		t.Errorf("the word is explained with no tool that uses it:\n%s", plain)
+	}
+
+	root, err := FindRepoRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := os.ReadFile(filepath.Join(root, "image", "tool-wrapper.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wrapper), `"`+ResolversWord+`"`) {
+		t.Errorf("image/tool-wrapper.sh does not replace %s", ResolversWord)
 	}
 }
 

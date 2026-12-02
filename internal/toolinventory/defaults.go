@@ -43,6 +43,11 @@ type ConditionalFlags struct {
 // whenKeyword starts a conditional line. No tool can have this name.
 const whenKeyword = "when"
 
+// ResolversWord is a flag value the wrapper replaces, on every run, with the
+// name servers of the container's /etc/resolv.conf. It must agree with the
+// word in image/tool-wrapper.sh.
+const ResolversWord = "@resolvers"
+
 // envWord is a word the wrapper exports instead of passing on. It must agree
 // with the pattern in image/tool-wrapper.sh.
 var envWord = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*=`)
@@ -91,6 +96,11 @@ func LoadDefaults(path string) ([]ToolDefault, error) {
 		for _, word := range fields[2:] {
 			if strings.ContainsAny(word, `"'\*?[]$`+"`") {
 				return nil, fmt.Errorf("%s:%d: %s: %q has a character the wrapper passes through unquoted", path, n, fields[0], word)
+			}
+			// The wrapper replaces one word that starts with @ and hands any
+			// other to the tool as written, which a misspelling would be.
+			if strings.HasPrefix(word, "@") && word != ResolversWord {
+				return nil, fmt.Errorf("%s:%d: %s: %q is not a word the wrapper fills in; the only one is %s", path, n, fields[0], word, ResolversWord)
 			}
 		}
 		if fields[0] == whenKeyword {
@@ -183,8 +193,12 @@ func DefaultsNote(defaults []ToolDefault) string {
 	for _, d := range defaults {
 		commands = append(commands, d.Command())
 	}
-	return "\n\nThese tools start with lowered limits here, as if run as: " +
-		strings.Join(commands, "; ") + "." +
+	note := "\n\nThese tools start with lowered limits here, as if run as: " +
+		strings.Join(commands, "; ") + "."
+	if strings.Contains(note, ResolversWord) {
+		note += " " + ResolversWord + " is this environment's own DNS resolver."
+	}
+	return note +
 		" A flag you pass replaces the default. Raise a limit only when the task needs it:" +
 		" the platform refuses thread, task and rate values far above these."
 }

@@ -142,6 +142,40 @@ func TestAgentNoteExplainsTheInternalNetworkRules(t *testing.T) {
 	}
 }
 
+// The external-surface tools: both names of testssl.sh, where dnsx sends its
+// queries, and that a subfinder run is held.
+func TestAgentNoteExplainsTheExternalSurfaceTools(t *testing.T) {
+	inv, err := loadText(t, strings.Join([]string{
+		"command nmap", "command testssl", "command testssl.sh", "command sslscan",
+		"command dnsx", "command subfinder", "",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := inv.AgentNote()
+	for _, want := range []string{
+		"testssl.sh (also testssl)",
+		"sslscan for a quick look",
+		"dnsx asks this environment's resolver",
+		"pass -r to ask the target's own DNS server",
+		"subfinder sends the domain to third-party services",
+		"waits for operator approval",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q:\n%s", want, note)
+		}
+	}
+	plain, err := loadText(t, "command nmap\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"testssl", "dnsx", "subfinder", "third-party"} {
+		if strings.Contains(plain.AgentNote(), word) {
+			t.Errorf("%s is explained without the tool in the inventory", word)
+		}
+	}
+}
+
 func TestAgentNoteIsEmptyWithoutAnInventory(t *testing.T) {
 	var none *Inventory
 	if note := none.AgentNote(); note != "" {
@@ -228,6 +262,7 @@ func TestShippedInventoryNoteIsBounded(t *testing.T) {
 	for _, want := range []string{
 		"sqlmap", "hydra", "ffuf", "httpx", "nuclei", "requests", WordlistDir, "rockyou.txt", NucleiTemplatesDir,
 		"nxc", "certipy", "impacket", "smbclient", "ldapsearch", "snmpwalk",
+		"testssl.sh", "sslscan", "dnsx", "subfinder",
 	} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the shipped note does not mention %s", want)

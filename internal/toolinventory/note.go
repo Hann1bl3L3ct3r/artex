@@ -97,5 +97,16 @@ func (inv *Inventory) AgentNote() string {
 			" dacledit, owneredit and badsuccessor. Reading is not held." +
 			" Hashes from roasting are a result: record them and go on, nothing here cracks them.")
 	}
+	// The external-surface tools: how long a TLS scan takes, where dnsx sends
+	// its queries, and why a subfinder run is held.
+	if inv.Commands["testssl.sh"] {
+		b.WriteString(" testssl.sh (also testssl) takes minutes for a full scan: pick sections (-p, -S, -U), or use sslscan for a quick look.")
+	}
+	if inv.Commands["dnsx"] {
+		b.WriteString(" dnsx asks this environment's resolver; pass -r to ask the target's own DNS server.")
+	}
+	if inv.Commands["subfinder"] {
+		b.WriteString(" subfinder sends the domain to third-party services, so a run (-d, -dL or a piped domain) waits for operator approval; -ls does not.")
+	}
 	return b.String()
 }

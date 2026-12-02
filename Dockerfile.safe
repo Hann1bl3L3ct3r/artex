@@ -34,6 +34,8 @@ ARG DEBIAN_SNAPSHOT=20261027T000000Z
 ARG FFUF_VERSION=v2.3.0
 ARG HTTPX_VERSION=v1.12.0
 ARG NUCLEI_VERSION=v3.11.1
+ARG DNSX_VERSION=v1.3.1
+ARG SUBFINDER_VERSION=v2.17.0
 
 # The SecLists commit the wordlists are taken from.
 ARG SECLISTS_COMMIT=9da935688c0f18a57964f436962aab9e106b1855
@@ -78,14 +80,16 @@ RUN CGO_ENABLED=0 go build \
       -ldflags="-buildid= -X main.version=v0.3.32-failsafe.1" \
       -o /out/artex ./cmd/artex
 
-# ffuf and the ProjectDiscovery httpx probe and nuclei scanner, built from
-# source at exact versions. `go install module@version` ignores this
-# repository's go.mod; with no go.sum of its own it checks every module it
-# downloads against sum.golang.org.
+# ffuf and the ProjectDiscovery tools (the httpx probe, the nuclei scanner,
+# dnsx and subfinder), built from source at exact versions. `go install
+# module@version` ignores this repository's go.mod; with no go.sum of its own
+# it checks every module it downloads against sum.golang.org.
 FROM ${GO_IMAGE} AS tools-builder
 ARG FFUF_VERSION
 ARG HTTPX_VERSION
 ARG NUCLEI_VERSION
+ARG DNSX_VERSION
+ARG SUBFINDER_VERSION
 ENV CGO_ENABLED=0 \
     GOBIN=/out \
     GOFLAGS=-trimpath \
@@ -100,6 +104,8 @@ RUN go install \
       "github.com/ffuf/ffuf/v2@${FFUF_VERSION}"
 RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION}"
 RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@${NUCLEI_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/dnsx/cmd/dnsx@${DNSX_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@${SUBFINDER_VERSION}"
 
 # The nuclei templates, from one commit of the template repository. Templates
 # are not inert data, and nuclei's own way of getting them is to download the
@@ -232,12 +238,16 @@ ARG PLAYWRIGHT_VERSION
 
 # smbclient also provides rpcclient; ldap-utils is ldapsearch and its
 # companions; snmp is snmpwalk, snmpget and the other net-snmp clients.
+# testssl.sh installs the command testssl; the name its documentation and
+# every write-up use is testssl.sh, so that is linked as well.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates ripgrep curl wget vim git jq unzip tzdata binutils \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
       openssh-client sshpass default-mysql-client postgresql-client hydra \
       smbclient ldap-utils snmp \
-    && rm -rf /var/lib/apt/lists/*
+      testssl.sh sslscan \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/bin/testssl /usr/local/bin/testssl.sh
 
 # Bring Node 22 in from the pinned builder stage. COPY dereferences the npm/npx
 # symlinks, so recreate them against the copied node_modules tree.
@@ -336,7 +346,7 @@ RUN --mount=type=bind,from=netexec-builder,source=/wheels,target=/wheels \
     ln -s /opt/tools/netexec/bin/nxc /usr/local/bin/nxc; \
     ln -s /opt/tools/netexec/bin/nxc /usr/local/bin/netexec
 
-COPY --from=tools-builder /out/ffuf /out/httpx /out/nuclei /opt/tools/bin/
+COPY --from=tools-builder /out/ffuf /out/httpx /out/nuclei /out/dnsx /out/subfinder /opt/tools/bin/
 COPY --from=wordlists /wordlists/ /usr/share/wordlists/
 
 # nuclei runs the templates baked in here and nothing else. The variables tell
@@ -376,12 +386,14 @@ RUN set -eu; \
 # The inventory states what the image holds; the script asserts it. Run it here
 # so a layer that failed quietly fails the build. `make verify` runs it again.
 # The nuclei self-tests leave temporary directories and a browser profile
-# behind; they are removed so the image does not carry them.
+# behind, and dnsx and subfinder write an empty configuration on first start;
+# they are removed so the image does not carry them.
 COPY image/tool-inventory.txt /app/tool-inventory.txt
 COPY --chmod=0755 image/verify-tools.sh /usr/local/bin/artex-verify-tools
 RUN set -eu; \
     artex-verify-tools; \
-    rm -rf /tmp/nuclei* /tmp/openssl.cnf /root/.config/google-chrome-for-testing
+    rm -rf /tmp/nuclei* /tmp/openssl.cnf /root/.config/google-chrome-for-testing \
+        /root/.config/dnsx /root/.config/subfinder
 
 WORKDIR /app
 COPY --from=go-builder /out/artex /app/artex

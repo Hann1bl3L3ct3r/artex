@@ -262,6 +262,9 @@ installs that set at build time. Nothing is fetched by `curl | sh`, from a
 | `impacket` | 0.13.1 | PyPI wheel by SHA-256 (`image/python/base.txt`), in the default interpreter |
 | `certipy-ad` | 5.1.0 | PyPI wheels by SHA-256 (`image/python/certipy.txt`), in its own virtual environment at `/opt/tools/certipy` |
 | NetExec | 1.5.1, commit `c7dc286ba65daf10402cdc470e531b84e6d3d911` | its own virtual environment at `/opt/tools/netexec`: 82 PyPI wheels by SHA-256, five sdists by SHA-256, and five source trees at the commits NetExec's `poetry.lock` names, by tree digest (`image/python/netexec*.txt`); see "Internal-network tools" |
+| `testssl.sh` (as `testssl` and `testssl.sh`), `sslscan` | testssl.sh 3.0.8, sslscan 2.0.7 | Debian snapshot, as the first row |
+| `dnsx` | `v1.3.1` | as `ffuf` |
+| `subfinder` | `v2.17.0` | as `ffuf` |
 | Ten wordlists in `/usr/share/wordlists`, including `rockyou.txt` | SecLists commit `9da935688c0f18a57964f436962aab9e106b1855` | SHA-256 of each download in `Dockerfile.safe`; SHA-256 of each installed file in `image/wordlists/SHA256SUMS` |
 
 What this changes beyond the added tools:
@@ -434,6 +437,66 @@ Internal-network tools:
   `image/python/netexec-sources.txt`. Read `nxc smb -h`, `certipy <sub> -h`
   and the `-action` choices of the impacket scripts of the new versions
   against `db/intercept_ad_rules.go`.
+
+External-surface tools:
+
+- **testssl.sh** 3.0.8 and **sslscan** 2.0.7 are Debian's packages, both
+  built against Debian's OpenSSL 3.0. The plan asked for one of the two; both
+  are in, since they add 3 MB together and agents reach for either.
+  testssl.sh finds protocol and vulnerability problems through its own
+  sockets, so the OpenSSL build does not limit what it can detect; sslscan is
+  the quick cipher listing. Debian installs the command as `testssl`; the
+  build links `testssl.sh` as well. Neither has an update channel or contacts
+  anything but the target and the resolver. testssl.sh asks CRL and OCSP
+  servers only with `--phone-out`, which is not a default.
+- **dnsx** v1.3.1 and **subfinder** v2.17.0 are built from source like the
+  other ProjectDiscovery tools (`DNSX_VERSION`, `SUBFINDER_VERSION`); both
+  build with the pinned Go 1.26.10 image. The server already links dnsx
+  v1.2.3 as a library (`go.mod`); the command is a separate build at its own
+  version.
+- **dnsx and public resolvers.** With no `-r`, dnsx sends every query to
+  eight public resolvers (Cloudflare, Google, Quad9, OpenDNS) and never to
+  the system's. The wrapper runs it as `dnsx -duc -t 10 -rl 50 -r
+  @resolvers`, where the wrapper replaces `@resolvers` with the name servers
+  of the container's `/etc/resolv.conf` on every run. dnsx takes the last
+  `-r`, so one the agent passes replaces it. dnsx's own defaults are 100
+  threads and no rate limit.
+- **subfinder** cannot work without telling third-party services which
+  domain it is looking at, so a `[Built-in]` rule holds a run for the
+  operator (below). It runs as `subfinder -duc -r @resolvers`; the resolver
+  matters only with `-nW` / `-active`, and subfinder adds a `-r` the agent
+  passes to the list instead of replacing it. It needs no API keys for its
+  free sources; to add keys, mount a `provider-config.yaml` at
+  `/root/.config/subfinder/`. The image ships none.
+- **A piped run gets the defaults.** Until this change the wrapper ran a tool
+  with no flags at all when it was called with no arguments, so that it
+  printed its usage. `cat hosts.txt | httpx` and `cat hosts.txt | dnsx` are
+  runs with no arguments. The wrapper now leaves the flags out only when
+  there are no arguments and standard input is a terminal.
+  `ARTEX_TOOL_SHOW=1 dnsx` prints the command line the wrapper would run.
+- **Rules.** Three `[Built-in]` rules (`db/intercept_surface_rules.go`,
+  seeded once under `intercept_default_rules_v8`). Denied: `dnsx -t` above
+  100, `-rl` above 500, and `-rl 0` or a negative `-rl`, which remove the
+  limit; `-up` / `-update` on `dnsx` and `subfinder`. Held for the operator,
+  300 seconds, then refused: a `subfinder` run, which is one given a domain
+  with `-d` or `-dL` or on standard input. `subfinder -ls`, `-version` and
+  `-h` are not held.
+- **Checks.** `artex-verify-tools` runs both TLS scanners against an
+  `openssl s_server` on loopback, runs dnsx against a resolver on loopback,
+  starts subfinder and lists its sources, and compares what the wrapper hands
+  each tool that names `@resolvers` with `/etc/resolv.conf`.
+- **Not covered.** A resolver the agent names (`dnsx -r 8.8.8.8`,
+  `dig @8.8.8.8`) is not held: an internal test has to ask the target's own
+  DNS server, and a pattern cannot tell that server from a public one.
+  `-duc=false` on dnsx or subfinder brings the update check back and is not
+  matched. Which sources subfinder asks is not restricted once the operator
+  approves a run. The server's own enrichment of imported assets
+  (`enrich/enrich.go`) still resolves through dnsx's public resolvers, as
+  upstream does; this change does not touch it.
+- **Moving a pin.** Change `DNSX_VERSION` or `SUBFINDER_VERSION`. Read `-h`
+  of the new version against `db/intercept_surface_rules.go`, and check that
+  dnsx still takes the last `-r` (the verify script's loopback run fails if
+  the default resolver wins).
 
 Limits on the assessment tools:
 
