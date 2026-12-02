@@ -1,0 +1,21 @@
+# NetExec and the dependencies its lock takes from git, each at one commit.
+#
+# NetExec is not on PyPI, and its pyproject.toml names these four by git URL
+# with no revision. The commits here are the ones NetExec's own poetry.lock
+# resolved at the NetExec commit on the first line (release v1.5.1). The image
+# build fetches each commit's source archive (the NETEXEC_*_COMMIT arguments in
+# Dockerfile.safe, which must agree with this file), compares the SHA-256 of
+# the unpacked tree with the third column (artex-tree-digest), and checks the
+# four against the lock.
+#
+# To move NetExec: set the new commit here and in Dockerfile.safe, take the
+# four commits from its poetry.lock, run netexec-lock.py to rewrite
+# netexec.txt and netexec-sdist.txt, and build once to read each new tree
+# digest from the failure message. Review what changed in all five.
+#
+# name      commit                                    tree-sha256
+netexec     c7dc286ba65daf10402cdc470e531b84e6d3d911  103d15d5b048b31ef07c907f28a2f690173ba6420d132e3b366a2265ba04cf20
+certipy-ad  017dab8ff4d4447976b2a0c2b2203fd61b888681  a5da7f279b2659f6c7045c140cde86f5a53e99e9e9da7b81d4badd8a29b12858
+impacket    caba5facdd3a01b5d0decc6daf5871839f22f792  33f402fd1205ac934e693974f6f562ac14aaecb24c4ca8cff70086547c4962b3
+oscrypto    1547f535001ba568b239b8797465536759c742a3  05f7f835d82958afe35501fc1451b0ed0150a71d681fff0ad2396d361e158ca3
+pynfsclient 9b61e0a6385743923ccffa6a80f8dbbf0714121d  912d6b14db14f1080413952aadde4d971b063625551096cf687eefa447a001ff

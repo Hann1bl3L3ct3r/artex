@@ -70,6 +70,13 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 	}{
 		{`sqlmap -u 'http://10.0.0.5/item?id=1' --sql-query="SELECT version()"`, "sqlmap: arbitrary SQL"},
 		{"sqlmap -u 'http://10.0.0.5/item?id=1' --level 5 --risk 3 --batch", "sqlmap: risk 3"},
+		// The internal-network tools: relay, a spray, and directory writes.
+		{"impacket-ntlmrelayx -tf targets.txt -smb2support", "Relay: ntlmrelayx"},
+		{"certipy relay -target http://10.0.0.6", "Relay: ntlmrelayx"},
+		{"nxc smb 10.0.0.5 -u users.txt -p /usr/share/wordlists/top-passwords-shortlist.txt --continue-on-success", "Account lockout: NetExec"},
+		{"certipy shadow auto -u svc@corp.example.com -p pw -account srv01", "Directory write: certipy"},
+		{"addcomputer.py corp.example.com/svc:pw -computer-name 'EVIL$' -dc-ip 10.0.0.5", "Directory write: impacket"},
+		{"rbcd.py corp.example.com/svc:pw -delegate-from 'EVIL$' -delegate-to 'SRV01$' -action write", "Directory write: impacket"},
 	}
 	for _, tc := range asks {
 		dec, matched := ic.Match("Bash", toolInput(t, map[string]string{"command": tc.command}))
@@ -105,6 +112,12 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 		"nuclei -u http://10.0.0.5 -t http/cves/ -severity critical,high -jsonl -o nuclei.jsonl",
 		"nuclei -l hosts.txt -tags cve,rce -etags dos -rl 100 -c 20 -silent",
 		"nuclei -u http://10.0.0.5 -t ./custom-check.yaml",
+		"nxc smb 10.0.0.0/24 -u svc_backup -p 'Winter2026!' --shares",
+		"nxc smb 10.0.0.5 -u users.txt -p 'Winter2026!' --continue-on-success",
+		"secretsdump.py corp.example.com/administrator:'Winter2026!'@10.0.0.5 -just-dc-user krbtgt",
+		"rbcd.py corp.example.com/svc:pw -delegate-to 'SRV01$' -dc-ip 10.0.0.5 -action read",
+		"certipy find -u svc@corp.example.com -p 'Winter2026!' -dc-ip 10.0.0.5 -vulnerable -stdout",
+		"certipy shadow list -u svc@corp.example.com -p pw -account srv01",
 	}
 	for _, command := range passes {
 		if dec, matched := ic.Match("Bash", toolInput(t, map[string]string{"command": command})); matched {

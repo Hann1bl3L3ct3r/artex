@@ -2,6 +2,10 @@
 # default interpreter (/usr/local). Tools get their own virtual environment under
 # /opt/tools; do not add a tool here.
 #
+# impacket is both: agents write scripts against it, and its example scripts
+# (secretsdump.py and the rest) are the tool. They land in /usr/local/bin.
+#
 # Regenerate base.txt in the pinned base image:
 #   pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o base.txt base.in
 requests
+impacket

@@ -60,8 +60,28 @@ command httpx
 # one pinned commit; nuclei cannot fetch or update them.
 command nuclei
 
+# Service clients. rpcclient comes with smbclient.
+command smbclient
+command rpcclient
+command ldapsearch
+command snmpwalk
+
+# Internal network and Active Directory. NetExec is nxc; certipy-ad installs
+# the command certipy, and both names are linked. impacket's 70 example scripts
+# are each on PATH under two names, NAME.py and impacket-NAME; the lines below
+# are the ones shipped text names, and artex-verify-tools counts the rest.
+command nxc
+command netexec
+command certipy
+command certipy-ad
+command secretsdump.py
+command impacket-secretsdump
+command ntlmrelayx.py
+command impacket-ntlmrelayx
+
 # Python libraries for the agent's own scripts
 pymodule requests
+pymodule impacket
 
 # Wordlists (hashes in /usr/share/wordlists/SHA256SUMS)
 wordlist rockyou.txt

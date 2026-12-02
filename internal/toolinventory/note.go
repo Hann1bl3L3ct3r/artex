@@ -80,5 +80,22 @@ func (inv *Inventory) AgentNote() string {
 			" Refused: updating nuclei or its templates, templates from a URL or -ai, -code, uploading results," +
 			" targets from a search engine (-uc), and the dos tag. Out-of-band (interactsh) templates are off.")
 	}
+	// The internal-network tools: the names an agent may type, what cannot
+	// work in this deployment, and the built-in rules that hold a command.
+	if inv.PyModules["impacket"] {
+		b.WriteString(" Every impacket example script is on PATH under two names (secretsdump.py, impacket-secretsdump).")
+	}
+	if inv.Commands["nxc"] {
+		b.WriteString(" NetExec is nxc. With a list of users and a list of passwords or hashes it waits for operator approval;" +
+			" test known pairs one per command.")
+	}
+	if inv.Commands["ntlmrelayx.py"] || inv.Commands["certipy"] {
+		b.WriteString(" Relay (ntlmrelayx, certipy relay) waits for approval and returns nothing here:" +
+			" no host can connect in to this environment, so an empty relay is not a negative result." +
+			" Changes to directory objects also wait for approval: certipy template -write-*, shadow add/remove/clear/auto" +
+			" and account create/update/delete; impacket addcomputer, changepasswd, and -action write/remove on rbcd," +
+			" dacledit, owneredit and badsuccessor. Reading is not held." +
+			" Hashes from roasting are a result: record them and go on, nothing here cracks them.")
+	}
 	return b.String()
 }

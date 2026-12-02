@@ -53,7 +53,14 @@ scope, rules of engagement, and applicable law.
   service survives. `nuclei` runs one pinned template set from the image and
   is denied updating it, loading templates from a URL, and the `dos` tag; a
   template an agent writes itself still runs, and the `fuzz` and `bruteforce`
-  templates run when a scan asks for them by tag or path. Keep
+  templates run when a scan asks for them by tag or path. The image also
+  holds `impacket`, NetExec and `certipy-ad`: with domain credentials an agent
+  can execute on hosts and read secrets, under the approval model as with any
+  other command. Built-in rules hold relay, NetExec with a user list and a
+  password list, and changes to directory objects for your approval; agree the
+  lockout policy and what may be written to the directory with the client
+  before you approve one, and note that a single password tried across a user
+  list is not held. Keep
   `no-new-privileges`, do not add `privileged: true`, and never mount the Docker
   socket. Treat the container as a high-value host if it is compromised.
 - **Review skills.** `skills/` is copied into the image. A skill can instruct

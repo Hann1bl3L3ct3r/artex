@@ -170,6 +170,57 @@ if [ "$got" != "$want" ]; then
 fi
 echo "nuclei templates: digest matches"
 
+# Service clients from Debian.
+banner '^Version [0-9]' smbclient --version
+banner '^Version [0-9]' rpcclient --version
+banner 'OpenLDAP' ldapsearch -VV
+banner 'NET-SNMP version' snmpwalk -V
+
+# The internal-network tools, by every name linked onto PATH. impacket is in
+# the default interpreter; certipy-ad and NetExec each have an environment of
+# their own. A broken environment or a missing link fails here.
+banner '^Impacket v[0-9]' secretsdump.py -h
+banner '^Impacket v[0-9]' impacket-secretsdump -h
+banner '^Impacket v[0-9]' impacket-ntlmrelayx -h
+linked=0
+for script in /usr/local/bin/impacket-*; do
+  target=$(readlink "$script")
+  [ -x "/usr/local/bin/$target" ] || { echo "impacket: $script points at $target, which is not there"; exit 1; }
+  linked=$((linked + 1))
+done
+if [ "$linked" -lt 50 ]; then
+  echo "impacket: $linked scripts have an impacket- name, expected the whole example set"
+  exit 1
+fi
+echo "impacket: $linked scripts under both names"
+banner '^Certipy v[0-9]' certipy -v
+banner '^Certipy v[0-9]' certipy-ad -v
+# NetExec builds its database on first use, under NXC_PATH when that is set.
+# The server sets it per run; here it must go to the directory given and
+# leave the home directory alone.
+nxc_home=$(mktemp -d)
+export NXC_PATH="$nxc_home"
+banner '^[0-9]+\.[0-9]+\.[0-9]+ - ' nxc --version
+banner '^[0-9]+\.[0-9]+\.[0-9]+ - ' netexec --version
+unset NXC_PATH
+if [ ! -s "$nxc_home/nxc.conf" ] || [ -e "$HOME/.nxc" ]; then
+  echo "nxc: state did not go to NXC_PATH ($nxc_home), or ~/.nxc was created"
+  exit 1
+fi
+rm -rf "$nxc_home"
+# The environments are separate: the default interpreter has impacket and
+# neither tool, and httpx on PATH is still the probe, not the Python
+# library's command from certipy's environment.
+if python3 -c 'import certipy' > /dev/null 2>&1 || python3 -c 'import nxc' > /dev/null 2>&1; then
+  echo "certipy or nxc is importable from the default interpreter"
+  exit 1
+fi
+[ -x /opt/tools/certipy/bin/httpx ] && [ "$(readlink -f "$(command -v httpx)")" = "$wrapper" ] || {
+  echo "httpx on PATH is not the wrapped probe"
+  exit 1
+}
+echo "internal-network tools: ok"
+
 # sqlmap runs from its own environment; the default interpreter must not see it.
 if python3 -c 'import sqlmap' > /dev/null 2>&1; then
   echo "sqlmap is importable from the default interpreter"

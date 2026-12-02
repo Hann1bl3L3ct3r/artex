@@ -1,0 +1,9 @@
+# certipy-ad, installed into /opt/tools/certipy and linked onto PATH as certipy
+# and certipy-ad. It pins impacket and cryptography to versions NetExec and the
+# default interpreter do not use, and depends on the Python httpx library,
+# whose command would shadow the httpx probe: hence its own environment, with
+# only its own entry point linked.
+#
+# Regenerate certipy.txt in the pinned base image:
+#   pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o certipy.txt certipy.in
+certipy-ad

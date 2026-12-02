@@ -216,6 +216,30 @@ func proxyEnv(proxyAddr, caCert string) []string {
 	return env
 }
 
+// bashEnv is what an agent run adds to the environment of its Bash commands:
+// the proxy settings, and where tools that keep state of their own put it.
+func bashEnv(proxyAddr, caCert, runDir string) []string {
+	return append(proxyEnv(proxyAddr, caCert), toolStateEnv(runDir)...)
+}
+
+// toolStateEnv points tools that keep a database between runs at the run
+// directory. NetExec records every host and credential it has seen, and its
+// logs, under ~/.nxc. Every task in the container has the same home, so
+// without this one engagement's credentials would be listed by `nxcdb` in
+// another. The path is made absolute because the tool resolves it from its
+// own working directory, which is the run directory itself. An empty runDir
+// adds nothing.
+func toolStateEnv(runDir string) []string {
+	if runDir == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(runDir)
+	if err != nil {
+		return nil
+	}
+	return []string{"NXC_PATH=" + filepath.Join(abs, ".nxc")}
+}
+
 // workerDefaultTmpl is the built-in EDITABLE body (section [A]) of the worker system
 // prompt, seeded into agent_prompts. The trafficTool block and the intermediate-artifact output rules
 // are NOT here — they are code-owned and appended by workerSystem after rendering
@@ -443,7 +467,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		TavilySearchAPIKey: w.webSearch.TavilyKey,
 		WebSearchProxy:     w.webSearch.Proxy,
 		// HTTP from Bash subcommands goes through the recording proxy and trusts its CA by default (tools need no -x/-k).
-		BashEnv:    proxyEnv(proxyAddr, w.proxyCACert),
+		BashEnv:    bashEnv(proxyAddr, w.proxyCACert, runDir),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// Wall-clock budget, checked at turn boundaries, never interrupting mid-turn; 0 = unlimited. With a task-level deadline it is clamped to min(own budget,

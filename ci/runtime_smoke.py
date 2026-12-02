@@ -87,11 +87,17 @@ try:
     # SQL of the agent's own. The image holds the defaults its wrapper applies.
     by_action = {'deny': set(), 'ask': set()}
     for rule in rules:
-        if rule['name'].startswith(('[Built-in] Rate limit: ', '[Built-in] sqlmap: ', '[Built-in] Tool self-update: ', '[Built-in] nuclei: ')):
+        if rule['name'].startswith(('[Built-in] Rate limit: ', '[Built-in] sqlmap: ', '[Built-in] Tool self-update: ', '[Built-in] nuclei: ',
+                                    '[Built-in] Relay: ', '[Built-in] Account lockout: ', '[Built-in] Directory write: ')):
             assert rule['enabled'], rule
             by_action[rule['action']].add(rule['name'])
-    # Nine denials for hydra, ffuf, httpx, nmap, masscan and sqlmap, eight for nuclei.
-    assert len(by_action['deny']) == 17 and len(by_action['ask']) == 2, by_action
+    # Nine denials for hydra, ffuf, httpx, nmap, masscan and sqlmap, eight for
+    # nuclei. Two asks for sqlmap, four for the internal-network tools.
+    assert len(by_action['deny']) == 17 and len(by_action['ask']) == 6, by_action
+    # The internal-network tools start, by both names, from a running container.
+    names = docker('exec', app, 'sh', '-c', 'for tool in nxc netexec certipy certipy-ad secretsdump.py impacket-secretsdump; do command -v "$tool"; done').stdout.split()
+    assert len(names) == 6, names
+    docker('exec', app, 'python3', '-c', 'import impacket, requests')
     docker('exec', app, 'test', '-s', '/app/tool-defaults.txt')
     wrapped = docker('exec', app, 'sh', '-c', 'for tool in hydra ffuf httpx nuclei; do readlink -f "$(command -v "$tool")"; done').stdout.split()
     assert wrapped == ['/usr/local/bin/artex-tool-wrapper'] * 4, wrapped

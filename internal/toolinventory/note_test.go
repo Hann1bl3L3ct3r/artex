@@ -94,6 +94,54 @@ func TestAgentNoteExplainsTheNucleiRules(t *testing.T) {
 	}
 }
 
+// The internal-network tools: both names of an impacket script, why a relay
+// comes back empty, and which commands the built-in rules hold.
+func TestAgentNoteExplainsTheInternalNetworkRules(t *testing.T) {
+	inv, err := loadText(t, strings.Join([]string{
+		"command nmap", "command nxc", "command certipy",
+		"command secretsdump.py", "command ntlmrelayx.py", "pymodule impacket", "",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := inv.AgentNote()
+	for _, want := range []string{
+		"secretsdump.py, impacket-secretsdump",
+		"NetExec is nxc",
+		"a list of users and a list of passwords or hashes",
+		"one per command",
+		"an empty relay is not a negative result",
+		"certipy template -write-*",
+		"shadow add/remove/clear/auto",
+		"addcomputer, changepasswd",
+		"Reading is not held",
+		"nothing here cracks them",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q:\n%s", want, note)
+		}
+	}
+	// A script is known by its name without the extension, which is how
+	// prose and rule text write it.
+	for _, name := range []string{"secretsdump", "ntlmrelayx", "impacket", "nxc"} {
+		if !inv.Knows(name) {
+			t.Errorf("the inventory does not know %s", name)
+		}
+	}
+	if inv.Knows("psexec") {
+		t.Error("a script with no line is known")
+	}
+	plain, err := loadText(t, "command nmap\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"impacket", "nxc", "relay", "certipy"} {
+		if strings.Contains(plain.AgentNote(), word) {
+			t.Errorf("%s is explained without the tool in the inventory", word)
+		}
+	}
+}
+
 func TestAgentNoteIsEmptyWithoutAnInventory(t *testing.T) {
 	var none *Inventory
 	if note := none.AgentNote(); note != "" {
@@ -177,12 +225,15 @@ func TestShippedInventoryNoteIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	note := inv.AgentNote()
-	for _, want := range []string{"sqlmap", "hydra", "ffuf", "httpx", "nuclei", "requests", WordlistDir, "rockyou.txt", NucleiTemplatesDir} {
+	for _, want := range []string{
+		"sqlmap", "hydra", "ffuf", "httpx", "nuclei", "requests", WordlistDir, "rockyou.txt", NucleiTemplatesDir,
+		"nxc", "certipy", "impacket", "smbclient", "ldapsearch", "snmpwalk",
+	} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the shipped note does not mention %s", want)
 		}
 	}
-	if len(note) > 2000 {
-		t.Errorf("the shipped note is %d bytes; keep it under 2000", len(note))
+	if len(note) > 3200 {
+		t.Errorf("the shipped note is %d bytes; keep it under 3200", len(note))
 	}
 }

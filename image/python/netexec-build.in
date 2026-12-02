@@ -1,0 +1,10 @@
+# Build tools for the netexec-builder stage. They build the wheels PyPI does
+# not serve (netexec-build.sh) and never reach the runtime image.
+# poetry-dynamic-versioning is NetExec's build backend.
+#
+# Regenerate netexec-build.txt in the pinned base image:
+#   pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o netexec-build.txt netexec-build.in
+setuptools
+wheel
+poetry-core
+poetry-dynamic-versioning

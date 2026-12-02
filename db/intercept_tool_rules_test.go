@@ -14,7 +14,8 @@ import (
 // allToolRules is every rule set that bounds an assessment tool.
 func allToolRules() []interceptSeedRule {
 	rules := append([]interceptSeedRule{}, defaultInterceptRulesV5...)
-	return append(rules, defaultInterceptRulesV6...)
+	rules = append(rules, defaultInterceptRulesV6...)
+	return append(rules, defaultInterceptRulesV7...)
 }
 
 // toolRule returns the tool rule whose name contains part.
@@ -306,6 +307,9 @@ func TestToolRulesDoNotReadAcrossInputFields(t *testing.T) {
 		`{"command":"hydra -l admin -P pw.txt 10.0.0.5 ssh","timeout":600,"description":"default tasks; -t 64 would lock accounts"}`,
 		`{"command":"sqlmap -u 'http://10.0.0.5/item?id=1' --batch","description":"read only, no --os-shell and no --risk 3"}`,
 		`{"command":"nuclei -u http://10.0.0.5 -t http/cves/","description":"bundled templates only: no -code, no -up, not -rl 500"}`,
+		`{"command":"nxc smb 10.0.0.5 -u svc_backup -p 'Winter2026!' --shares","description":"one account; not -u users.txt -p passwords.txt"}`,
+		`{"command":"certipy find -u svc@corp.example.com -p 'Winter2026!' -dc-ip 10.0.0.5","description":"read only: no shadow auto, no account create"}`,
+		`{"command":"rbcd.py corp.example.com/svc:pw -delegate-to SRV01$ -dc-ip 10.0.0.5","description":"read; -action write comes later"}`,
 		`{"cmd":["nmap","-sV","10.0.0.5"],"note":"nmap without -T5"}`,
 	}
 	for _, rule := range allToolRules() {
@@ -349,6 +353,24 @@ func TestToolRulesLeaveOrdinaryCommandsAlone(t *testing.T) {
 		"nuclei -tl -tags wordpress | head -c 500",
 		"grep -rl -c 50 wordpress /opt/nuclei-templates/http/technologies",
 		"ls -t /opt/nuclei-templates/http/cves/2026 | head -n 50",
+		"nxc smb 10.0.0.0/24 -u svc_backup -p 'Winter2026!' --shares",
+		"nxc smb targets.txt -u administrator -H aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c089c0 --local-auth -x whoami",
+		"netexec ldap 10.0.0.5 -u users.txt -p 'Winter2026!' --continue-on-success 2>&1 | tee spray.txt",
+		"nxc winrm 10.0.0.5 -u svc_backup -p 'Winter2026!' -X 'Get-ChildItem C:/Users' > out.txt",
+		"secretsdump.py corp.example.com/administrator:'Winter2026!'@10.0.0.5 -just-dc-user krbtgt",
+		"impacket-GetUserSPNs corp.example.com/svc:pw -dc-ip 10.0.0.5 -request -outputfile spns.txt",
+		"impacket-psexec corp.example.com/administrator@10.0.0.5 -hashes :31d6cfe0d16ae931b73c59d7e0c089c0",
+		"rbcd.py corp.example.com/svc:pw -delegate-to 'SRV01$' -dc-ip 10.0.0.5 -action read",
+		"dacledit.py corp.example.com/svc:pw -target-dn 'DC=corp,DC=example,DC=com' -action backup -file acl.bak",
+		"certipy find -u svc@corp.example.com -p 'Winter2026!' -dc-ip 10.0.0.5 -vulnerable -stdout",
+		"certipy-ad req -u svc@corp.example.com -p 'Winter2026!' -ca CORP-CA -template User -dc-ip 10.0.0.5",
+		"certipy auth -pfx administrator.pfx -dc-ip 10.0.0.5",
+		"certipy shadow list -u svc@corp.example.com -p pw -account srv01",
+		"certipy account read -u svc@corp.example.com -p pw -user srv01",
+		"certipy template -u svc@corp.example.com -p pw -template User -save-configuration user.json",
+		"grep -rn ntlmrelayx notes/ | head",
+		"smbclient -L //10.0.0.5 -U 'corp/svc%Winter2026!'",
+		"ldapsearch -x -H ldap://10.0.0.5 -b 'DC=corp,DC=example,DC=com' -D svc@corp.example.com -w pw '(objectClass=user)' sAMAccountName",
 	}
 	for _, rule := range allToolRules() {
 		re := regexp.MustCompile(rule.pattern)
@@ -424,6 +446,7 @@ func TestToolRulesAreSeededOnce(t *testing.T) {
 	}{
 		{"intercept_default_rules_v5", defaultInterceptRulesV5, d.seedDefaultInterceptRulesV5},
 		{"intercept_default_rules_v6", defaultInterceptRulesV6, d.seedDefaultInterceptRulesV6},
+		{"intercept_default_rules_v7", defaultInterceptRulesV7, d.seedDefaultInterceptRulesV7},
 	}
 	names := map[string]bool{}
 	for _, set := range sets {

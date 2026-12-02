@@ -258,6 +258,10 @@ installs that set at build time. Nothing is fetched by `curl | sh`, from a
 | nuclei templates in `/opt/nuclei-templates` | nuclei-templates v10.5.3, commit `06e2a782a9a17331248f1d5b970e155b825213df` | source archive of the commit; one SHA-256 over the unpacked tree in `image/nuclei/templates.sha256`, checked at build and in the image |
 | `sqlmap` | 1.10.11 | PyPI wheel by SHA-256 (`image/python/sqlmap.txt`), in its own virtual environment at `/opt/tools/sqlmap` |
 | `requests` and its four dependencies | 2.34.2 | PyPI wheels by SHA-256 (`image/python/base.txt`), in the default interpreter |
+| `smbclient` (with `rpcclient`), `ldap-utils`, `snmp` | Samba 4.17.12, OpenLDAP 2.5.13, net-snmp 5.9.3 | Debian snapshot, as the first row |
+| `impacket` | 0.13.1 | PyPI wheel by SHA-256 (`image/python/base.txt`), in the default interpreter |
+| `certipy-ad` | 5.1.0 | PyPI wheels by SHA-256 (`image/python/certipy.txt`), in its own virtual environment at `/opt/tools/certipy` |
+| NetExec | 1.5.1, commit `c7dc286ba65daf10402cdc470e531b84e6d3d911` | its own virtual environment at `/opt/tools/netexec`: 82 PyPI wheels by SHA-256, five sdists by SHA-256, and five source trees at the commits NetExec's `poetry.lock` names, by tree digest (`image/python/netexec*.txt`); see "Internal-network tools" |
 | Ten wordlists in `/usr/share/wordlists`, including `rockyou.txt` | SecLists commit `9da935688c0f18a57964f436962aab9e106b1855` | SHA-256 of each download in `Dockerfile.safe`; SHA-256 of each installed file in `image/wordlists/SHA256SUMS` |
 
 What this changes beyond the added tools:
@@ -361,6 +365,76 @@ nuclei:
   (`git diff --stat old new` in a clone), then record the digest. Treat it
   like an upstream source bump: templates are code for the scanner.
 
+Internal-network tools:
+
+- **impacket** 0.13.1 is in the default interpreter (`image/python/base.txt`),
+  because agents write scripts against it. Its 70 example scripts land in
+  `/usr/local/bin` under their own names (`secretsdump.py`); the build links
+  each a second time under the name Kali uses (`impacket-secretsdump`), from
+  the package's own record of what it installed.
+- **certipy-ad** 5.1.0 has its own environment at `/opt/tools/certipy`
+  (`image/python/certipy.txt`), linked as `certipy` and `certipy-ad`. It pins
+  `cryptography` 42 and depends on the Python `httpx` library, whose command
+  would shadow the probe; that command stays inside the environment.
+- **NetExec** 1.5.1 has its own environment at `/opt/tools/netexec`, linked as
+  `nxc` and `netexec`. It is not on PyPI, and its `pyproject.toml` names four
+  dependencies by git URL with no revision, so the image installs what
+  NetExec's own `poetry.lock` resolved at the pinned commit:
+  - 82 packages as PyPI wheels by SHA-256 (`image/python/netexec.txt`);
+  - 5 packages PyPI has no wheel for on this Python (`arc4`, a C extension,
+    and `asn1tools`, `dsinternals`, `pyperclip`, `python-libnmap`), built from
+    their source archives by SHA-256 (`image/python/netexec-sdist.txt`);
+  - NetExec itself and the four git dependencies (a certipy fork, a
+    development build of impacket, `oscrypto`, `pynfsclient`), each built from
+    one commit's source archive and checked against a tree digest
+    (`image/python/netexec-sources.txt`).
+
+  The two requirement files are generated from the lock by
+  `image/python/netexec-lock.py`, and the build runs it again with `--check`
+  against the lock of the commit it fetched, so they cannot drift from it.
+  The wheels are built in the `netexec-builder` stage with build tools pinned
+  by hash (`image/python/netexec-build.txt`), without build isolation, so pip
+  cannot fetch a build tool of its own. Only the wheels reach the runtime
+  image; `pip check` in the environment then proves the set is complete.
+  These are the exceptions to "wheels only": ten wheels are built from source
+  in the builder stage, and that runs each package's build code there.
+- **State.** NetExec keeps a database of hosts and credentials and its logs
+  under `~/.nxc`. The server sets `NXC_PATH` to `.nxc` in the run directory
+  for every agent's shell (`agent/worker.go`), so one task does not read what
+  another found. certipy writes its output to the working directory, which is
+  already the run directory.
+- **Rules.** Four `[Built-in]` asks (`db/intercept_ad_rules.go`, seeded once
+  under `intercept_default_rules_v7`), each held 300 seconds and then refused:
+  - relay: `ntlmrelayx.py` / `impacket-ntlmrelayx` and `certipy relay`;
+  - NetExec with a list of users and a list of passwords or hashes, where a
+    list is a file (a value with a slash or a `.txt`, `.lst`, `.list`, `.dic`
+    or `.csv` extension) or two values in a row;
+  - `certipy template -write-configuration` / `-write-default-configuration`,
+    `certipy shadow add|remove|clear|auto`,
+    `certipy account create|update|delete`;
+  - impacket `addcomputer`, `changepasswd`, and `-action` write, remove,
+    flush, restore, add, delete or modify on `rbcd`, `dacledit`, `owneredit`
+    and `badsuccessor`.
+- **Relay does not work as deployed.** Nothing is published but the console
+  on loopback, so no target can connect in to `ntlmrelayx` or `certipy relay`.
+  The rule asks and the Bash tool description says an empty relay is not a
+  negative result.
+- **Not covered.** One password against a list of users, which is one attempt
+  per account and is not held; an agent that repeats it with a new password
+  each time does a spray one command at a time. A list file in the working
+  directory with no extension (`-u users`). `--no-bruteforce` does not exempt
+  a command: an allow rule above the ask would exempt the whole command from
+  every other rule and from the approval model. NetExec modules (`-M`) and
+  its own execution flags (`-x`, `-X`), impacket's remote execution scripts
+  and `certipy ca` are left to the approval model. Poisoning tools
+  (Responder, mitm6) are not in the image: they act on a segment the
+  container is not on.
+- **Moving a pin.** impacket and certipy-ad: regenerate `base.txt` or
+  `certipy.txt` as for any Python package. NetExec: see the header of
+  `image/python/netexec-sources.txt`. Read `nxc smb -h`, `certipy <sub> -h`
+  and the `-action` choices of the impacket scripts of the new versions
+  against `db/intercept_ad_rules.go`.
+
 Limits on the assessment tools:
 
 - **Defaults.** `hydra`, `ffuf` and `httpx` on `PATH` are links to
@@ -415,7 +489,9 @@ Moving a pin:
 - **Python packages** — regenerate the lockfile in the pinned base image and
   review the diff:
   `docker run --rm -v "$PWD/image/python:/lock" -w /lock "$PYTHON_IMAGE" sh -c 'pip install pip-tools && pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o sqlmap.txt sqlmap.in'`
-  (the same with `base.txt base.in`).
+  (the same with `base.txt base.in`, `certipy.txt certipy.in` and
+  `netexec-build.txt netexec-build.in`). `netexec.txt` and
+  `netexec-sdist.txt` are not compiled this way; see "Internal-network tools".
 - **Wordlists** — change `SECLISTS_COMMIT`, the `--checksum` of each `ADD`
   line and `image/wordlists/SHA256SUMS`.
 - **A new tool** — install it in `Dockerfile.safe` from one of the sources

@@ -148,10 +148,12 @@ func Load(path string) (*Inventory, error) {
 }
 
 // Knows reports whether the inventory has a line for name, of any kind. Names
-// compare case-insensitively: prose writes "Hydra" for the command hydra.
+// compare case-insensitively: prose writes "Hydra" for the command hydra. A
+// script counts under its name without the extension too: text says
+// "secretsdump" for the command secretsdump.py.
 func (inv *Inventory) Knows(name string) bool {
 	name = strings.ToLower(name)
-	if inv.Commands[name] || inv.PyModules[name] || inv.Wordlists[name] {
+	if inv.Commands[name] || inv.Commands[name+".py"] || inv.PyModules[name] || inv.Wordlists[name] {
 		return true
 	}
 	_, absent := inv.Absent[name]
