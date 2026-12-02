@@ -303,6 +303,45 @@ Runtime installation:
   and then run as separate commands. `npx` asks unless its first argument
   starts with `--no`.
 
+Limits on the assessment tools:
+
+- **Defaults.** `hydra`, `ffuf` and `httpx` on `PATH` are links to
+  `artex-tool-wrapper`, which puts the flags in `image/tool-defaults.txt`
+  (`/app/tool-defaults.txt` in the image) before the caller's arguments:
+  `hydra -t 4`, `ffuf -t 10 -rate 50`, `httpx -duc -t 10 -rl 50`. The tools'
+  own defaults are 16 tasks, 40 threads with no rate limit, and 50 threads at
+  150 requests per second. All three take the last occurrence of a flag, so a
+  value the agent passes replaces the default. `-duc` stops `httpx` asking its
+  vendor's update service for a newer version on every run. The real binaries
+  are `/usr/bin/hydra` and `/opt/tools/bin/{ffuf,httpx}`. If the file or a
+  tool's line is missing the wrapper refuses to run the tool. To change a
+  limit for one engagement, mount an edited file over
+  `/app/tool-defaults.txt`.
+- **Ceilings.** Eleven `[Built-in]` intercept rules
+  (`db/intercept_tool_rules.go`, seeded once under
+  `intercept_default_rules_v5`). Denied: `hydra -t` above 16 or `-T` above 64;
+  `ffuf -t` above 40, `-rate` above 200 or `-rate 0`; `httpx -t` above 50 or
+  `-rl` above 150; `nmap -T5` or `--min-rate` above 1000; `masscan --rate`
+  above 1000 (it is not in the image; the rule covers an approved install);
+  `sqlmap` `--os-*`, `--file-write`, `--file-dest`, `--priv-esc`,
+  `--udf-inject`, `--shared-lib`, `--reg-add`, `--reg-del`; `sqlmap --eval`
+  and `--update`; `sqlmap -g`; `httpx -up`. Held for the operator, 300 seconds,
+  then refused: `sqlmap --sql-query` / `--sql-shell` / `--sql-file`, and
+  `--risk 3`. The numbers are constants at the top of that file. Upstream has
+  none of these rules.
+- `sqlmap` accepts any unambiguous prefix of a long option, so the patterns
+  match from the shortest unique prefix, read from `sqlmap -hh` of the pinned
+  version. Check them again when `sqlmap` moves.
+- The Bash tool description states the defaults, read from
+  `/app/tool-defaults.txt` (`ARTEX_TOOL_DEFAULTS` overrides the path for the
+  server, not for the wrapper), and the `sqlmap` rules.
+- Not covered: a limit set in a tool's own configuration file (`ffuf -config`,
+  `httpx -config`, `sqlmap -c`); a tool run by its real path with no flag,
+  which gets the tool's default; `sqlmap --tamper`, `--preprocess`,
+  `--postprocess` and `--alert`, which also run local code; `nmap` scripts.
+  The rules are patterns over the command text and can be edited, disabled or
+  deleted like any other rule.
+
 Moving a pin:
 
 - **Debian packages** — change `PYTHON_IMAGE` and `DEBIAN_SNAPSHOT` together.
@@ -310,7 +349,8 @@ Moving a pin:
   `/etc/apt/sources.list.d/debian.sources`.
 - **`ffuf`, `httpx`** — change `FFUF_VERSION` or `HTTPX_VERSION`. Read the
   release notes first; `httpx` in particular adds outbound features between
-  releases.
+  releases. Check that the flags in `image/tool-defaults.txt` and in the rate
+  rules still mean the same thing.
 - **Python packages** — regenerate the lockfile in the pinned base image and
   review the diff:
   `docker run --rm -v "$PWD/image/python:/lock" -w /lock "$PYTHON_IMAGE" sh -c 'pip install pip-tools && pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o sqlmap.txt sqlmap.in'`
@@ -320,4 +360,6 @@ Moving a pin:
 - **A new tool** — install it in `Dockerfile.safe` from one of the sources
   above, add its line to `image/tool-inventory.txt`, a banner check to
   `image/verify-tools.sh`, and its name to the vocabulary in
-  `internal/toolinventory` if it is not there.
+  `internal/toolinventory` if it is not there. If it can flood a service or
+  write to a target, give it a line in `image/tool-defaults.txt` and rules in a
+  new seed beside `db/intercept_tool_rules.go` in the same change.

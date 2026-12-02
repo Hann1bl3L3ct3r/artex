@@ -40,6 +40,30 @@ func TestAgentNoteListsWhatTheInventoryDeclares(t *testing.T) {
 	if !strings.HasPrefix(note, "\n\n") {
 		t.Error("note does not start a new paragraph of the tool description")
 	}
+	// The sqlmap rules are explained only where sqlmap is installed.
+	if strings.Contains(note, "sqlmap") {
+		t.Errorf("note explains rules for a tool the inventory does not hold:\n%s", note)
+	}
+}
+
+func TestAgentNoteExplainsTheSqlmapRules(t *testing.T) {
+	inv, err := loadText(t, "command nmap\ncommand sqlmap\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := inv.AgentNote()
+	for _, want := range []string{
+		"prove an injection by reading",
+		"--os-*",
+		"--file-write",
+		"are refused",
+		"--eval, --update and -g",
+		"--sql-query, --sql-shell, --sql-file and --risk 3 wait for operator approval",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q:\n%s", want, note)
+		}
+	}
 }
 
 func TestAgentNoteIsEmptyWithoutAnInventory(t *testing.T) {

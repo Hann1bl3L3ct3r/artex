@@ -45,7 +45,12 @@ scope, rules of engagement, and applicable law.
   hold `apt`, `pip`, `npm -g`, `npx`, `go install` and `curl | sh` for your
   approval. Those rules are patterns, not a boundary: disable one and the
   install runs, and a download saved to a file and run later is not matched.
-  Keep
+  The same holds for the limits on the assessment tools: `hydra`, `ffuf` and
+  `httpx` start at lowered defaults (`image/tool-defaults.txt`), and built-in
+  rules deny thread and rate values above a ceiling and `sqlmap` options that
+  write to or run commands on the target. Set those numbers for the estate
+  you are testing; they are a starting point, not a guarantee that a fragile
+  service survives. Keep
   `no-new-privileges`, do not add `privileged: true`, and never mount the Docker
   socket. Treat the container as a high-value host if it is compromised.
 - **Review skills.** `skills/` is copied into the image. A skill can instruct

@@ -82,6 +82,18 @@ try:
     assert len(install_rules) == 4, [rule['name'] for rule in rules]
     assert all(rule['enabled'] and rule['action'] == 'ask' for rule in install_rules), install_rules
     docker('exec', app, 'test', '-s', '/app/tool-inventory.txt')
+    # The same database bounds the assessment tools: denials for a limit raised
+    # above its ceiling and for sqlmap's write and takeover options, an ask for
+    # SQL of the agent's own. The image holds the defaults its wrapper applies.
+    by_action = {'deny': set(), 'ask': set()}
+    for rule in rules:
+        if rule['name'].startswith(('[Built-in] Rate limit: ', '[Built-in] sqlmap: ', '[Built-in] Tool self-update: ')):
+            assert rule['enabled'], rule
+            by_action[rule['action']].add(rule['name'])
+    assert len(by_action['deny']) == 9 and len(by_action['ask']) == 2, by_action
+    docker('exec', app, 'test', '-s', '/app/tool-defaults.txt')
+    wrapped = docker('exec', app, 'sh', '-c', 'readlink -f "$(command -v hydra)" "$(command -v ffuf)" "$(command -v httpx)"').stdout.split()
+    assert wrapped == ['/usr/local/bin/artex-tool-wrapper'] * 3, wrapped
     update = expect(api('/api/update/check?force=1', token=token), 200)
     assert update['disabled'] is True and update['has_update'] is False
     expect(api('/api/update/apply', 'POST', {}, token), 403)

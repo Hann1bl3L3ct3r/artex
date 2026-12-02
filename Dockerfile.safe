@@ -210,8 +210,23 @@ RUN set -eux; \
     /opt/tools/sqlmap/bin/pip install --require-hashes --only-binary :all: -r /opt/tools/lock/sqlmap.txt; \
     ln -s /opt/tools/sqlmap/bin/sqlmap /usr/local/bin/sqlmap
 
-COPY --from=tools-builder /out/ffuf /out/httpx /usr/local/bin/
+COPY --from=tools-builder /out/ffuf /out/httpx /opt/tools/bin/
 COPY --from=wordlists /wordlists/ /usr/share/wordlists/
+
+# Default limits. Each tool named in tool-defaults.txt is reached through a
+# wrapper that puts the image's limits in front of the caller's arguments, so a
+# command with no thread or rate flag does not run at the tool's own default.
+# /usr/local/bin comes before /usr/bin on PATH, which is how the link shadows
+# the packaged hydra. `ln` has no -f: a name that is already taken fails the
+# build instead of being replaced.
+COPY image/tool-defaults.txt /app/tool-defaults.txt
+COPY --chmod=0755 image/tool-wrapper.sh /usr/local/bin/artex-tool-wrapper
+RUN set -eu; \
+    while read -r name path _; do \
+        case "$name" in '' | '#'*) continue ;; esac; \
+        test -x "$path"; \
+        ln -s artex-tool-wrapper "/usr/local/bin/$name"; \
+    done < /app/tool-defaults.txt
 
 # The inventory states what the image holds; the script asserts it. Run it here
 # so a layer that failed quietly fails the build. `make verify` runs it again.

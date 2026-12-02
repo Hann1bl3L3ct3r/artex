@@ -129,6 +129,12 @@ func TestWireToolsTellsBashWhatTheImageHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(toolinventory.PathEnv, path)
+	// The limits the image's wrapper applies follow the inventory.
+	defaultsPath := filepath.Join(t.TempDir(), "tool-defaults.txt")
+	if err := os.WriteFile(defaultsPath, []byte("# limits\nhydra /usr/bin/hydra -t 4\nffuf /opt/tools/bin/ffuf -t 10 -rate 50\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(toolinventory.DefaultsPathEnv, defaultsPath)
 	t.Setenv("AGENT_CORE_DISABLE_INTERACTIVE_SHELL", "1")
 	wireTools(pg, nil)
 	t.Cleanup(func() { agent.ToolResolve = nil })
@@ -145,7 +151,10 @@ func TestWireToolsTellsBashWhatTheImageHolds(t *testing.T) {
 		if !strings.HasPrefix(desc, plain) {
 			t.Errorf("%s: the note replaced the Bash description instead of following it", agentKey)
 		}
-		for _, want := range []string{"sqlmap, hydra", "requests", toolinventory.WordlistDir + ": rockyou.txt", "Do not install software at run time"} {
+		for _, want := range []string{
+			"sqlmap, hydra", "requests", toolinventory.WordlistDir + ": rockyou.txt", "Do not install software at run time",
+			"hydra -t 4; ffuf -t 10 -rate 50.", "A flag you pass replaces the default", "--risk 3 wait for operator approval",
+		} {
 			if !strings.Contains(desc, want) {
 				t.Errorf("%s: Bash description lacks %q", agentKey, want)
 			}

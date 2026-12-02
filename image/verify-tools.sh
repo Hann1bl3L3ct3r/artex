@@ -68,6 +68,37 @@ banner 'ffuf version' ffuf -V
 banner 'Current Version' httpx -version -duc
 python3 -c 'import requests; print("requests", requests.__version__)'
 
+# Default limits. Every tool in tool-defaults.txt must be reached through the
+# wrapper, and its real binary must exist.
+defaults=/app/tool-defaults.txt
+wrapper=/usr/local/bin/artex-tool-wrapper
+[ -s "$defaults" ] || { echo "MISSING $defaults"; exit 1; }
+while read -r name path _; do
+  case "$name" in
+    '' | '#'*) continue ;;
+  esac
+  [ -x "$path" ] || { echo "tool defaults: $name has no binary at $path"; exit 1; }
+  found=$(command -v "$name")
+  if [ "$(readlink -f "$found")" != "$wrapper" ]; then
+    echo "tool defaults: $name resolves to $found, which is not the wrapper"
+    exit 1
+  fi
+done < "$defaults"
+# The limits must take effect, not just be listed. hydra and ffuf print the
+# value they run with before they connect; the port is closed and nothing is
+# sent anywhere but loopback. A flag the caller passes replaces the default.
+probe=$(mktemp)
+seq 1 40 > "$probe"
+hydra_default=$(awk '$1 == "hydra" { for (i = 3; i < NF; i++) if ($i == "-t") print $(i + 1) }' "$defaults")
+ffuf_default=$(awk '$1 == "ffuf" { for (i = 3; i < NF; i++) if ($i == "-t") print $(i + 1) }' "$defaults")
+[ -n "$hydra_default" ] && [ -n "$ffuf_default" ] || { echo "tool defaults: no -t for hydra or ffuf"; exit 1; }
+banner "max $hydra_default tasks per 1 server" hydra -l probe -P "$probe" 127.0.0.1 ftp
+banner 'max 7 tasks per 1 server' hydra -l probe -P "$probe" -t 7 127.0.0.1 ftp
+banner "Threads +: $ffuf_default([^0-9]|\$)" ffuf -u http://127.0.0.1:9/FUZZ -w "$probe"
+banner 'Threads +: 7([^0-9]|$)' ffuf -u http://127.0.0.1:9/FUZZ -w "$probe" -t 7
+rm -f "$probe" hydra.restore
+echo "tool defaults: applied"
+
 # sqlmap runs from its own environment; the default interpreter must not see it.
 if python3 -c 'import sqlmap' > /dev/null 2>&1; then
   echo "sqlmap is importable from the default interpreter"

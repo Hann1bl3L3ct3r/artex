@@ -291,6 +291,16 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	} else {
 		imageToolNote = inv.AgentNote()
 	}
+	// The limits the image's wrapper puts on hydra, ffuf and httpx follow the
+	// inventory, and only when there is one: without it the process is not in
+	// the image and no wrapper is in front of those tools.
+	if imageToolNote != "" {
+		if defaults, err := toolinventory.LoadImageDefaults(); err != nil {
+			log.Printf("[tools] tool defaults unreadable; agents are not told the image's limits: %v", err)
+		} else {
+			imageToolNote += toolinventory.DefaultsNote(defaults)
+		}
+	}
 	const bashInteractiveShellNote = "\n\nFor programs that need [interactive input] (interactive ssh login / REPLs such as mysql, psql, python / password or yes/no prompts / nc reverse shells), do not use Bash (it has no stdin and will hang); use shell_open to start an interactive session instead (shell_close when done). One-off, non-interactive commands still use Bash."
 	agent.ToolResolve = func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool {
 		rows, err := pg.ListTools()

@@ -76,3 +76,4 @@ absent hping3 named by the approval policy only as an example of a flood it deni
 absent ncat matched by the built-in data exfiltration deny rule; the installed netcat is nc
 absent aiohttp matched by the built-in deny rule on HTTP DELETE from Python; nothing tells the agent to use it
 absent dnsx linked into the server as a Go library; a log line names it
+absent masscan matched by the built-in rate rule, for a copy installed with operator approval

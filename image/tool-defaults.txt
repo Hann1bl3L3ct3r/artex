@@ -1,0 +1,35 @@
+# Limits the image puts in front of a tool's arguments.
+#
+# Each of these tools is fast enough at its own default to lock accounts or
+# take a service down: hydra opens 16 connections per target, ffuf runs 40
+# threads with no rate limit, httpx sends 150 requests per second. A rule can
+# deny a flag that is too high, but it cannot see a flag that was left out, so
+# the default itself is set here.
+#
+# /usr/local/bin/NAME is a link to artex-tool-wrapper, which runs
+#
+#     BINARY FLAGS... <the caller's arguments>
+#
+# All three tools take the last occurrence of a flag, so a value the caller
+# passes replaces the default. The built-in "Rate limit" intercept rules
+# (db/intercept_tool_rules.go) deny a value above their ceiling; a default here
+# must stay at or below it, and a Go test checks that.
+#
+# Three things read this file: the wrapper on every run, artex-verify-tools at
+# the end of the image build and from `make verify`, and the server, which
+# tells agents these defaults in the Bash tool description.
+#
+# To change a limit for one engagement, mount an edited copy over
+# /app/tool-defaults.txt; no rebuild is needed.
+#
+#   NAME   BINARY               FLAGS
+
+# -t: parallel connections per target.
+hydra  /usr/bin/hydra       -t 4
+
+# -t: threads. -rate: requests per second.
+ffuf   /opt/tools/bin/ffuf  -t 10 -rate 50
+
+# -t: threads. -rl: requests per second. -duc: do not ask the vendor's update
+# service for a newer version on every run.
+httpx  /opt/tools/bin/httpx -duc -t 10 -rl 50

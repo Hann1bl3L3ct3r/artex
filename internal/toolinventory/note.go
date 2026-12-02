@@ -63,5 +63,12 @@ func (inv *Inventory) AgentNote() string {
 		" Do not install software at run time (apt, pip, npm, go install, or a downloaded script piped into a shell):" +
 		" the platform holds such a command for operator approval." +
 		" Use what is listed, or write the check yourself with curl or Python.")
+	// The built-in sqlmap rules. Like the install rule above, the refusal the
+	// agent gets carries no reason, so the reason is given here.
+	if inv.Commands["sqlmap"] {
+		b.WriteString(" With sqlmap, prove an injection by reading (--banner, --current-user, --dbs, --file-read):" +
+			" options that run commands or write on the target (--os-*, --file-write, --udf-inject, --reg-add) are refused," +
+			" as are --eval, --update and -g, and --sql-query, --sql-shell, --sql-file and --risk 3 wait for operator approval.")
+	}
 	return b.String()
 }
