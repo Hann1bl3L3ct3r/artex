@@ -1,0 +1,17 @@
+id: artex-selftest
+
+info:
+  name: ARTEX image self-test
+  author: artex
+  severity: info
+  description: Matches the page artex-verify-tools serves on loopback. It proves the engine starts and scans with no network, and is not part of any scan.
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers:
+      - type: word
+        part: body
+        words:
+          - "artex-nuclei-selftest"

@@ -36,14 +36,69 @@ func TestLoadDefaultsParsesNameBinaryAndFlags(t *testing.T) {
 	}
 }
 
+// Words of the form NAME=value before the first flag are the tool's
+// environment. They are not part of the command an agent is shown.
+func TestLoadDefaultsSeparatesEnvironmentFromFlags(t *testing.T) {
+	defaults, err := loadDefaultsText(t, "nuclei /opt/tools/bin/nuclei NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates DISABLE_DOWNLOAD=true -duc -rl 50 -var=a\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := defaults[0]
+	if strings.Join(d.Env, " ") != "NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates DISABLE_DOWNLOAD=true" {
+		t.Errorf("Env = %q", d.Env)
+	}
+	if got := d.Command(); got != "nuclei -duc -rl 50 -var=a" {
+		t.Errorf("Command() = %q", got)
+	}
+	if note := DefaultsNote(defaults); strings.Contains(note, "NUCLEI_TEMPLATES_DIR") {
+		t.Errorf("the note shows the environment:\n%s", note)
+	}
+}
+
+// A `when` line adds flags to a tool only on a run that passes the trigger. It
+// may come before or after the tool's own line.
+func TestLoadDefaultsAttachesConditionalFlags(t *testing.T) {
+	defaults, err := loadDefaultsText(t, strings.Join([]string{
+		"when nuclei -headless -sc",
+		"hydra /usr/bin/hydra -t 4",
+		"nuclei /opt/tools/bin/nuclei -duc -rl 50",
+		"when nuclei -dast -fuzz-aggression low",
+		"",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(defaults) != 2 {
+		t.Fatalf("got %d defaults, want 2: %+v", len(defaults), defaults)
+	}
+	if len(defaults[0].When) != 0 {
+		t.Errorf("hydra got a conditional: %+v", defaults[0].When)
+	}
+	when := defaults[1].When
+	if len(when) != 2 || when[0].Trigger != "-headless" || strings.Join(when[0].Flags, " ") != "-sc" ||
+		when[1].Trigger != "-dast" || strings.Join(when[1].Flags, " ") != "-fuzz-aggression low" {
+		t.Errorf("nuclei conditionals: %+v", when)
+	}
+	if got := defaults[1].Command(); got != "nuclei -duc -rl 50 (-headless adds -sc) (-dast adds -fuzz-aggression low)" {
+		t.Errorf("Command() = %q", got)
+	}
+}
+
 func TestLoadDefaultsRejectsWhatTheWrapperCannotRun(t *testing.T) {
 	for name, text := range map[string]string{
-		"no flags":          "hydra /usr/bin/hydra\n",
-		"relative binary":   "hydra hydra -t 4\n",
-		"declared twice":    "hydra /usr/bin/hydra -t 4\nhydra /usr/bin/hydra -t 8\n",
-		"quoted flag":       "ffuf /opt/tools/bin/ffuf -H 'X: 1'\n",
-		"glob in a flag":    "ffuf /opt/tools/bin/ffuf -w *.txt\n",
-		"command expansion": "ffuf /opt/tools/bin/ffuf -t $(nproc)\n",
+		"when with no tool":     "when nuclei -headless -sc\n",
+		"when with no flags":    "nuclei /opt/tools/bin/nuclei -duc\nwhen nuclei -headless\n",
+		"when with a bare word": "nuclei /opt/tools/bin/nuclei -duc\nwhen nuclei headless -sc\n",
+		"when with environment": "nuclei /opt/tools/bin/nuclei -duc\nwhen nuclei -headless A=b\n",
+		"when with a quote":     "nuclei /opt/tools/bin/nuclei -duc\nwhen nuclei -headless -H'x'\n",
+		"no flags":              "hydra /usr/bin/hydra\n",
+		"relative binary":       "hydra hydra -t 4\n",
+		"declared twice":        "hydra /usr/bin/hydra -t 4\nhydra /usr/bin/hydra -t 8\n",
+		"quoted flag":           "ffuf /opt/tools/bin/ffuf -H 'X: 1'\n",
+		"glob in a flag":        "ffuf /opt/tools/bin/ffuf -w *.txt\n",
+		"command expansion":     "ffuf /opt/tools/bin/ffuf -t $(nproc)\n",
+		"environment only":      "nuclei /opt/tools/bin/nuclei NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates\n",
+		"environment late":      "nuclei /opt/tools/bin/nuclei -duc NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates\n",
 	} {
 		if _, err := loadDefaultsText(t, text); err == nil {
 			t.Errorf("%s: accepted %q", name, text)

@@ -56,6 +56,10 @@ command sqlmap
 command ffuf
 command httpx
 
+# Templated checks. The templates are baked in at /opt/nuclei-templates from
+# one pinned commit; nuclei cannot fetch or update them.
+command nuclei
+
 # Python libraries for the agent's own scripts
 pymodule requests
 

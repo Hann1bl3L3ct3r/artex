@@ -11,9 +11,9 @@
 # no-new-privileges.
 #
 # Everything is pinned: base images by digest, Debian packages by archive
-# snapshot, Go tools by version, Python packages by hash, wordlists by commit
-# and SHA-256. Update them deliberately, then re-audit. UPSTREAM.md records
-# each pin and how to move it.
+# snapshot, Go tools by version, Python packages by hash, wordlists and nuclei
+# templates by commit and SHA-256. Update them deliberately, then re-audit.
+# UPSTREAM.md records each pin and how to move it.
 
 ARG GO_IMAGE=golang:1.26.10@sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551
 ARG NODE_IMAGE=node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
@@ -32,9 +32,15 @@ ARG DEBIAN_SNAPSHOT=20261027T000000Z
 # the module and each of its dependencies.
 ARG FFUF_VERSION=v2.3.0
 ARG HTTPX_VERSION=v1.12.0
+ARG NUCLEI_VERSION=v3.11.1
 
 # The SecLists commit the wordlists are taken from.
 ARG SECLISTS_COMMIT=9da935688c0f18a57964f436962aab9e106b1855
+
+# The nuclei-templates commit the templates are taken from: the one its
+# release tag v10.5.3 names. The tag is not used, since a tag can be moved.
+# image/nuclei/templates.sha256 records the tree this commit must produce.
+ARG NUCLEI_TEMPLATES_COMMIT=06e2a782a9a17331248f1d5b970e155b825213df
 
 FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /src/web
@@ -60,13 +66,14 @@ RUN CGO_ENABLED=0 go build \
       -ldflags="-buildid= -X main.version=v0.3.32-failsafe.1" \
       -o /out/artex ./cmd/artex
 
-# ffuf and the ProjectDiscovery httpx probe, built from source at exact
-# versions. `go install module@version` ignores this repository's go.mod; with
-# no go.sum of its own it checks every module it downloads against
-# sum.golang.org.
+# ffuf and the ProjectDiscovery httpx probe and nuclei scanner, built from
+# source at exact versions. `go install module@version` ignores this
+# repository's go.mod; with no go.sum of its own it checks every module it
+# downloads against sum.golang.org.
 FROM ${GO_IMAGE} AS tools-builder
 ARG FFUF_VERSION
 ARG HTTPX_VERSION
+ARG NUCLEI_VERSION
 ENV CGO_ENABLED=0 \
     GOBIN=/out \
     GOFLAGS=-trimpath \
@@ -80,6 +87,45 @@ RUN go install \
       -ldflags="-s -w -buildid= -X github.com/ffuf/ffuf/v2/pkg/ffuf.VERSION=${FFUF_VERSION#v} -X github.com/ffuf/ffuf/v2/pkg/ffuf.VERSION_APPENDIX=" \
       "github.com/ffuf/ffuf/v2@${FFUF_VERSION}"
 RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@${NUCLEI_VERSION}"
+
+# The nuclei templates, from one commit of the template repository. Templates
+# are not inert data, and nuclei's own way of getting them is to download the
+# latest set at run time; this is what replaces that. The source archive of
+# the commit is downloaded, unpacked, and the tree compared with the SHA-256
+# recorded in this repository, which is the value a reviewer signs off when
+# the pin moves.
+#
+# The archive itself has no checksum here: GitHub generates it on request and
+# does not promise the same bytes every time, while the tree digest does not
+# depend on how it was packed. The archive and not a git checkout, because
+# BuildKit fetches the repository's whole history to check out a commit ID.
+#
+# Left out of the image: the repository's CI files, and code/, whose templates
+# run commands on the scanning host and need -code, which a built-in rule
+# denies. Anything that is not a regular file or a directory fails the build:
+# the digest only covers files, and a link could point outside the tree.
+FROM ${PYTHON_IMAGE} AS nuclei-templates
+ARG NUCLEI_TEMPLATES_COMMIT
+ADD https://github.com/projectdiscovery/nuclei-templates/archive/${NUCLEI_TEMPLATES_COMMIT}.tar.gz /tmp/templates.tar.gz
+COPY --chmod=0755 image/tree-digest.sh /usr/local/bin/artex-tree-digest
+COPY image/nuclei/templates.sha256 /tmp/templates.sha256
+RUN set -eu; \
+    mkdir /templates; \
+    tar -xzf /tmp/templates.tar.gz -C /templates --strip-components=1 --no-same-owner --no-same-permissions; \
+    rm -rf /templates/.github /templates/code; \
+    if [ -n "$(find /templates ! -type f ! -type d | head -n 1)" ]; then \
+        echo "nuclei templates: the archive holds an entry that is neither a file nor a directory"; \
+        exit 1; \
+    fi; \
+    chmod -R u=rwX,go=rX /templates; \
+    got=$(artex-tree-digest /templates); \
+    want=$(cat /tmp/templates.sha256); \
+    if [ "$got" != "$want" ]; then \
+        echo "nuclei templates: tree digest is $got, image/nuclei/templates.sha256 says $want"; \
+        exit 1; \
+    fi; \
+    echo "nuclei templates: $(find /templates -name '*.yaml' | wc -l) templates, digest matches"
 
 # A named subset of SecLists. BuildKit refuses a download whose SHA-256 differs
 # from the one written here, and the result is checked again against the
@@ -210,8 +256,27 @@ RUN set -eux; \
     /opt/tools/sqlmap/bin/pip install --require-hashes --only-binary :all: -r /opt/tools/lock/sqlmap.txt; \
     ln -s /opt/tools/sqlmap/bin/sqlmap /usr/local/bin/sqlmap
 
-COPY --from=tools-builder /out/ffuf /out/httpx /opt/tools/bin/
+COPY --from=tools-builder /out/ffuf /out/httpx /out/nuclei /opt/tools/bin/
 COPY --from=wordlists /wordlists/ /usr/share/wordlists/
+
+# nuclei runs the templates baked in here and nothing else. The variables tell
+# it where they are, never to download a set, and where its configuration
+# lives; the wrapper below sets them again for every run, so they hold even if
+# the environment is replaced.
+# /opt/tools/nuclei holds the recorded tree digest, the self-test templates and
+# the configuration directory. nuclei reads the template set's ignore list from
+# its configuration directory and nowhere else. Without the copy it runs the
+# templates the list holds back, the ones tagged dos, fuzz and bruteforce among
+# them, in a scan that did not ask for them.
+COPY --from=nuclei-templates /templates/ /opt/nuclei-templates/
+COPY image/nuclei/ /opt/tools/nuclei/
+COPY --chmod=0755 image/tree-digest.sh /usr/local/bin/artex-tree-digest
+RUN set -eu; \
+    mkdir /opt/tools/nuclei/config; \
+    cp /opt/nuclei-templates/.nuclei-ignore /opt/tools/nuclei/config/.nuclei-ignore
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    NUCLEI_CONFIG_DIR=/opt/tools/nuclei/config \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
 
 # Default limits. Each tool named in tool-defaults.txt is reached through a
 # wrapper that puts the image's limits in front of the caller's arguments, so a
@@ -223,16 +288,20 @@ COPY image/tool-defaults.txt /app/tool-defaults.txt
 COPY --chmod=0755 image/tool-wrapper.sh /usr/local/bin/artex-tool-wrapper
 RUN set -eu; \
     while read -r name path _; do \
-        case "$name" in '' | '#'*) continue ;; esac; \
+        case "$name" in '' | '#'* | when) continue ;; esac; \
         test -x "$path"; \
         ln -s artex-tool-wrapper "/usr/local/bin/$name"; \
     done < /app/tool-defaults.txt
 
 # The inventory states what the image holds; the script asserts it. Run it here
 # so a layer that failed quietly fails the build. `make verify` runs it again.
+# The nuclei self-tests leave temporary directories and a browser profile
+# behind; they are removed so the image does not carry them.
 COPY image/tool-inventory.txt /app/tool-inventory.txt
 COPY --chmod=0755 image/verify-tools.sh /usr/local/bin/artex-verify-tools
-RUN artex-verify-tools
+RUN set -eu; \
+    artex-verify-tools; \
+    rm -rf /tmp/nuclei* /tmp/openssl.cnf /root/.config/google-chrome-for-testing
 
 WORKDIR /app
 COPY --from=go-builder /out/artex /app/artex

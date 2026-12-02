@@ -50,7 +50,10 @@ scope, rules of engagement, and applicable law.
   rules deny thread and rate values above a ceiling and `sqlmap` options that
   write to or run commands on the target. Set those numbers for the estate
   you are testing; they are a starting point, not a guarantee that a fragile
-  service survives. Keep
+  service survives. `nuclei` runs one pinned template set from the image and
+  is denied updating it, loading templates from a URL, and the `dos` tag; a
+  template an agent writes itself still runs, and the `fuzz` and `bruteforce`
+  templates run when a scan asks for them by tag or path. Keep
   `no-new-privileges`, do not add `privileged: true`, and never mount the Docker
   socket. Treat the container as a high-value host if it is compromised.
 - **Review skills.** `skills/` is copied into the image. A skill can instruct

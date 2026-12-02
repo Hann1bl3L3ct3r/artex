@@ -66,6 +66,34 @@ func TestAgentNoteExplainsTheSqlmapRules(t *testing.T) {
 	}
 }
 
+func TestAgentNoteExplainsTheNucleiRules(t *testing.T) {
+	inv, err := loadText(t, "command nmap\ncommand nuclei\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := inv.AgentNote()
+	for _, want := range []string{
+		"templates baked into this environment at " + NucleiTemplatesDir,
+		"a template you wrote",
+		"updating nuclei or its templates",
+		"-code",
+		"search engine (-uc)",
+		"the dos tag",
+		"Out-of-band (interactsh) templates are off",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q:\n%s", want, note)
+		}
+	}
+	plain, err := loadText(t, "command nmap\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain.AgentNote(), "nuclei") {
+		t.Error("the nuclei rules are explained without nuclei in the inventory")
+	}
+}
+
 func TestAgentNoteIsEmptyWithoutAnInventory(t *testing.T) {
 	var none *Inventory
 	if note := none.AgentNote(); note != "" {
@@ -119,6 +147,8 @@ func TestImagePathsMatchTheDockerfile(t *testing.T) {
 	for _, want := range []string{
 		"COPY " + InventoryPath + " " + ImagePath,
 		"COPY --from=wordlists /wordlists/ " + WordlistDir + "/",
+		"COPY --from=nuclei-templates /templates/ " + NucleiTemplatesDir + "/",
+		"NUCLEI_TEMPLATES_DIR=" + NucleiTemplatesDir,
 	} {
 		if !strings.Contains(string(dockerfile), want) {
 			t.Errorf("Dockerfile.safe has no line %q", want)
@@ -147,12 +177,12 @@ func TestShippedInventoryNoteIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	note := inv.AgentNote()
-	for _, want := range []string{"sqlmap", "hydra", "ffuf", "httpx", "requests", WordlistDir, "rockyou.txt"} {
+	for _, want := range []string{"sqlmap", "hydra", "ffuf", "httpx", "nuclei", "requests", WordlistDir, "rockyou.txt", NucleiTemplatesDir} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the shipped note does not mention %s", want)
 		}
 	}
-	if len(note) > 1500 {
-		t.Errorf("the shipped note is %d bytes; keep it under 1500", len(note))
+	if len(note) > 2000 {
+		t.Errorf("the shipped note is %d bytes; keep it under 2000", len(note))
 	}
 }

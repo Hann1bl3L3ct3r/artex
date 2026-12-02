@@ -282,10 +282,16 @@ var defaultInterceptRulesV5 = []interceptSeedRule{
 // the operator later disables or deletes is not brought back. An ask rule
 // waits as long as the runtime-install rules do and is then refused.
 func (d *DB) seedDefaultInterceptRulesV5() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v5"); v == "done" {
+	return d.seedToolRules("intercept_default_rules_v5", defaultInterceptRulesV5)
+}
+
+// seedToolRules inserts a built-in rule set once, guarded by the settings flag
+// named. A rule whose name already exists is left as it is.
+func (d *DB) seedToolRules(flag string, rules []interceptSeedRule) error {
+	if v, _, _ := d.GetSetting(flag); v == "done" {
 		return nil
 	}
-	for _, r := range defaultInterceptRulesV5 {
+	for _, r := range rules {
 		if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
 SELECT $1, true, $2, $3, $4, $5, $6, $7, $8, $9, 'deny'
@@ -296,5 +302,5 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
 	}
-	return d.SetSetting("intercept_default_rules_v5", "done")
+	return d.SetSetting(flag, "done")
 }

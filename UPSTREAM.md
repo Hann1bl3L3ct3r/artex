@@ -254,6 +254,8 @@ installs that set at build time. Nothing is fetched by `curl | sh`, from a
 | `openssh-client`, `sshpass`, `default-mysql-client`, `postgresql-client`, `hydra` | OpenSSH 9.2p1, sshpass 1.09, MariaDB client 10.11.19, psql 15.19, Hydra 9.4 | Debian bookworm from `snapshot.debian.org` at `DEBIAN_SNAPSHOT` (`20261027T000000Z`); packages are signed by the Debian archive keys in the base image |
 | `ffuf` | `v2.3.0` | `go install` at the tag inside the pinned Go image; every module is checked against sum.golang.org |
 | `httpx` (ProjectDiscovery probe) | `v1.12.0` | as `ffuf` |
+| `nuclei` | `v3.11.1` | as `ffuf` |
+| nuclei templates in `/opt/nuclei-templates` | nuclei-templates v10.5.3, commit `06e2a782a9a17331248f1d5b970e155b825213df` | source archive of the commit; one SHA-256 over the unpacked tree in `image/nuclei/templates.sha256`, checked at build and in the image |
 | `sqlmap` | 1.10.11 | PyPI wheel by SHA-256 (`image/python/sqlmap.txt`), in its own virtual environment at `/opt/tools/sqlmap` |
 | `requests` and its four dependencies | 2.34.2 | PyPI wheels by SHA-256 (`image/python/base.txt`), in the default interpreter |
 | Ten wordlists in `/usr/share/wordlists`, including `rockyou.txt` | SecLists commit `9da935688c0f18a57964f436962aab9e106b1855` | SHA-256 of each download in `Dockerfile.safe`; SHA-256 of each installed file in `image/wordlists/SHA256SUMS` |
@@ -270,7 +272,7 @@ What this changes beyond the added tools:
 - apt inside the running container still points at the snapshot. A package an
   agent installs at run time is that snapshot's version.
 - `ffuf -V` prints the pinned version because the build sets it, as ffuf's own
-  release build does. `go version -m /usr/local/bin/ffuf` shows the module
+  release build does. `go version -m /opt/tools/bin/ffuf` shows the module
   version and hash.
 - Debian builds `hydra` with every protocol module, so it brings 71 packages
   (FreeRDP with its media codecs, Firebird, MongoDB and Subversion client
@@ -302,6 +304,62 @@ Runtime installation:
 - Not covered by a rule: a local `npm install`, and a download that is saved
   and then run as separate commands. `npx` asks unless its first argument
   starts with `--no`.
+
+nuclei:
+
+- **Engine.** `nuclei` v3.11.1, built from source like `ffuf` and `httpx`
+  (`NUCLEI_VERSION`). It builds with the pinned Go 1.26.10 image.
+- **Templates.** One commit of `projectdiscovery/nuclei-templates`, the one its
+  release tag v10.5.3 names: `06e2a782a9a17331248f1d5b970e155b825213df`
+  (`NUCLEI_TEMPLATES_COMMIT`). The build downloads that commit's source
+  archive, removes `.github/` and `code/`, fails on anything that is not a
+  regular file or a directory, and compares one SHA-256 over the tree
+  (`artex-tree-digest`) with `image/nuclei/templates.sha256`. The result is
+  `/opt/nuclei-templates`: 14,178 templates, 85 MB. `artex-verify-tools`
+  takes the digest again in the image.
+- **No second supply chain at run time.** Left alone, nuclei downloads its
+  templates on first use and checks for a newer engine and templates on every
+  run. `NUCLEI_TEMPLATES_DIR` and `DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD`
+  are set in the image and again by the wrapper for every run, and the
+  wrapper's defaults are `-duc -ni -rl 50 -c 10 -bs 10`: no update check, no
+  out-of-band templates (their callbacks go to the vendor's public interactsh
+  servers by default), and a third of its default rate. A run with `-headless`
+  also gets `-sc`, the image's Chromium; without it nuclei downloads a browser
+  on first use. nuclei refuses `-sc` on a run that is not headless, so it is a
+  `when` line in `image/tool-defaults.txt` and not a default.
+- **Ignore list.** nuclei reads `.nuclei-ignore` from its configuration
+  directory and nowhere else. If the file is not there it logs an error and
+  runs everything, including the templates the list holds back: those tagged
+  `dos`, `fuzz`, `bruteforce`, `local` and `txt-service`, and a few named
+  files. The image copies the pinned template set's list to
+  `/opt/tools/nuclei/config` and sets `NUCLEI_CONFIG_DIR` to that directory,
+  in the image and in the wrapper, so it does not depend on `HOME`.
+  `artex-verify-tools` checks the effect: `-itags dos` must list more
+  templates than a plain run.
+- **Self-test.** `artex-verify-tools` serves a page on loopback and runs two
+  templates from `image/nuclei/` against it with no network: one over HTTP,
+  one with `-headless` that matches only if the image's Chromium ran the
+  page's script.
+- **Rules.** Eight `[Built-in]` denials (`db/intercept_nuclei_rules.go`,
+  seeded once under `intercept_default_rules_v6`): `-rl` above 150, `-c` or
+  `-bs` above 25; `-code`; `-up`, `-ut`, `-ud`, `-reset`; `-turl`, `-wurl`,
+  `-ai`; `-pd`, `-pdu`, `-cup`, `-tid`, `-sid`, `-auth`; `-uc`, `-uq`, `-ue`;
+  `-duc=false`, `-ni=false`, `-sc=false`; and the `dos` tag through `-tags`
+  or `-itags`. Flag names were read from `nuclei -h` of the pinned version;
+  check them again when it moves.
+- **Not covered.** A template the agent writes or saves and runs with `-t`.
+  Without `-code` a template sends requests, reads files and drives the
+  browser, which the agent can do from Bash already, and a pattern cannot
+  tell a path relative to the baked templates from one in the working
+  directory. Limits and switches set in a file (`-config`, `-tp`) are not seen
+  either; headless mode switched on that way does not get `-sc`. The `dos`
+  rule covers the tag. `-itags fuzz` or `-itags bruteforce`, and a held-back
+  template named with `-t`, still run: an assessment can need them.
+- **Moving the pin.** Take the commit a newer release tag names, set
+  `NUCLEI_TEMPLATES_COMMIT`, build once to read the new digest from the
+  failure message, review what changed between the two commits
+  (`git diff --stat old new` in a clone), then record the digest. Treat it
+  like an upstream source bump: templates are code for the scanner.
 
 Limits on the assessment tools:
 
@@ -347,6 +405,9 @@ Moving a pin:
 - **Debian packages** — change `PYTHON_IMAGE` and `DEBIAN_SNAPSHOT` together.
   The snapshot a base image was built from is in the comments of its
   `/etc/apt/sources.list.d/debian.sources`.
+- **`nuclei`** — change `NUCLEI_VERSION`; for its templates see "nuclei" above.
+  Read `nuclei -h` of the new version against `db/intercept_nuclei_rules.go`:
+  a new flag that fetches, uploads or updates needs a rule before it ships.
 - **`ffuf`, `httpx`** — change `FFUF_VERSION` or `HTTPX_VERSION`. Read the
   release notes first; `httpx` in particular adds outbound features between
   releases. Check that the flags in `image/tool-defaults.txt` and in the rate

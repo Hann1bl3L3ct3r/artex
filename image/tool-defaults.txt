@@ -10,8 +10,9 @@
 #
 #     BINARY FLAGS... <the caller's arguments>
 #
-# All three tools take the last occurrence of a flag, so a value the caller
-# passes replaces the default. The built-in "Rate limit" intercept rules
+# with any NAME=value words that come before the first flag set in the tool's
+# environment. Every tool here takes the last occurrence of a flag, so a value
+# the caller passes replaces the default. The built-in "Rate limit" intercept rules
 # (db/intercept_tool_rules.go) deny a value above their ceiling; a default here
 # must stay at or below it, and a Go test checks that.
 #
@@ -22,7 +23,8 @@
 # To change a limit for one engagement, mount an edited copy over
 # /app/tool-defaults.txt; no rebuild is needed.
 #
-#   NAME   BINARY               FLAGS
+#   NAME   BINARY               [NAME=value...] FLAGS
+#   when   NAME TRIGGER FLAGS   add FLAGS when the caller passes TRIGGER
 
 # -t: parallel connections per target.
 hydra  /usr/bin/hydra       -t 4
@@ -33,3 +35,20 @@ ffuf   /opt/tools/bin/ffuf  -t 10 -rate 50
 # -t: threads. -rl: requests per second. -duc: do not ask the vendor's update
 # service for a newer version on every run.
 httpx  /opt/tools/bin/httpx -duc -t 10 -rl 50
+
+# nuclei runs only the templates baked into the image. The variables point it
+# at them, stop it downloading a set of its own, and give it a configuration
+# directory that does not depend on HOME. That directory holds the template
+# set's ignore list, which keeps templates tagged dos, fuzz and bruteforce out
+# of a scan that does not ask for them; without it nuclei runs them all.
+# -duc: no update check for the engine or the templates.
+# -ni: no out-of-band (interactsh) templates; by default their callbacks go to
+#      the vendor's public servers, which would then see the target calling.
+# -rl: requests per second. -c: templates in parallel. -bs: hosts in parallel
+#      per template.
+nuclei /opt/tools/bin/nuclei NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates NUCLEI_CONFIG_DIR=/opt/tools/nuclei/config DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true -duc -ni -rl 50 -c 10 -bs 10
+
+# Headless templates use the image's Chromium (-sc). Without it nuclei
+# downloads a browser of its own on first use. nuclei rejects -sc on a run that
+# is not headless, so it cannot be a default above.
+when nuclei -headless -sc

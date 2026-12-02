@@ -15,6 +15,8 @@ const (
 	PathEnv = "ARTEX_TOOL_INVENTORY"
 	// WordlistDir is where Dockerfile.safe puts the wordlists.
 	WordlistDir = "/usr/share/wordlists"
+	// NucleiTemplatesDir is where Dockerfile.safe puts the nuclei templates.
+	NucleiTemplatesDir = "/opt/nuclei-templates"
 )
 
 // LoadImage reads the inventory of the environment this process runs in. It
@@ -69,6 +71,14 @@ func (inv *Inventory) AgentNote() string {
 		b.WriteString(" With sqlmap, prove an injection by reading (--banner, --current-user, --dbs, --file-read):" +
 			" options that run commands or write on the target (--os-*, --file-write, --udf-inject, --reg-add) are refused," +
 			" as are --eval, --update and -g, and --sql-query, --sql-shell, --sql-file and --risk 3 wait for operator approval.")
+	}
+	// The built-in nuclei rules, and what the baked template set means for a
+	// template path.
+	if inv.Commands["nuclei"] {
+		b.WriteString(" nuclei runs the templates baked into this environment at " + NucleiTemplatesDir +
+			" (-t takes a path relative to it, or a template you wrote)." +
+			" Refused: updating nuclei or its templates, templates from a URL or -ai, -code, uploading results," +
+			" targets from a search engine (-uc), and the dos tag. Out-of-band (interactsh) templates are off.")
 	}
 	return b.String()
 }

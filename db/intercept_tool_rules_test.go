@@ -11,17 +11,23 @@ import (
 	"github.com/Autumn-27/artex/internal/toolinventory"
 )
 
-// toolRule returns the v5 rule whose name contains part.
+// allToolRules is every rule set that bounds an assessment tool.
+func allToolRules() []interceptSeedRule {
+	rules := append([]interceptSeedRule{}, defaultInterceptRulesV5...)
+	return append(rules, defaultInterceptRulesV6...)
+}
+
+// toolRule returns the tool rule whose name contains part.
 func toolRule(t *testing.T, part string) interceptSeedRule {
 	t.Helper()
 	var found []interceptSeedRule
-	for _, rule := range defaultInterceptRulesV5 {
+	for _, rule := range allToolRules() {
 		if strings.Contains(rule.name, part) {
 			found = append(found, rule)
 		}
 	}
 	if len(found) != 1 {
-		t.Fatalf("%d v5 rules have %q in their name, want 1", len(found), part)
+		t.Fatalf("%d tool rules have %q in their name, want 1", len(found), part)
 	}
 	return found[0]
 }
@@ -215,7 +221,7 @@ func TestToolRulePatterns(t *testing.T) {
 			},
 		},
 		{
-			rule: "search engine",
+			rule: "sqlmap: targets from a search engine",
 			hit: []string{
 				`sqlmap -g "inurl:item.php?id="`,
 				"sqlmap --batch -g 'inurl:item.php?id=' --gpage 2",
@@ -253,7 +259,7 @@ func TestToolRulePatterns(t *testing.T) {
 			},
 		},
 		{
-			rule: "Tool self-update",
+			rule: "Tool self-update: httpx",
 			hit: []string{
 				"httpx -up",
 				"httpx -update",
@@ -299,11 +305,12 @@ func TestToolRulesDoNotReadAcrossInputFields(t *testing.T) {
 		`{"command":"ffuf -u http://10.0.0.5/FUZZ -w w.txt","description":"fuzz paths, not with -t 100"}`,
 		`{"command":"hydra -l admin -P pw.txt 10.0.0.5 ssh","timeout":600,"description":"default tasks; -t 64 would lock accounts"}`,
 		`{"command":"sqlmap -u 'http://10.0.0.5/item?id=1' --batch","description":"read only, no --os-shell and no --risk 3"}`,
+		`{"command":"nuclei -u http://10.0.0.5 -t http/cves/","description":"bundled templates only: no -code, no -up, not -rl 500"}`,
 		`{"cmd":["nmap","-sV","10.0.0.5"],"note":"nmap without -T5"}`,
 	}
-	for _, rule := range defaultInterceptRulesV5 {
+	for _, rule := range allToolRules() {
 		re := regexp.MustCompile(rule.pattern)
-		for _, raw := range raws[:3] {
+		for _, raw := range raws[:len(raws)-1] {
 			if re.MatchString(raw) {
 				t.Errorf("%s reads across fields: %s", rule.name, raw)
 			}
@@ -311,7 +318,7 @@ func TestToolRulesDoNotReadAcrossInputFields(t *testing.T) {
 	}
 	// The last one names the tool and the flag in the same field, so it is
 	// matched: a rule sees text, not intent. This pins the known behaviour.
-	if !regexp.MustCompile(toolRule(t, "nmap -T5").pattern).MatchString(raws[3]) {
+	if !regexp.MustCompile(toolRule(t, "nmap -T5").pattern).MatchString(raws[len(raws)-1]) {
 		t.Error("nmap rule no longer matches a field that names both the tool and -T5")
 	}
 }
@@ -336,8 +343,14 @@ func TestToolRulesLeaveOrdinaryCommandsAlone(t *testing.T) {
 		"curl -sk https://10.0.0.5/ -o /tmp/index.html",
 		"sort -t, -k2 -n results.csv | head -n 100",
 		"tmux new -d -s scan -t 100",
+		"nuclei -u http://10.0.0.5 -t http/cves/ -severity critical,high -jsonl -o nuclei.jsonl",
+		"nuclei -l hosts.txt -tags cve,rce -etags dos -rl 100 -c 20 -bs 20 -silent",
+		"nuclei -u http://10.0.0.5 -t ./custom-check.yaml -var token=abc -H 'Cookie: s=1; t=2'",
+		"nuclei -tl -tags wordpress | head -c 500",
+		"grep -rl -c 50 wordpress /opt/nuclei-templates/http/technologies",
+		"ls -t /opt/nuclei-templates/http/cves/2026 | head -n 50",
 	}
-	for _, rule := range defaultInterceptRulesV5 {
+	for _, rule := range allToolRules() {
 		re := regexp.MustCompile(rule.pattern)
 		for _, command := range commands {
 			if matchesToolInput(t, re, command) {
@@ -363,16 +376,17 @@ func TestImageDefaultsStayUnderTheRuleCeilings(t *testing.T) {
 	for _, d := range defaults {
 		byName[d.Name] = d
 		command := d.Command() + " 10.0.0.5"
-		for _, rule := range defaultInterceptRulesV5 {
+		for _, rule := range allToolRules() {
 			if matchesToolInput(t, regexp.MustCompile(rule.pattern), command) {
 				t.Errorf("the image default %q is caught by %s", d.Command(), rule.name)
 			}
 		}
 	}
 	for name, flags := range map[string][]string{
-		"hydra": {"-t"},
-		"ffuf":  {"-t", "-rate"},
-		"httpx": {"-t", "-rl"},
+		"hydra":  {"-t"},
+		"ffuf":   {"-t", "-rate"},
+		"httpx":  {"-t", "-rl"},
+		"nuclei": {"-rl", "-c", "-bs"},
 	} {
 		d, ok := byName[name]
 		if !ok {
@@ -393,7 +407,7 @@ func TestImageDefaultsStayUnderTheRuleCeilings(t *testing.T) {
 	}
 }
 
-// The seed lands once. Deny rules sit with the built-in denials; ask rules sit
+// Each seed lands once. Deny rules sit with the built-in denials; ask rules sit
 // below them and time out to a refusal. A rule the operator removed is not
 // brought back by a restart.
 func TestToolRulesAreSeededOnce(t *testing.T) {
@@ -403,82 +417,95 @@ func TestToolRulesAreSeededOnce(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 
-	if len(defaultInterceptRulesV5) == 0 {
-		t.Fatal("no tool rules defined")
+	sets := []struct {
+		flag  string
+		rules []interceptSeedRule
+		seed  func() error
+	}{
+		{"intercept_default_rules_v5", defaultInterceptRulesV5, d.seedDefaultInterceptRulesV5},
+		{"intercept_default_rules_v6", defaultInterceptRulesV6, d.seedDefaultInterceptRulesV6},
 	}
 	names := map[string]bool{}
-	for _, rule := range defaultInterceptRulesV5 {
-		if names[rule.name] {
-			t.Fatalf("two rules are named %s", rule.name)
+	for _, set := range sets {
+		if len(set.rules) == 0 {
+			t.Fatalf("%s: no rules defined", set.flag)
 		}
-		names[rule.name] = true
-		if !strings.HasPrefix(rule.name, "[Built-in] ") {
-			t.Errorf("%s: name does not mark the rule as built in", rule.name)
+		if v, _, _ := d.GetSetting(set.flag); v != "done" {
+			t.Errorf("%s is %q after Open, want done", set.flag, v)
 		}
-		var (
-			action, target, typ, pattern, timeoutAction string
-			enabled, timeoutEnabled                     bool
-			priority, timeoutSeconds                    int
-		)
-		err := d.QueryRow(`
+		for _, rule := range set.rules {
+			if names[rule.name] {
+				t.Fatalf("two rules are named %s", rule.name)
+			}
+			names[rule.name] = true
+			if !strings.HasPrefix(rule.name, "[Built-in] ") {
+				t.Errorf("%s: name does not mark the rule as built in", rule.name)
+			}
+			var (
+				action, target, typ, pattern, timeoutAction string
+				enabled, timeoutEnabled                     bool
+				priority, timeoutSeconds                    int
+			)
+			err := d.QueryRow(`
 SELECT action, match_target, match_type, pattern, enabled, priority, timeout_enabled, timeout_seconds, timeout_action
   FROM intercept_rules WHERE name = $1`, rule.name).Scan(
-			&action, &target, &typ, &pattern, &enabled, &priority, &timeoutEnabled, &timeoutSeconds, &timeoutAction)
-		if err != nil {
-			t.Fatalf("%s is not seeded: %v", rule.name, err)
-		}
-		if action != rule.action || target != "tool_input" || typ != "regex" || pattern != rule.pattern || !enabled {
-			t.Errorf("%s: action=%s target=%s type=%s enabled=%v", rule.name, action, target, typ, enabled)
-		}
-		switch rule.action {
-		case "deny":
-			if priority != 80 || timeoutEnabled {
-				t.Errorf("%s: priority=%d timeout enabled=%v, want 80 and no timeout", rule.name, priority, timeoutEnabled)
+				&action, &target, &typ, &pattern, &enabled, &priority, &timeoutEnabled, &timeoutSeconds, &timeoutAction)
+			if err != nil {
+				t.Fatalf("%s is not seeded: %v", rule.name, err)
 			}
-		case "ask":
-			if priority != 70 {
-				t.Errorf("%s: priority %d, want 70", rule.name, priority)
+			if action != rule.action || target != "tool_input" || typ != "regex" || pattern != rule.pattern || !enabled {
+				t.Errorf("%s: action=%s target=%s type=%s enabled=%v", rule.name, action, target, typ, enabled)
 			}
-			if !timeoutEnabled || timeoutSeconds != installRuleAskTimeoutSeconds || timeoutAction != "deny" {
-				t.Errorf("%s: timeout enabled=%v seconds=%d action=%s", rule.name, timeoutEnabled, timeoutSeconds, timeoutAction)
+			switch rule.action {
+			case "deny":
+				if priority != 80 || timeoutEnabled {
+					t.Errorf("%s: priority=%d timeout enabled=%v, want 80 and no timeout", rule.name, priority, timeoutEnabled)
+				}
+			case "ask":
+				if priority != 70 {
+					t.Errorf("%s: priority %d, want 70", rule.name, priority)
+				}
+				if !timeoutEnabled || timeoutSeconds != installRuleAskTimeoutSeconds || timeoutAction != "deny" {
+					t.Errorf("%s: timeout enabled=%v seconds=%d action=%s", rule.name, timeoutEnabled, timeoutSeconds, timeoutAction)
+				}
+			default:
+				t.Errorf("%s: unexpected action %q", rule.name, rule.action)
 			}
-		default:
-			t.Errorf("%s: unexpected action %q", rule.name, rule.action)
 		}
-	}
 
-	removed := defaultInterceptRulesV5[0].name
-	count := func() int {
-		var n int
-		if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name = $1`, removed).Scan(&n); err != nil {
+		removed := set.rules[0].name
+		count := func() int {
+			var n int
+			if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name = $1`, removed).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name = $1`, removed); err != nil {
 			t.Fatal(err)
 		}
-		return n
-	}
-	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name = $1`, removed); err != nil {
-		t.Fatal(err)
-	}
-	// Put the row back whatever happens below.
-	t.Cleanup(func() {
-		_ = d.SetSetting("intercept_default_rules_v5", "")
-		_ = d.seedDefaultInterceptRulesV5()
-	})
-	if err := d.seedDefaultInterceptRulesV5(); err != nil {
-		t.Fatal(err)
-	}
-	if count() != 0 {
-		t.Fatal("a rule the operator deleted came back on the next start")
-	}
-	// With the flag cleared the seed restores only what is missing.
-	for i := 0; i < 2; i++ {
-		if err := d.SetSetting("intercept_default_rules_v5", ""); err != nil {
+		// Put the row back whatever happens below.
+		t.Cleanup(func() {
+			_ = d.SetSetting(set.flag, "")
+			_ = set.seed()
+		})
+		if err := set.seed(); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.seedDefaultInterceptRulesV5(); err != nil {
-			t.Fatal(err)
+		if count() != 0 {
+			t.Fatalf("%s: a rule the operator deleted came back on the next start", removed)
 		}
-	}
-	if count() != 1 {
-		t.Fatalf("re-seeding left %d copies of %s, want 1", count(), removed)
+		// With the flag cleared the seed restores only what is missing.
+		for i := 0; i < 2; i++ {
+			if err := d.SetSetting(set.flag, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := set.seed(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if count() != 1 {
+			t.Fatalf("re-seeding left %d copies of %s, want 1", count(), removed)
+		}
 	}
 }

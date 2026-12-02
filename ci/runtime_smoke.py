@@ -87,13 +87,18 @@ try:
     # SQL of the agent's own. The image holds the defaults its wrapper applies.
     by_action = {'deny': set(), 'ask': set()}
     for rule in rules:
-        if rule['name'].startswith(('[Built-in] Rate limit: ', '[Built-in] sqlmap: ', '[Built-in] Tool self-update: ')):
+        if rule['name'].startswith(('[Built-in] Rate limit: ', '[Built-in] sqlmap: ', '[Built-in] Tool self-update: ', '[Built-in] nuclei: ')):
             assert rule['enabled'], rule
             by_action[rule['action']].add(rule['name'])
-    assert len(by_action['deny']) == 9 and len(by_action['ask']) == 2, by_action
+    # Nine denials for hydra, ffuf, httpx, nmap, masscan and sqlmap, eight for nuclei.
+    assert len(by_action['deny']) == 17 and len(by_action['ask']) == 2, by_action
     docker('exec', app, 'test', '-s', '/app/tool-defaults.txt')
-    wrapped = docker('exec', app, 'sh', '-c', 'readlink -f "$(command -v hydra)" "$(command -v ffuf)" "$(command -v httpx)"').stdout.split()
-    assert wrapped == ['/usr/local/bin/artex-tool-wrapper'] * 3, wrapped
+    wrapped = docker('exec', app, 'sh', '-c', 'for tool in hydra ffuf httpx nuclei; do readlink -f "$(command -v "$tool")"; done').stdout.split()
+    assert wrapped == ['/usr/local/bin/artex-tool-wrapper'] * 4, wrapped
+    # nuclei scans with the baked templates from inside a container that has no
+    # route out: this network is internal, so a download would fail the run.
+    listed = docker('exec', app, 'sh', '-c', 'nuclei -tl -silent | wc -l').stdout.strip()
+    assert int(listed) > 5000, listed
     update = expect(api('/api/update/check?force=1', token=token), 200)
     assert update['disabled'] is True and update['has_update'] is False
     expect(api('/api/update/apply', 'POST', {}, token), 403)

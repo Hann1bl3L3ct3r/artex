@@ -75,7 +75,7 @@ wrapper=/usr/local/bin/artex-tool-wrapper
 [ -s "$defaults" ] || { echo "MISSING $defaults"; exit 1; }
 while read -r name path _; do
   case "$name" in
-    '' | '#'*) continue ;;
+    '' | '#'* | when) continue ;;
   esac
   [ -x "$path" ] || { echo "tool defaults: $name has no binary at $path"; exit 1; }
   found=$(command -v "$name")
@@ -98,6 +98,77 @@ banner "Threads +: $ffuf_default([^0-9]|\$)" ffuf -u http://127.0.0.1:9/FUZZ -w 
 banner 'Threads +: 7([^0-9]|$)' ffuf -u http://127.0.0.1:9/FUZZ -w "$probe" -t 7
 rm -f "$probe" hydra.restore
 echo "tool defaults: applied"
+
+# nuclei: the pinned engine, the baked templates, and a scan with no network.
+# The digest is taken after nuclei has run, so it also shows that running it
+# leaves the template tree as the build put it.
+templates=/opt/nuclei-templates
+banner 'Nuclei Engine Version: v[0-9]' nuclei -version
+listed=$(nuclei -tl -silent 2> /dev/null | wc -l)
+if [ "$listed" -lt 5000 ]; then
+  echo "nuclei lists $listed templates from $templates; the baked set is not what it loads"
+  exit 1
+fi
+echo "nuclei: $listed templates listed"
+# The template set's ignore list must be in force. nuclei logs an error and
+# carries on when it cannot read it, so look at what the list does: it holds
+# back the templates tagged dos, and -itags dos brings them back. If the two
+# counts are equal the list was not read.
+with_dos=$(nuclei -tl -itags dos -silent 2> /dev/null | wc -l)
+if [ "$with_dos" -le "$listed" ]; then
+  echo "nuclei lists $listed templates with or without the dos tag; its ignore list is not loaded"
+  exit 1
+fi
+echo "nuclei: ignore list in force ($((with_dos - listed)) dos templates held back)"
+# A page on loopback and two templates that match it. With no network these
+# complete only if nuclei starts without fetching templates, an update or a
+# browser. The page's script sets the attribute the headless template looks
+# for, so that one matches only if the image's Chromium ran.
+web=$(mktemp -d)
+cat > "$web/index.html" << 'EOF'
+<html><title>artex-nuclei-selftest</title><body><script>
+document.body.setAttribute('data-selftest', 'artex-nuclei-' + 'browser-ran')
+</script></body></html>
+EOF
+python3 -m http.server 18089 --bind 127.0.0.1 --directory "$web" > /dev/null 2>&1 &
+server=$!
+tries=0
+until curl -fsS -o /dev/null http://127.0.0.1:18089/ 2> /dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 50 ]; then
+    echo "nuclei self-test: the loopback page did not come up"
+    kill "$server" 2> /dev/null || true
+    exit 1
+  fi
+  sleep 0.2
+done
+selftest=$(nuclei -u http://127.0.0.1:18089 -t /opt/tools/nuclei/selftest.yaml -nc 2>&1 || true)
+# -headless alone: the wrapper adds -sc, which is what keeps nuclei from
+# downloading a browser.
+headless=$(nuclei -headless -u http://127.0.0.1:18089 -t /opt/tools/nuclei/selftest-headless.yaml -nc 2>&1 || true)
+kill "$server" 2> /dev/null || true
+rm -rf "$web"
+if ! printf '%s\n' "$selftest" | grep -m 1 -F '[artex-selftest]'; then
+  echo "FAILED: nuclei did not match its self-test page"
+  printf '%s\n' "$selftest" | tail -n 10
+  exit 1
+fi
+if ! printf '%s\n' "$headless" | grep -m 1 -F '[artex-selftest-headless]'; then
+  echo "FAILED: nuclei -headless did not match its self-test page with the image's browser"
+  printf '%s\n' "$headless" | tail -n 10
+  exit 1
+fi
+if printf '%s\n%s\n' "$selftest" "$headless" | grep -m 1 -F 'nuclei-ignore'; then
+  echo "FAILED: nuclei could not read its ignore list"
+  exit 1
+fi
+want=$(cat /opt/tools/nuclei/templates.sha256)
+got=$(artex-tree-digest "$templates")
+if [ "$got" != "$want" ]; then
+  echo "nuclei templates: tree digest is $got, recorded $want"
+  exit 1
+fi
+echo "nuclei templates: digest matches"
 
 # sqlmap runs from its own environment; the default interpreter must not see it.
 if python3 -c 'import sqlmap' > /dev/null 2>&1; then

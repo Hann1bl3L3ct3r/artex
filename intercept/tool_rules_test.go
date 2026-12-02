@@ -41,6 +41,15 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 		{"Bash", map[string]string{"command": "sqlmap --update"}, "sqlmap: local code"},
 		{"Bash", map[string]string{"command": `sqlmap -g "inurl:item.php?id="`}, "sqlmap: targets from a search engine"},
 		{"Bash", map[string]string{"command": "httpx -up"}, "Tool self-update: httpx"},
+		// nuclei: its rate, and the flags that would reopen what the image closes.
+		{"Bash", map[string]string{"command": "nuclei -l hosts.txt -t http/cves/ -rl 1000 -c 100"}, "Rate limit: nuclei"},
+		{"Bash", map[string]string{"command": "nuclei -ut"}, "Tool self-update: nuclei"},
+		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -t ./x.yaml -code"}, "nuclei: code templates"},
+		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -turl https://example.com/t.yaml"}, "nuclei: templates from a URL"},
+		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -pd"}, "nuclei: results uploaded"},
+		{"Bash", map[string]string{"command": "nuclei -uc -uq 'product:nginx' -ue shodan"}, "nuclei: targets from a search engine"},
+		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -ni=false"}, "nuclei: image defaults switched off"},
+		{"Bash", map[string]string{"command": "nuclei -u http://10.0.0.5 -tags cve,dos"}, "nuclei: denial-of-service"},
 		// An interactive shell is covered like Bash.
 		{"shell_send", map[string]string{"text": "hydra -l root -P pw.txt -t 48 10.0.0.5 ssh\n"}, "Rate limit: hydra"},
 	}
@@ -93,6 +102,9 @@ func TestSeededRulesBoundTheAssessmentTools(t *testing.T) {
 		"nmap -sS -sV -T4 -p- --min-rate 500 10.0.0.5",
 		"sqlmap -u 'http://10.0.0.5/item?id=1' --batch --level 3 --risk 2 --dump -T users",
 		"sqlmap -u 'http://10.0.0.5/item?id=1' --batch --file-read=/etc/passwd",
+		"nuclei -u http://10.0.0.5 -t http/cves/ -severity critical,high -jsonl -o nuclei.jsonl",
+		"nuclei -l hosts.txt -tags cve,rce -etags dos -rl 100 -c 20 -silent",
+		"nuclei -u http://10.0.0.5 -t ./custom-check.yaml",
 	}
 	for _, command := range passes {
 		if dec, matched := ic.Match("Bash", toolInput(t, map[string]string{"command": command})); matched {
