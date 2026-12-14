@@ -1021,7 +1021,7 @@ export interface Settings {
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored
   // (the values are never returned). On PUT, send the corresponding field to set/clear.
   web_search_enabled: boolean;
-  web_search_backend: string; // "ddgs" | "brave-free" | "tavily" | "deepseek"
+  web_search_backend: string; // "ddgs" | "brave-free" | "tavily" | "deepseek" | "searxng"
   brave_key_set: boolean;
   tavily_key_set: boolean;
   deepseek_search_key_set: boolean;
@@ -1029,6 +1029,8 @@ export interface Settings {
   brave_search_api_key?: string;
   tavily_search_api_key?: string;
   deepseek_search_api_key?: string;
+  // Base URL of the operator's SearXNG instance (not a secret, returned as saved). empty=not configured.
+  searxng_url?: string;
   // Dedicated egress proxy (http/https/socks5) used to reach search endpoints; unrelated to the traffic-recording MITM proxy. empty=direct.
   web_search_proxy?: string;
   // Global egress proxy (http/https/socks5, may include user:pass); all target traffic goes through it. Used as the

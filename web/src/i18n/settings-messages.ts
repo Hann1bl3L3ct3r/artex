@@ -37,6 +37,7 @@ export const settingsMessages = {
   "settings.braveKeySaved": "Brave API key saved",
   "settings.tavilyKeySaved": "Tavily API key saved",
   "settings.deepSeekKeySaved": "DeepSeek Search API key saved",
+  "settings.searxngUrlSaved": "SearXNG URL saved",
   "settings.searchProxySaved": "Outbound proxy saved",
   "settings.searchProxyCleared": "Outbound proxy cleared; using a direct connection",
   "settings.poolOverridesProxy":
@@ -268,6 +269,15 @@ export const settingsMessages = {
     "Use the separate DeepSeek Search / Fetch API for search and page extraction. The current Agent’s model generates queries and organizes results.",
   "settings.deepSeekNetworkHelp":
     "ARTEX sends requests to DeepSeek from the server, using the separate outbound proxy above if configured. API keys are stored on the server and never shown.",
+  "settings.searxngOption": "SearXNG (self-hosted, no key)",
+  "settings.searxngUrl": "SearXNG URL",
+  "settings.searxngUrlPlaceholder": "http://127.0.0.1:8888",
+  "settings.searxngMissingUrl":
+    "SearXNG is selected but no URL is saved. The search tool stays disabled until a URL is saved.",
+  "settings.searxngHelp":
+    "The base URL of a SearXNG instance you run. The instance must allow the JSON output format: add json to search.formats in its settings.yml. Agents keep the same web_search tool; only where the search goes changes.",
+  "settings.searxngNetworkHelp":
+    "ARTEX calls the instance directly from the server and does not use the outbound proxy above. The address must be reachable from where ARTEX runs: inside Docker, 127.0.0.1 is the ARTEX container itself. The instance then queries the search engines from its own network.",
   "settings.keyConfiguredPlaceholder": "Configured (leave blank to keep)",
   "settings.keyConfigured": "API key configured",
   "settings.configured": "Configured",
@@ -284,7 +294,8 @@ export const settingsMessages = {
   "settings.proxyPlaceholder": "http://host:port or socks5://host:port (blank = direct)",
   "settings.searchProxyHelp":
     "A separate outbound proxy for search endpoints (VPN/SOCKS, etc.), independent of the MITM capture proxy. Use it when search services are otherwise unreachable.",
-  "settings.searchTestHelp": "Search for “test” with the current provider, proxy and key to verify the configuration.",
+  "settings.searchTestHelp":
+    "Search for “test” with the current provider, proxy, key or SearXNG URL to verify the configuration.",
   "settings.testSearch": "Test search",
   "settings.python": "Custom scripts · Python interpreter",
   "settings.custom": "Custom ",
@@ -478,7 +489,7 @@ export const settingsMessages = {
   "settings.keywords.noa": "experimental noa compaction context compression",
   "settings.keywords.autoTitles": "automatic titles task names conversations chat",
   "settings.keywords.intelligence": "task intelligence credentials leads sensitive data",
-  "settings.keywords.webSearch": "web search Brave Tavily DuckDuckGo DeepSeek web_search",
+  "settings.keywords.webSearch": "web search Brave Tavily DuckDuckGo DeepSeek SearXNG searx self-hosted web_search",
   "settings.keywords.python": "Python interpreter custom scripts script",
   "settings.keywords.workers": "Worker concurrency model pools parallel",
   "settings.keywords.chatSend": "chat input send shortcut keyboard Enter Shift Ctrl",
@@ -494,7 +505,7 @@ export const settingsMessages = {
   "settings.webSearchOverview":
     "This is the master switch and provider configuration for web search. Once enabled, you can turn on web_search in each Agent’s settings. It returns titles, links and summaries; WebFetch retrieves page content. Web search is independent of traffic capture and does not use the capture proxy.",
   "settings.searchProviderHelp":
-    "Choose DuckDuckGo (ddgs, no key required), Brave (free tier, Brave API key required), Tavily (Tavily API key required), or DeepSeek (a separate Search API key is required). When the master switch is off, web search is unavailable to all Agents.",
+    "Choose DuckDuckGo (ddgs, no key required), Brave (free tier, Brave API key required), Tavily (Tavily API key required), DeepSeek (a separate Search API key is required), or SearXNG (your own instance, no key required). When the master switch is off, web search is unavailable to all Agents.",
   "settings.updateNetworkLoadFailed": "Could not load update network settings: {{message}}",
   "settings.nonReleaseVersion": "Version {{version}} is not an official release. One-click updates are disabled.",
   "settings.progress.idle": "Preparing…",

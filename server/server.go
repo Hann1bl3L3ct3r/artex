@@ -3990,6 +3990,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"brave_key_set":                        strings.TrimSpace(braveKey) != "",
 		"tavily_key_set":                       strings.TrimSpace(tavilyKey) != "",
 		"deepseek_search_key_set":              s.m.deepSeekSearchKey() != "",
+		"searxng_url":                          s.m.searxngURL(),               // base URL of the operator's SearXNG instance; not a secret
 		"web_search_proxy":                     maskSecrets(proxy),             // dedicated egress proxy (http/https/socks5), empty = direct
 		"global_proxy":                         maskSecrets(s.m.GlobalProxy()), // global egress proxy (http/https/socks5), all target traffic goes through it, empty = direct
 		"proxy_pool":                           func() []ProxyPoolEntry { e, _, _ := s.m.ProxyPoolSnapshot(); return e }(),
@@ -4096,6 +4097,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		BraveKey               *string       `json:"brave_search_api_key"`
 		TavilyKey              *string       `json:"tavily_search_api_key"`
 		DeepSeekSearchKey      *string       `json:"deepseek_search_api_key"`
+		SearxngURL             *string       `json:"searxng_url"`      // base URL of the SearXNG instance; null = unchanged, "" = clear
 		WebSearchProxy         *string       `json:"web_search_proxy"` // dedicated egress proxy (http/https/socks5); null = unchanged, "" = clear
 		GlobalProxy            *string       `json:"global_proxy"`     // global egress proxy (http/https/socks5); null = unchanged, "" = clear (direct)
 		ProxyRotateTimed       *bool         `json:"proxy_rotate_timed_enabled"`
@@ -4429,6 +4431,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changed = true
 	}
+	if req.SearxngURL != nil {
+		if _, err := agent.NormalizeSearxngURL(*req.SearxngURL); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err := s.m.setSearxngURL(*req.SearxngURL); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
 	if changed {
 		// rebuild agents so the new proxy/tools/prompt/web-search take hold (only if LLM configured).
 		s.cfgMu.Lock()
@@ -4489,6 +4502,7 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 		BraveKey          string `json:"brave_search_api_key"`
 		TavilyKey         string `json:"tavily_search_api_key"`
 		DeepSeekSearchKey string `json:"deepseek_search_api_key"`
+		SearxngURL        string `json:"searxng_url"`
 	}
 	// Empty body is fine — fall back entirely to the saved config below.
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
@@ -4528,6 +4542,27 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": count > 0, "count": count, "backend": backend})
+		return
+	}
+	if strings.TrimSpace(backend) == searxngWebSearchBackend {
+		// The URL is taken from the form when it holds one, so an unsaved edit is
+		// what gets tested; the search proxy is not used for this backend.
+		searxngURL := s.m.searxngURL()
+		if strings.TrimSpace(req.SearxngURL) != "" {
+			searxngURL = req.SearxngURL
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), wall)
+		defer cancel()
+		count, err := agent.SearxngSearchProbe(ctx, searxngURL, probeQuery, 3)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error(), "backend": backend})
+			return
+		}
+		if count == 0 {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "SearXNG answered but returned 0 results; check that the instance has working engines", "backend": backend})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "count": count, "backend": backend})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), wall)

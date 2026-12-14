@@ -29,10 +29,12 @@ import (
 // WebSearchOpts is the web-search backend selection the server pushes into each
 // agent (planner/worker/main). Enabled=false leaves the web_search tool off.
 // Backend is "ddgs" (no key), "brave-free" (BraveKey required), "tavily"
-// (TavilyKey required), or "deepseek" (uses DeepSeek's independent Search API).
+// (TavilyKey required), "deepseek" (uses DeepSeek's independent Search API), or
+// "searxng" (the operator's own SearXNG instance at SearxngURL, no key).
 // Proxy is a dedicated egress proxy for the search request (http/https/socks5),
 // independent of the traffic-recording MITM proxy — set it when the search endpoint
-// is only reachable via a VPN/SOCKS proxy. Empty = direct.
+// is only reachable via a VPN/SOCKS proxy. Empty = direct. The searxng backend
+// does not use it: the instance is reached directly.
 type WebSearchOpts struct {
 	Enabled        bool
 	Backend        string
@@ -40,6 +42,7 @@ type WebSearchOpts struct {
 	TavilyKey      string
 	Proxy          string
 	DeepSeekAPIKey string
+	SearxngURL     string
 }
 
 type Worker struct {
@@ -455,7 +458,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Provider:        w.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           append(tools, deepSeekTools(w.webSearch)...),
+		Tools:           append(tools, searchBackendTools(w.webSearch)...),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -466,7 +469,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebFetchCACert: w.proxyCACert,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily needs TavilyKey.
 		// WebSearchProxy is a separate egress proxy (http/https/socks5), unrelated to the traffic-recording MITM proxy; empty = direct.
-		EnableWebSearch:    w.webSearch.Enabled && w.webSearch.Backend != "deepseek",
+		EnableWebSearch:    sdkWebSearch(w.webSearch),
 		WebSearchBackend:   w.webSearch.Backend,
 		BraveSearchAPIKey:  w.webSearch.BraveKey,
 		TavilySearchAPIKey: w.webSearch.TavilyKey,

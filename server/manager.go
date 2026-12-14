@@ -345,6 +345,7 @@ const (
 	settingBraveKey            = "brave_search_api_key"
 	settingTavilyKey           = "tavily_search_api_key"
 	settingDeepSeekSearchKey   = "deepseek_search_api_key"
+	settingSearxngURL          = "searxng_url"
 	settingWebSearchProxy      = "web_search_proxy"
 	// settingGlobalProxy is the global egress proxy for all target traffic
 	// (http/https/socks5). Empty = direct. Distinct from web_search_proxy (which
@@ -374,6 +375,8 @@ const (
 	defaultWebSearchBackend = "ddgs"
 	// deepSeekWebSearchBackend calls DeepSeek's independent web-search API.
 	deepSeekWebSearchBackend = "deepseek"
+	// searxngWebSearchBackend sends searches to the operator's own SearXNG instance.
+	searxngWebSearchBackend = agent.SearxngBackend
 	// defaultWorkers is the concurrent work-agent count when the setting is unset.
 	defaultWorkers = 3
 	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
@@ -836,7 +839,7 @@ func (m *Manager) SetLLMPoolBindFallback(on bool) error {
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the
-// backend ("ddgs" | "brave-free" | "tavily"), the Brave API key, the Tavily API
+// backend ("ddgs" | "brave-free" | "tavily" | "deepseek" | "searxng"), the Brave API key, the Tavily API
 // key (each empty unless set), and the dedicated egress proxy (empty = direct).
 func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy string) {
 	m.mu.RLock()
@@ -862,11 +865,38 @@ func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
 	if on && backend == deepSeekWebSearchBackend && m.deepSeekSearchKey() == "" {
 		on = false
 	}
+	if on && backend == searxngWebSearchBackend && m.searxngURL() == "" {
+		on = false
+	}
 	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
 	if backend == deepSeekWebSearchBackend {
 		o.DeepSeekAPIKey = m.deepSeekSearchKey()
 	}
+	if backend == searxngWebSearchBackend {
+		o.SearxngURL = m.searxngURL()
+	}
 	return o
+}
+
+// searxngURL returns the saved base URL of the SearXNG instance, or "" when
+// none is saved or the saved value is not usable.
+func (m *Manager) searxngURL() string {
+	raw, _, _ := m.pg.GetSetting(settingSearxngURL)
+	base, err := agent.NormalizeSearxngURL(raw)
+	if err != nil {
+		return ""
+	}
+	return base
+}
+
+// setSearxngURL validates and saves the base URL of the SearXNG instance. An
+// empty value clears it.
+func (m *Manager) setSearxngURL(raw string) error {
+	base, err := agent.NormalizeSearxngURL(raw)
+	if err != nil {
+		return err
+	}
+	return m.pg.SetSetting(settingSearxngURL, base)
 }
 
 func (m *Manager) deepSeekSearchKey() string {
