@@ -32,6 +32,7 @@ import { api } from "@/lib/api";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
+  DomainCoverage,
   Finding,
   ModelTokenStat,
   Stats,
@@ -120,6 +121,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     tested: number;
     pct: number | null;
     by_type: { type: string; total: number; tested: number }[];
+    domain_gaps?: DomainCoverage;
   } | null>(null);
   // Intent ids being rerun ("__all__" means batch), used to disable buttons and show a spinner.
   const [rerunning, setRerunning] = React.useState<Set<string>>(new Set());
@@ -740,6 +742,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   </span>
                 ))}
               </div>
+            )}
+            {coverage.domain_gaps && coverage.domain_gaps.domains.length > 0 && (
+              <DomainGaps gaps={coverage.domain_gaps} ui={ui} />
             )}
           </CardContent>
         </Card>
@@ -1463,5 +1468,62 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+// Per-asset problem domains under the coverage figure. Domain labels come from the server and are shown as they are.
+function DomainGaps({ gaps, ui }: { gaps: DomainCoverage; ui: UITranslate }) {
+  const labels = new Map(gaps.domains.map((domain) => [domain.key, domain.label]));
+  return (
+    <div className="flex flex-col gap-2 border-t pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-sm font-medium">{ui("coverage.domains.title")}</span>
+        <span className="text-muted-foreground text-xs">{ui("coverage.domains.hint")}</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        {gaps.domains.map((domain) => (
+          <span
+            key={domain.key}
+            className="bg-muted rounded px-1.5 py-0.5"
+            title={ui("coverage.domains.tooltip", {
+              recorded: domain.recorded,
+              total: domain.total,
+              proven: domain.proven,
+            })}
+          >
+            <span className="text-muted-foreground">{domain.label}</span>{" "}
+            <span className="tabular-nums font-medium">
+              {domain.recorded}/{domain.total}
+            </span>
+            {domain.proven > 0 && (
+              <span className="text-emerald-600 tabular-nums dark:text-emerald-500">
+                {" · "}
+                {ui("coverage.domains.proven", { n: domain.proven })}
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+      {gaps.assets.length > 0 && (
+        <ul className="flex flex-col gap-1 text-xs">
+          {gaps.assets.map((asset) => (
+            <li key={asset.asset_id} className="flex flex-wrap items-center gap-1.5">
+              <span className="max-w-[24rem] truncate font-mono">{asset.label}</span>
+              <span className="text-muted-foreground">{ui("coverage.domains.noRecord")}</span>
+              {asset.missing.map((key) => (
+                <span key={key} className="rounded border px-1 py-0.5">
+                  {labels.get(key) ?? key}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {gaps.truncated && (
+        <p className="text-muted-foreground text-xs">
+          {ui("coverage.domains.more", { shown: gaps.assets.length, total: gaps.assets_with_gaps })}
+        </p>
+      )}
+    </div>
   );
 }

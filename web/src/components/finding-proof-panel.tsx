@@ -87,6 +87,11 @@ function TrialRow({ trial }: { trial: FindingProofTrial }) {
       ) : null}
       {values ? <code className="break-all text-[11px]">{values}</code> : null}
       {trial.note ? <p className="text-xs">{trial.note}</p> : null}
+      {trial.firewall ? (
+        <p className="text-xs text-amber-600 dark:text-amber-500">
+          {ui("findingProof.firewall", { firewall: trial.firewall })}
+        </p>
+      ) : null}
     </li>
   );
 }

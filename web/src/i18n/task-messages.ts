@@ -652,4 +652,12 @@ export const taskMessages = {
   "taskUI.phase.delete_metadata": "Deleting archive metadata",
   "taskUI.phase.ready": "Ready to restore",
   "taskUI.phase.failed": "Failed",
+  "coverage.domains.title": "Problem domains",
+  "coverage.domains.hint":
+    "For each kind of problem: on how many assets is there a fact or finding about it. A planning reference, not a test result.",
+  "coverage.domains.tooltip":
+    "{{recorded}} of {{total}} assets have a record of this; {{proven}} have a finding the server proved",
+  "coverage.domains.proven": "{{n}} proven",
+  "coverage.domains.noRecord": "no record of",
+  "coverage.domains.more": "Showing the {{shown}} assets with the widest gaps, of {{total}} with a gap.",
 } as const;

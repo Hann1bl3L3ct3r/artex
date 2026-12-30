@@ -309,6 +309,9 @@ type Coverage struct {
 	Tested      int              `json:"tested"`      // tested (approx.)
 	Pct         *float64         `json:"pct"`         // coverage; null when the denominator is 0
 	ByType      []CoverageByType `json:"by_type"`     // total/tested per asset type
+	// DomainGaps says, per asset, which problem domains have no record yet.
+	// Set by the callers that want it; see TaskDomainCoverage.
+	DomainGaps *DomainCoverage `json:"domain_gaps,omitempty"`
 }
 
 // CoverageEnabled reports whether a task has the asset-coverage feature turned on

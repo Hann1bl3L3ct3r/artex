@@ -32,6 +32,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/replay"
+	"github.com/Autumn-27/artex/waf"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -133,7 +134,7 @@ const (
 // TrafficSearchDescription is persisted into the tool catalog for new and
 // upgraded installations. Keep it in the traffic package so the runtime tool
 // and the catalog migration cannot drift apart.
-const TrafficSearchDescription = "Query target traffic captured by the recording proxy (host is required; accepts a bare host, host:port, or a full URL, and can be further filtered by URL substring or body keyword). When a port is specified, only that service's traffic is returned, so different ports on the same IP are not mixed up. body_contains runs a full-text search over captured request/response headers and bodies, supporting arbitrary substrings and CJK text (at least 3 characters). Returns only an ultra-light index (id/method/url/status/resp_len) with no response content; once the result is non-empty you must verify each request/response with traffic_get, then hand the IDs that really support the current finding to bind_finding_traffic. Returns only 3 entries by default, at most 10 per page; use page to paginate when there are many results."
+const TrafficSearchDescription = "Query target traffic captured by the recording proxy (host is required; accepts a bare host, host:port, or a full URL, and can be further filtered by URL substring or body keyword). When a port is specified, only that service's traffic is returned, so different ports on the same IP are not mixed up. body_contains runs a full-text search over captured request/response headers and bodies, supporting arbitrary substrings and CJK text (at least 3 characters). Returns only an ultra-light index (id/method/url/status/resp_len) with no response content; a row that carries waf was answered by a web application firewall and not by the application, so its status says nothing about the application; once the result is non-empty you must verify each request/response with traffic_get, then hand the IDs that really support the current finding to bind_finding_traffic. Returns only 3 entries by default, at most 10 per page; use page to paginate when there are many results."
 
 // Traffic runs the recording proxy and owns the file tree + index.
 type Traffic struct {
@@ -284,7 +285,7 @@ func (t *Traffic) initIndex() error {
 	if !t.incrementalVacuum {
 		log.Printf("[traffic] index database does not have incremental reclamation enabled (auto_vacuum=%d): deleting traffic will not shrink index.sqlite; run a storage compaction once to convert it", mode)
 	}
-	if _, err := conn.ExecContext(ctx, indexSchema); err != nil {
+	if _, err := conn.ExecContext(ctx, indexSchema+wafSchema); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, ftsSchema); err != nil {
@@ -507,6 +508,7 @@ func (t *Traffic) record(f *mproxy.Flow) {
 	// work and must not sit inside the SQLite write lock.
 	reqB := t.spill(f.Request.Body, f.Request.Header.Get("Content-Type"))
 	respB := t.spill(f.Response.Body, ct)
+	firewall := assess(f.Response.StatusCode, f.Response.Header, f.Response.Body)
 
 	tx, err := t.db.Begin()
 	if err != nil {
@@ -536,6 +538,11 @@ VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
 		log.Printf("[traffic] failed to record %s (write bodies): %v", url, err)
 		return
+	}
+	// The classification is a note on the exchange. Losing it must not lose
+	// the exchange.
+	if err := saveAssessment(tx, id, firewall); err != nil {
+		log.Printf("[traffic] %s recorded without its firewall classification: %v", url, err)
 	}
 
 	for _, h := range []string{reqB.hash, respB.hash} {
@@ -817,6 +824,9 @@ type ExchangeMeta struct {
 	ContentType string `json:"content_type"`
 	RespLen     int    `json:"resp_len"`
 	Path        string `json:"path"`
+	// WAF is set when a web application firewall answered instead of the
+	// application. nil for every other exchange.
+	WAF *waf.Assessment `json:"waf,omitempty"`
 }
 
 // Search returns paged exchange metadata (never bodies).
@@ -824,7 +834,7 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 	if size <= 0 || size > 500 {
 		size = 100
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges`
+	q := `SELECT ` + metaColumns + ` FROM exchanges`
 	args := []any{}
 	if host != "" {
 		q += ` WHERE host=?`
@@ -839,8 +849,8 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 	defer rows.Close()
 	var out []ExchangeMeta
 	for rows.Next() {
-		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		m, err := scanMeta(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -1020,7 +1030,7 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	// id embeds capture timestamp + sequence, so a trailing id DESC makes the order
 	// total and pagination stable even when the sort column has many ties.
-	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges` +
+	sel := `SELECT ` + metaColumns + ` FROM exchanges` +
 		where + ` ORDER BY ` + col + ` ` + dir + `, id DESC LIMIT ? OFFSET ?`
 	qargs := append(append([]any{}, args...), size, page*size)
 	rs, err := t.db.Query(sel, qargs...)
@@ -1029,8 +1039,8 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	defer rs.Close()
 	for rs.Next() {
-		var m ExchangeMeta
-		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		m, err := scanMeta(rs)
+		if err != nil {
 			return nil, 0, err
 		}
 		rows = append(rows, m)
@@ -1310,6 +1320,9 @@ func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, err
 	}
 	if _, err := tx.Exec(`DELETE FROM blob_refs WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
 		return 0, fmt.Errorf("delete blob references: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM exchange_waf WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
+		return 0, fmt.Errorf("delete firewall classifications: %w", err)
 	}
 	res, err := tx.Exec(`DELETE FROM exchanges WHERE `+where, args...)
 	if err != nil {
@@ -2025,7 +2038,7 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	if page < 0 {
 		page = 0
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges WHERE 1=1`
+	q := `SELECT ` + metaColumns + ` FROM exchanges WHERE 1=1`
 	args := []any{}
 	if host != "" {
 		hostName, port, err := normalizeSearchHost(host)
@@ -2071,8 +2084,8 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	defer rows.Close()
 	var out []ExchangeMeta
 	for rows.Next() {
-		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		m, err := scanMeta(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -2165,10 +2178,15 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				URL     string `json:"url"`
 				Status  int    `json:"status"`
 				RespLen int    `json:"resp_len"`
+				WAF     string `json:"waf,omitempty"`
 			}
 			lite := make([]liteRow, 0, len(rows))
 			for _, r := range rows {
-				lite = append(lite, liteRow{ID: r.ID, Method: r.Method, URL: r.URL, Status: r.Status, RespLen: r.RespLen})
+				row := liteRow{ID: r.ID, Method: r.Method, URL: r.URL, Status: r.Status, RespLen: r.RespLen}
+				if r.WAF != nil {
+					row.WAF = r.WAF.Summary()
+				}
+				lite = append(lite, row)
 			}
 			b, _ := json.Marshal(lite)
 			return actool.Text(string(b)), nil
@@ -2192,7 +2210,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text("=== REQUEST ===\n" + clip(req, 2500) + "\n\n=== RESPONSE ===\n" + clip(resp, 4000)), nil
+			return actool.Text(wafNote(t.WAF(a.ID)) + "=== REQUEST ===\n" + clip(req, 2500) + "\n\n=== RESPONSE ===\n" + clip(resp, 4000)), nil
 		},
 	})
 

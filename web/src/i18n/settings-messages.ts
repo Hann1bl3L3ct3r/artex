@@ -21,6 +21,12 @@ export const settingsMessages = {
   "settings.opsecDisabled": "OPSEC guidelines disabled",
   "settings.category.system": "System and account",
   "settings.category.systemHint": "Version, sign-in and basic settings",
+  "llm.local.title": "Local runtime",
+  "llm.local.hint":
+    "Model servers on this machine. Choosing one fills in the address; a model that runs here keeps the task's data here.",
+  "llm.local.detected": "Answering now, {{n}} models listed",
+  "llm.local.notDetected": "Not answering at {{url}}",
+  "llm.local.custom": "Any other OpenAI-compatible server works too: fill in the address below.",
   "settings.category.traffic": "Traffic and security",
   "settings.category.trafficHint": "Traffic, proxies, screenshots and OPSEC",
   "settings.category.agent": "Agent behavior",

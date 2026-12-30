@@ -72,4 +72,5 @@ export const findingMessages = {
   "findingProof.trials": "Steps ({{n}})",
   "findingProof.earlier": "Earlier runs ({{n}})",
   "findingProof.bytes": "bytes",
+  "findingProof.firewall": "Answered by a web application firewall, not by the application: {{firewall}}",
 } as const;

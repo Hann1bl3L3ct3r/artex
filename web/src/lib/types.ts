@@ -846,6 +846,8 @@ export interface FindingProofTrial {
   body_sha256?: string;
   outcome: "pass" | "fail" | "info" | "error";
   note?: string;
+  /** Set when a web application firewall answered this request, e.g. "Cloudflare block (0.85)". */
+  firewall?: string;
 }
 
 export interface FindingProofClaim {
@@ -1055,6 +1057,64 @@ export interface TrafficExchange {
   status: number;
   content_type: string;
   resp_len: number;
+  /** Present when a web application firewall answered instead of the application. */
+  waf?: WAFAssessment;
+}
+
+/** A model server on the operator's own machine, offered as a preset when adding an LLM profile. */
+export interface LocalRuntime {
+  id: string;
+  name: string;
+  format: "openai";
+  base_url: string;
+  detected: boolean;
+  model_count?: number;
+  models?: string[];
+}
+
+/** One problem domain across the assets it applies to (task coverage card). */
+export interface DomainTotal {
+  key: string;
+  label: string;
+  total: number;
+  recorded: number;
+  proven: number;
+}
+
+/** One asset with at least one problem domain that has no fact or finding yet. */
+export interface AssetDomains {
+  asset_id: number;
+  label: string;
+  type: string;
+  recorded: string[];
+  proven?: string[];
+  missing: string[];
+}
+
+/** Per-asset problem-domain coverage: a planning reference, not a test result. */
+export interface DomainCoverage {
+  domains: DomainTotal[];
+  assets: AssetDomains[];
+  assets_total: number;
+  assets_with_gaps: number;
+  truncated: boolean;
+}
+
+/** One reason for a firewall classification. It names a fixed signature and carries no response content. */
+export interface WAFSignal {
+  id: string;
+  evidence: string;
+  weight: number;
+}
+
+/** Passive classification of one response as a firewall's refusal. A note on the exchange, not a finding. */
+export interface WAFAssessment {
+  vendor: string;
+  vendor_name: string;
+  confidence: number;
+  interception: "block" | "challenge" | "rate_limit";
+  signals: WAFSignal[];
+  version: string;
 }
 
 export interface TrafficResp {

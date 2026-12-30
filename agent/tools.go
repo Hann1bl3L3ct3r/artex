@@ -362,6 +362,10 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	return t.graphOverviewDataWithOptions(true)
 }
 
+// domainGapsNote travels with domain_gaps in graph_overview, so the figure is
+// never read without what it does and does not say.
+const domainGapsNote = "domain_gaps lists, per asset, the problem domains (authentication, access control, injection, XSS, SSRF, files, business logic, exposure, network services) for which this task has no fact or finding on that asset. missing means nobody wrote a result down, positive or negative; it does not mean the asset is vulnerable. recorded means the domain was mentioned, not that it was tested to exhaustion. proven means the server reproduced a finding of that domain there. Use it to choose goals: a missing domain on an important asset is worth more than further work in a domain that already has records. When a domain was tested and nothing was found, record that as a fact anchored to the asset and name the domain in it, so the gap closes and nobody repeats the work. Only the assets with the widest gaps are listed; assets_with_gaps is the full count."
+
 func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]any {
 	out := map[string]any{}
 	// goals summary folded in so the planner needn't call list_goals each round.
@@ -604,6 +608,16 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 					} else {
 						m["pct"] = cov.Pct
 					}
+				}
+				// domain_gaps: asset coverage counts an asset as tested once any
+				// fact is anchored to it. This says which kinds of problem have a
+				// record on it and which have none. A failed query is reported,
+				// not passed off as "no gaps".
+				if domains, err := t.as.TaskDomainCoverage(t.taskID); err != nil {
+					m["domain_gaps_error"] = err.Error()
+				} else if domains.AssetsWithGaps > 0 {
+					m["domain_gaps"] = domains
+					m["domain_gaps_note"] = domainGapsNote
 				}
 			}
 			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err == nil {

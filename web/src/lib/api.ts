@@ -33,6 +33,7 @@ import type {
   DailyTokenBucket,
   DeleteTaskOptions,
   DeleteTaskResult,
+  DomainCoverage,
   Edge,
   EgressReport,
   EvidenceBodyPreview,
@@ -71,6 +72,7 @@ import type {
   LLMRetryOverride,
   LLMRetryPolicy,
   LLMTask,
+  LocalRuntime,
   MCPServer,
   MCPTool,
   MissingSkill,
@@ -639,6 +641,7 @@ export const api = {
       tested: number;
       pct: number | null;
       by_type: { type: string; total: number; tested: number }[];
+      domain_gaps?: DomainCoverage;
     }>(`/tasks/${id}/coverage`),
   // Asset coverage graph: all in-scope assets + root-domain/company nodes used for connections, including tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
@@ -1443,6 +1446,8 @@ export const api = {
     proxy = "",
     context_window_k = 0,
   ) => post("/llm", { provider, model, base_url, proxy, api_key, rate_per_second, rate_per_minute, context_window_k }),
+  // Known local model runtimes, and which of them answer now (profile presets).
+  localRuntimes: () => get<{ runtimes: LocalRuntime[] | null }>("/llm/local-runtimes").then((r) => arr(r.runtimes)),
   testLLM: (
     provider: string,
     model: string,

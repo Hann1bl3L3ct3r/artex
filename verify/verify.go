@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/Autumn-27/artex/waf"
 )
 
 // Verdict is the outcome of one verification.
@@ -46,6 +48,9 @@ type Trial struct {
 	BodySHA256 string            `json:"body_sha256,omitempty"`
 	Outcome    string            `json:"outcome"`
 	Note       string            `json:"note,omitempty"`
+	// Firewall is set when a web application firewall answered this request
+	// in place of the application, e.g. "Cloudflare block (0.85)".
+	Firewall string `json:"firewall,omitempty"`
 }
 
 // Trial outcomes.
@@ -196,6 +201,9 @@ type run struct {
 	trials []*Trial
 	sent   []Sent
 	level  int
+	// firewall holds one entry for every response that a web application
+	// firewall answered in place of the application.
+	firewall []string
 }
 
 // Run verifies one claim. It never returns an error: a claim that cannot be
@@ -203,7 +211,7 @@ type run struct {
 func Run(ctx context.Context, c Claim, d Deps) Result {
 	r := &run{claim: c, deps: d.withDefaults()}
 	r.rng = randSource{r: r.deps.Rand}
-	out := r.execute(ctx)
+	out := r.behindFirewall(r.execute(ctx))
 	out.Trials = make([]Trial, 0, len(r.trials))
 	for _, t := range r.trials {
 		out.Trials = append(out.Trials, *t)
@@ -244,6 +252,40 @@ func (r *run) execute(ctx context.Context) Result {
 		return r.oracleRedirect(ctx)
 	}
 	return Result{Verdict: Unverifiable, Reason: ReasonOracleNotBuilt, Detail: "oracle " + r.claim.Oracle + " is not available in this build"}
+}
+
+// behindFirewall withdraws a decision that rests on a firewall's answers. A
+// block page is the firewall's statement about a request, not the
+// application's about its input, so:
+//
+//   - a refutation becomes unverifiable: the payload never reached the code
+//     the claim is about;
+//   - a proof by difference (boolean or timing) becomes unverifiable: a
+//     firewall that passes one variant and blocks the other produces exactly
+//     the difference those oracles look for;
+//   - a replay that was denied is reported as blocked, not as an expired
+//     session.
+//
+// A proof that rests on something the firewall cannot produce stays: a marker
+// the verifier computed, a callback, a returned resource, a script that ran.
+func (r *run) behindFirewall(out Result) Result {
+	if len(r.firewall) == 0 {
+		return out
+	}
+	differential := r.claim.Oracle == OracleBooleanDifferential || r.claim.Oracle == OracleTimingDifferential
+	switch {
+	case out.Verdict == Refuted:
+	case out.Verdict == Proven && differential:
+	case out.Verdict == Unverifiable && out.Reason == ReasonAccessDenied:
+	default:
+		return out
+	}
+	return Result{
+		Verdict: Unverifiable, Level: r.level, Reason: ReasonBlockedByFirewall,
+		Detail: fmt.Sprintf("a web application firewall (%s) answered %d of the verifier's %d requests in place of the application, so the oracle's result (%s) says nothing about the application. Find a form of the request that the firewall passes, send it so that it is recorded, and call submit_proof with the new traffic ID",
+			r.firewall[0], len(r.firewall), len(r.sent), out.Reason),
+		Assumptions: out.Assumptions,
+	}
 }
 
 func (r *run) proven(level int, reason, format string, args ...any) Result {
@@ -348,6 +390,10 @@ func (r *run) send(ctx context.Context, role string, req *Request, values map[st
 	trial.LatencyMS = resp.Latency.Milliseconds()
 	trial.BodyBytes = len(resp.Body)
 	trial.BodySHA256 = hex.EncodeToString(sum[:])
+	if a, ok := waf.Assess(waf.Observation{Status: resp.Status, Header: resp.Header, Body: resp.Body}); ok {
+		r.firewall = append(r.firewall, a.Summary())
+		trial.Firewall = a.Summary()
+	}
 	return resp, trial, nil
 }
 

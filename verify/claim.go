@@ -50,6 +50,7 @@ const (
 	ReasonTargetUnreachable = "target_unreachable"
 	ReasonTimeout           = "verification_timeout"
 	ReasonAccessDenied      = "access_denied_on_replay"
+	ReasonBlockedByFirewall = "blocked_by_firewall"
 	ReasonVerifierError     = "verifier_error"
 	maxTemplateBytes        = 8 << 10
 	maxTrafficIDBytes       = 128

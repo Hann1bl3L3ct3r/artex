@@ -107,6 +107,14 @@ Consequences:
 - The host a replay goes to is the host of the recorded exchange. The `Host`
   header and the URL authority are never payload locations, so no claim can
   point a replay somewhere else.
+- A response that a web application firewall answered is not the target's
+  answer. Every response is classified by the `waf` package (the same passive
+  classifier the recording proxy uses), the trial records which firewall
+  answered, and a decision that rests on such a response is withdrawn as
+  unverifiable with the reason `blocked_by_firewall`: a refutation, a proof by
+  `boolean_differential` or `timing_differential`, and a replay that was
+  denied. A proof that rests on something a firewall cannot produce stays: a
+  computed marker, a callback, a returned resource, a script that ran.
 
 ## 5. Flow
 

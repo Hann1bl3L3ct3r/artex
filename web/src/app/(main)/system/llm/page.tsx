@@ -27,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
+import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride, LocalRuntime } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
@@ -332,6 +332,24 @@ function ProfileSheet({
   );
   const [model, setModel] = React.useState("");
   const [baseUrl, setBaseUrl] = React.useState("");
+  // Local model runtimes offered as presets for a new profile; looked up each time the sheet opens.
+  const [runtimes, setRuntimes] = React.useState<LocalRuntime[]>([]);
+  React.useEffect(() => {
+    if (!open || !isNew) return;
+    let cancelled = false;
+    api
+      .localRuntimes()
+      .then((found) => {
+        if (!cancelled) setRuntimes(found);
+      })
+      .catch(() => {
+        // The presets are a convenience; the form works without them.
+        if (!cancelled) setRuntimes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isNew]);
   const [proxy, setProxy] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
   const [keyHint, setKeyHint] = React.useState("");
@@ -501,6 +519,39 @@ function ProfileSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+          {isNew && runtimes.length > 0 && (
+            <div className="grid gap-2 rounded-lg border border-dashed p-3">
+              <div className="grid gap-0.5">
+                <Label className="text-sm">{ui("llm.local.title")}</Label>
+                <p className="text-muted-foreground text-xs">{ui("llm.local.hint")}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {runtimes.map((runtime) => (
+                  <Button
+                    key={runtime.id}
+                    type="button"
+                    size="sm"
+                    variant={runtime.detected ? "default" : "outline"}
+                    title={
+                      runtime.detected
+                        ? ui("llm.local.detected", { n: runtime.model_count ?? 0 })
+                        : ui("llm.local.notDetected", { url: runtime.base_url })
+                    }
+                    onClick={() => {
+                      setFormat(runtime.format);
+                      setBaseUrl(runtime.base_url);
+                      setName((current) => current.trim() || runtime.name);
+                      setModel((current) => current.trim() || (runtime.models?.[0] ?? ""));
+                    }}
+                  >
+                    {runtime.name}
+                    {runtime.detected && <span className="size-1.5 rounded-full bg-emerald-400" />}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-muted-foreground text-xs">{ui("llm.local.custom")}</p>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">{ui("screen.d44e9b3d3b31d3")}</Label>

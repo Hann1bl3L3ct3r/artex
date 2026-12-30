@@ -946,6 +946,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm", s.getLLM)
 	mux.HandleFunc("POST /api/llm", s.setLLM)
 	mux.HandleFunc("POST /api/llm/test", s.testLLM)
+	mux.HandleFunc("GET /api/llm/local-runtimes", s.localRuntimes)
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
@@ -2197,6 +2198,13 @@ func (s *Server) taskCoverage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cov.Enabled = true
+	// The domain matrix is an addition to the coverage card. If it cannot be
+	// computed the card still shows; the matrix is left out.
+	if domains, derr := as.TaskDomainCoverage(taskID); derr != nil {
+		log.Printf("[coverage] task %d: problem-domain coverage: %v", taskID, derr)
+	} else {
+		cov.DomainGaps = domains
+	}
 	writeJSON(w, 200, cov)
 }
 

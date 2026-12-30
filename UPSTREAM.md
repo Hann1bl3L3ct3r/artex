@@ -249,6 +249,16 @@ See:
 4. Never add a `docker-compose.yml` that references `tomicdd/artex`,
    `congdonglinux/artex`, or any other prebuilt ARTEX image.
 
+## Third-party forks
+
+Other forks of ARTEX are not upstream. Nothing is merged from them. A feature
+of one is taken by reading it, recording the review in `audit/`, and writing
+the feature again on this tree.
+
+| Fork | Reviewed | Record | Taken |
+|---|---|---|---|
+| `markmini1234/ARTEX-Ultra` | head `54b867d`, 35 commits on top of `06b36d7` | `audit/artex-ultra-audit.md` | passive WAF classification, problem-domain coverage, local runtime presets; each rewritten. The record lists what was left out and why. |
+
 ## Upstream links
 
 - Source: https://github.com/RuoJi6/ARTEX
