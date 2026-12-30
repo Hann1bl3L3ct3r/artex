@@ -57,6 +57,8 @@ type Server struct {
 	// proofs is the finding verifier, created on first use (see findingProofs).
 	proofOnce sync.Once
 	proofs    *findingVerifier
+	cveOnce   sync.Once
+	cve       *cveLookup
 
 	// mcpStoreOverride replaces the PostgreSQL-backed MCP server store in tests.
 	mcpStoreOverride mcpStore
@@ -283,6 +285,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// jobs an earlier process left behind.
 		s.seedFindingProofTools()
 		agent.FindingProof = s.findingProofs()
+		agent.CVELookup = s.cveLookups()
+		agent.SurfaceProbe = s.surfaceProbes()
 		go s.findingProofs().drain(s.ctx)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
@@ -4027,6 +4031,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"brave_key_set":                        strings.TrimSpace(braveKey) != "",
 		"tavily_key_set":                       strings.TrimSpace(tavilyKey) != "",
 		"deepseek_search_key_set":              s.m.deepSeekSearchKey() != "",
+		settingCVELookupOn:                     s.cveLookups().Enabled(),
+		"nvd_api_key_set":                      s.cveLookups().nvdKey() != "",
 		"searxng_url":                          s.m.searxngURL(),               // base URL of the operator's SearXNG instance; not a secret
 		"web_search_proxy":                     maskSecrets(proxy),             // dedicated egress proxy (http/https/socks5), empty = direct
 		"global_proxy":                         maskSecrets(s.m.GlobalProxy()), // global egress proxy (http/https/socks5), all target traffic goes through it, empty = direct
@@ -4129,6 +4135,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		LLMRecord           *bool `json:"llm_record"` // LLM recording switch (off by default); takes effect immediately, no agent rebuild needed
 		// Finding verification: "off", "annotate" or "enforce" (see findingProofMode).
 		FindingProofMode *string `json:"finding_proof_mode"`
+		// CVE lookup. NVDKey is optional: null leaves a stored key untouched, "" clears it.
+		CVELookupEnabled *bool   `json:"cve_lookup_enabled"`
+		NVDKey           *string `json:"nvd_api_key"`
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled       *bool         `json:"web_search_enabled"`
@@ -4484,6 +4493,23 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changed = true
+	}
+	if req.CVELookupEnabled != nil {
+		if err := s.m.pg.SetBool(settingCVELookupOn, *req.CVELookupEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NVDKey != nil && !strings.Contains(*req.NVDKey, "***") {
+		key := strings.TrimSpace(*req.NVDKey)
+		if len(key) > 128 || strings.ContainsAny(key, " \t\r\n") {
+			writeErr(w, 400, "nvd_api_key is not a valid key")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingNVDKey, key); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	if req.SearxngURL != nil {
 		if _, err := agent.NormalizeSearxngURL(*req.SearxngURL); err != nil {

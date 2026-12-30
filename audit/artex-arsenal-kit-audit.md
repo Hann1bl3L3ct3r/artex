@@ -105,13 +105,18 @@ No file of the kit was copied. What is taken is written again on this tree.
 | **Trap detection** (from the idea of the kit's `decoy_detect`) | `decoy/artifact.go`: a git configuration that makes git run a program, a serialized Python object that names a callable which runs a command, compiled Python marked to be loaded without a check against its source, an active git hook. Read from recorded responses and, through `decoy_check` with a path, from files in a working directory. Nothing is executed, loaded or parsed by the tool the content is meant for. See `docs/decoy-detection.md`, section 3.7. The kit's URL-side checks were not taken; the detection already here is stronger. |
 | **Rules** (from two of the kit's six) | `git clone` at run time; download from a code host or an exploit archive; repository dumpers; loading a serialized object; running a `.pyc`; an MCP tool whose name says it runs a command. All ask the operator. The kit's install and pipe-to-shell rules were already covered here, and the secrets its deny rule protects are already removed from the environment at start. |
 
+### Done second
+
+| Item | What was written here |
+|---|---|
+| **`cve_lookup`** (from the kit's `cve_lookup` and the product table of its `tech_fingerprint`) | The package `vulnintel`: the NVD CVE API 2.0 by CPE name and version, FIRST's EPSS scores, and an order of urgency (in CISA's catalogue of exploited vulnerabilities, then a public exploit reference, then the CVSS score). A banner is read into products by a table written for this tree. The API key is a server setting that no agent sees, where the kit's script took it as an argument of the call, which puts the key in the model's context. The tool takes no file path, so A-5 has nothing to act on. A query leaves with product names, versions and CVE IDs only, and one that holds a term of the task's scope is refused. |
+| **Offline helpers** (from `jwt_decode`, `jwt_alg_none`, `jwt_crack`, `hash_identify`, `payload_encode`, `secret_scan`) | The package `offline` and four tools: `jwt_token`, `hash_identify`, `encode_payload`, `secret_scan`. Every path is resolved to its real path and confined to the working directory or the image's word list directory, links included (A-5). A word-list search is bounded in time and in how many run at once, because it runs in the server process. `secret_scan` masks what it shows and marks a canary token, using the detector of `docs/decoy-detection.md`. |
+| **Probes** (from `cors_check`, `open_redirect_check`, `graphql_introspect`, `s3_bucket_check`, `subdomain_takeover_check`, `dns_axfr_check`, `tls_inspect`) | The package `probe` and one tool, `surface_check`, with seven checks. The kit's scripts sent their own requests, with a fixed host (`evil.example`) in the payload and the script's own reading as the result. Here a check opens no connection: the server holds each request to the task's scope rules and the local-address guard (the weakness of A-3 is not repeated: an empty allow list does not switch the guard off), paces it, sends HTTP through the recording proxy and names the exchange. Every made-up host is random and under a reserved domain. Five oracles were added to the finding verifier (`cors_grant`, `schema_introspection`, `bucket_listing`, `zone_transfer`, `tls_handshake`), so a finding of a check is proven by the server with values of its own. `subdomain_takeover` ends as a candidate and claims nothing on a third party's service. See `docs/agent-helper-tools.md`. |
+
 ### Planned, in this order
 
 | Item | Form |
 |---|---|
-| `cve_lookup`, `tech_fingerprint` | Product and version to candidate CVEs. The API key comes from server configuration, and the path check is fixed (A-5). |
-| Offline helpers (JWT, hashes, encodings, word lists, `secret_scan`) | With the path checks fixed (A-5). |
-| Probes (CORS, open redirect, GraphQL, S3, subdomain takeover, zone transfer, TLS) | Written again: sent through the recording proxy with this tree's identity, and ending in a claim for the finding verifier. `ssti_probe` and `xss_reflection_check` are left out; the verifier's oracles are stronger. |
 | Skills | A curated set: de-duplicated, placeholders removed, English only, each playbook ending in a claim. |
 | MCP presets | Seven of the twelve (Ghidra, IDA, radare2, Binary Ninja, Frida, Burp, Metasploit), as catalogue entries that are off until the operator switches them on. |
 | Egress through a hop | The idea only: an authenticated forwarder used as the recording proxy's upstream, scoped by resolved address, with no remote command execution (A-1 to A-4, A-6). |
@@ -121,6 +126,9 @@ No file of the kit was copied. What is taken is written again on this tree.
 
 | Item | Why |
 |---|---|
+| `tech_fingerprint` as a tool that fetches a page | Agents fingerprint with `httpx` under the built-in rules. What was worth keeping, the map from a product name to its CPE name, is in `vulnintel` and is used by `cve_lookup`. |
+| `wordlist_inventory` | The agents' prompt already lists the word lists of the image, and `internal/toolinventory` keeps that list true. |
+| `ssti_probe`, `xss_reflection_check` | The verifier's `computed_marker` and `browser_exec` oracles decide these from a request the agent crafted; a fixed probe is weaker than both and would add requests without adding proof. |
 | Scanner wrappers (nmap, nuclei, ffuf, sqlmap, httpx, subfinder, dig, whois) | Agents already run these through Bash, under about thirty built-in rules that a wrapper would have to repeat. |
 | Environment and stealth profiles | Nothing to port (section 4). Per-host pacing and back-off would be worth building at the recording proxy. |
 | The redirector and relay as written | A-1 to A-4 and A-6. |
@@ -140,6 +148,17 @@ the tests (24, among them the ones written to get past a scanner) was loaded in 
 command callables replaced by recorders, which confirmed that the hostile ones call what they are
 said to and the others call nothing. Git 2.53 was seen to run a `core.fsmonitor` value on
 `git status` in a scratch repository.
+
+The second group was built and tested the same way. `cve_lookup` was run from that host against the
+public NVD and EPSS services for four products and two CVE IDs (an Apache HTTP Server 2.4.49 lookup
+ranks CVE-2021-41773 and CVE-2021-42013 first, both in the exploited catalogue). Every claim a check
+of `surface_check` produces is handed to the real verifier in `probe/probe_test.go`, and
+`server/probe_test.go` sends a check through a listening recording proxy, reads the exchange back
+from the traffic store and has the verifier prove the claim.
+
+Not verified for the second group: the checks against a real cloud storage provider, a real hosted
+service's page for an unclaimed name or a public name server; the alias lookup against a live
+resolver; `cve_lookup` with an API key.
 
 Not verified: the trap detector against content served by a real deception product (the tests use
 files written for them), the MCP tool-name rule against the tool lists of real servers other than the

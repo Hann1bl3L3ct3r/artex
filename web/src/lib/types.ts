@@ -1203,6 +1203,11 @@ export interface Settings {
   deepseek_search_api_key?: string;
   // Base URL of the operator's SearXNG instance (not a secret, returned as saved). empty=not configured.
   searxng_url?: string;
+  // CVE lookup (the cve_lookup tool). nvd_api_key_set says whether a key is stored; the key is never returned.
+  cve_lookup_enabled?: boolean;
+  nvd_api_key_set?: boolean;
+  // write-only: only sent on PUT to store/clear the key.
+  nvd_api_key?: string;
   // Dedicated egress proxy (http/https/socks5) used to reach search endpoints; unrelated to the traffic-recording MITM proxy. empty=direct.
   web_search_proxy?: string;
   // Global egress proxy (http/https/socks5, may include user:pass); all target traffic goes through it. Used as the

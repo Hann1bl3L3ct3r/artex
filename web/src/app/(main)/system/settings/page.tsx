@@ -63,6 +63,10 @@ export default function SystemSettingsPage() {
   const [deepSeekKeySet, setDeepSeekKeySet] = React.useState(false);
   const [deepSeekKeyInput, setDeepSeekKeyInput] = React.useState("");
   const [savingDeepSeekKey, setSavingDeepSeekKey] = React.useState(false);
+  const [cveLookup, setCveLookup] = React.useState(true);
+  const [nvdKeySet, setNvdKeySet] = React.useState(false);
+  const [nvdKeyInput, setNvdKeyInput] = React.useState("");
+  const [savingCveLookup, setSavingCveLookup] = React.useState(false);
   const [searxngUrlSaved, setSearxngUrlSaved] = React.useState("");
   const [searxngUrlInput, setSearxngUrlInput] = React.useState("");
   const [savingSearxngUrl, setSavingSearxngUrl] = React.useState(false);
@@ -148,6 +152,8 @@ export default function SystemSettingsPage() {
     setDeepSeekKeySet(!!s.deepseek_search_key_set);
     setSearxngUrlSaved(s.searxng_url ?? "");
     setSearxngUrlInput(s.searxng_url ?? "");
+    setCveLookup(s.cve_lookup_enabled !== false);
+    setNvdKeySet(!!s.nvd_api_key_set);
     setProxyInput(s.web_search_proxy ?? "");
     const savedProxy = s.global_proxy ?? "";
     setGlobalProxyInput(savedProxy);
@@ -501,6 +507,21 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => toast.error(t("settings.saveFailedPrefix") + localizedError(e, t)))
       .finally(() => setSavingTavilyKey(false));
+  };
+
+  const saveCveLookup = (patch: { cve_lookup_enabled?: boolean; nvd_api_key?: string }) => {
+    setSavingCveLookup(true);
+    return api
+      .setSettings(patch)
+      .then((s) => {
+        apply(s);
+        if (patch.nvd_api_key !== undefined) {
+          setNvdKeyInput("");
+          toast.success(t(patch.nvd_api_key === "" ? "settings.nvdKeyCleared" : "settings.nvdKeySaved"));
+        }
+      })
+      .catch((e) => toast.error(t("settings.saveFailed", { message: localizedError(e, t) })))
+      .finally(() => setSavingCveLookup(false));
   };
 
   const saveDeepSeekKey = () => {
@@ -1833,6 +1854,71 @@ export default function SystemSettingsPage() {
                     >
                       {testing ? t("settings.testing") : t("settings.testSearch")}
                     </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card
+              className={`${isSettingVisible("network", "settings.keywords.cveLookup") ? "" : "hidden"} mb-4 break-inside-avoid md:mb-6`}
+            >
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <SearchIcon className="size-4" />
+                  {t("settings.cveLookup")}
+                </CardTitle>
+                <CardDescription>{t("settings.cveLookupOverview")}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor="cve-lookup" className="text-sm font-normal text-muted-foreground">
+                    {cveLookup ? t("settings.cveLookupOn") : t("settings.cveLookupOff")}
+                  </Label>
+                  <Switch
+                    id="cve-lookup"
+                    checked={cveLookup}
+                    disabled={!loaded || savingCveLookup}
+                    onCheckedChange={(value) => void saveCveLookup({ cve_lookup_enabled: value })}
+                  />
+                </div>
+                {cveLookup && (
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="nvd-key" className="text-sm font-normal text-muted-foreground">
+                      {t("settings.nvdKey")}
+                      {nvdKeySet && <span className="ml-2 text-xs text-emerald-500">{t("settings.configured")}</span>}
+                    </Label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="nvd-key"
+                        type="password"
+                        autoComplete="off"
+                        placeholder={
+                          nvdKeySet ? t("settings.keyConfiguredPlaceholder") : t("settings.nvdKeyPlaceholder")
+                        }
+                        value={nvdKeyInput}
+                        disabled={!loaded || savingCveLookup}
+                        onChange={(e) => setNvdKeyInput(e.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        onClick={() => void saveCveLookup({ nvd_api_key: nvdKeyInput.trim() })}
+                        disabled={!loaded || savingCveLookup || nvdKeyInput.trim() === ""}
+                      >
+                        {t("settings.save")}
+                      </Button>
+                      {nvdKeySet && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => void saveCveLookup({ nvd_api_key: "" })}
+                          disabled={!loaded || savingCveLookup}
+                        >
+                          {t("settings.nvdKeyClear")}
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-muted-foreground text-xs leading-relaxed">{t("settings.nvdKeyHelp")}</p>
+                    <p className="text-muted-foreground text-xs leading-relaxed">{t("settings.cveLookupEgressHelp")}</p>
                   </div>
                 )}
               </CardContent>

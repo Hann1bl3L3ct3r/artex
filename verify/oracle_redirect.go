@@ -42,7 +42,7 @@ func (r *run) oracleRedirect(ctx context.Context) Result {
 			return r.stopped(ctx, err)
 		}
 		destination := redirectDestination(resp)
-		if strings.EqualFold(redirectHost(destination), host) {
+		if underHost(redirectHost(destination), host) {
 			trial.Outcome = TrialPass
 			trial.Note = "redirects to " + clip(destination, 160)
 			continue
@@ -62,6 +62,25 @@ func (r *run) oracleRedirect(ctx context.Context) Result {
 	}
 	return r.proven(LevelReplayed, ReasonRedirectsToTarget,
 		"in %d of %d trials the target redirected to a random host name the verifier generated for that trial", trials, trials)
+}
+
+// underHost reports whether got is host or a name under it. Every name under
+// the random host belongs to whoever holds that host, so a redirect to
+// app.example.com.<random host>, the way past a check of how the address
+// starts, counts like a redirect to the host itself.
+func underHost(got, host string) bool {
+	got = strings.ToLower(strings.TrimSuffix(got, "."))
+	return got != "" && (got == host || strings.HasSuffix(got, "."+host))
+}
+
+// RedirectsTo reports whether resp sends a browser to host or to a name under
+// it, by a Location or Refresh header, and returns the destination.
+func RedirectsTo(resp *Response, host string) (destination string, ok bool) {
+	if resp == nil {
+		return "", false
+	}
+	destination = redirectDestination(resp)
+	return destination, underHost(redirectHost(destination), strings.ToLower(host))
 }
 
 // redirectDestination returns where a response sends the browser: the Location

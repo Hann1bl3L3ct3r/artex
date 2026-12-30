@@ -71,14 +71,22 @@ func (t authTarget) label() string   { return t.service + "://" + t.address() }
 
 // parseAuthTarget reads "host", "host:port" or "[v6]:port".
 func parseAuthTarget(service, target string) (host string, port int, cerr *ClaimError) {
+	if strings.TrimSpace(target) == "" {
+		return "", 0, claimErr(ReasonInvalidClaim, "target is required for service %s: host or host:port", service)
+	}
+	return parseHostPort(target, authPorts[service])
+}
+
+// parseHostPort reads "host", "host:port" or "[v6]:port"; port is used when
+// the text names none.
+func parseHostPort(target string, port int) (host string, _ int, cerr *ClaimError) {
 	target = strings.TrimSpace(target)
 	if target == "" {
-		return "", 0, claimErr(ReasonInvalidClaim, "target is required for service %s: host or host:port", service)
+		return "", 0, claimErr(ReasonInvalidClaim, "target is required: host or host:port")
 	}
 	if strings.Contains(target, "://") || strings.ContainsAny(target, "/ \t\r\n@?#") {
 		return "", 0, claimErr(ReasonInvalidClaim, "target must be host or host:port, without a scheme, a path or credentials")
 	}
-	port = authPorts[service]
 	host = target
 	if h, p, err := net.SplitHostPort(target); err == nil {
 		n, perr := strconv.Atoi(p)

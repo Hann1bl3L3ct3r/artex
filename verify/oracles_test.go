@@ -844,6 +844,18 @@ func TestRedirectTarget(t *testing.T) {
 		})
 	}
 
+	t.Run("a redirect to a name under the supplied host is proven", func(t *testing.T) {
+		srv := redirectServer(func(w http.ResponseWriter, r *http.Request, next string) {
+			http.Redirect(w, r, next, http.StatusFound)
+		})
+		defer srv.Close()
+		f := newFixture()
+		f.add(capture(t, srv, "r-4", "GET", "/login?next=https://app.example.com.attacker.example.org/", nil, ""))
+		claim := Claim{Class: "open_redirect", Oracle: OracleRedirectTarget, ProofTrafficID: "r-4",
+			Inject: &Inject{Find: "https://app.example.com.attacker.example.org/", Template: "https://app.example.com.${REDIRECT_HOST}/"}}
+		expect(t, Run(context.Background(), claim, f.deps), Proven, ReasonRedirectsToTarget)
+	})
+
 	t.Run("scheme-relative, backslash and Refresh redirects count", func(t *testing.T) {
 		for _, form := range []string{"//%s/", `/\%s/`, "refresh"} {
 			srv := redirectServer(func(w http.ResponseWriter, r *http.Request, next string) {

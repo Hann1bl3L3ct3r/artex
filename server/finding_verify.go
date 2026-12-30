@@ -416,20 +416,35 @@ func (v *findingVerifier) execute(ctx context.Context, taskID int64, spec json.R
 		deps.Browser = &headlessBrowser{upstream: v.s.verifierProxy(), live: live, scope: v.loadScope(taskID).check(live, false)}
 	case verify.OracleAuthCheck:
 		deps.GateAddr = v.gateAddr(taskID, live)
-		deps.Dial = func(ctx context.Context, address string) (net.Conn, error) {
-			// A login is paced like any other request of the verifier.
-			if err := v.pace(ctx, taskID); err != nil {
-				return nil, err
-			}
-			dialCtx, cancel := context.WithTimeout(ctx, verifyDialTimeout)
-			defer cancel()
-			return dialThrough(dialCtx, v.s.verifierProxy(), address)
-		}
+		deps.Dial = v.dialer(taskID, v.s.verifierProxy)
+	case verify.OracleZoneTransfer:
+		deps.GateAddr = v.gateAddr(taskID, live)
+		deps.GateZone = v.gateZone(taskID, live)
+		deps.Dial = v.dialer(taskID, v.s.verifierProxy)
+	case verify.OracleTLSHandshake:
+		deps.GateAddr = v.gateAddr(taskID, live)
+		// The recording proxy answers a TLS handshake itself, with its own
+		// certificate and protocol versions. This oracle goes around it.
+		deps.Dial = v.dialer(taskID, v.s.upstreamProxy)
 	}
 	if listener := v.s.m.oast; listener != nil {
 		deps.OAST = &oastCallbacks{listener: listener, store: v.s.m.traffic, taskID: taskID}
 	}
 	return verify.Run(ctx, parsed, deps)
+}
+
+// dialer returns the function that opens a TCP connection for one task. A
+// connection is paced like any other request of the verifier. proxy is asked
+// at each connection, so a change of the setting takes effect at once.
+func (v *findingVerifier) dialer(taskID int64, proxy func() *url.URL) func(context.Context, string) (net.Conn, error) {
+	return func(ctx context.Context, address string) (net.Conn, error) {
+		if err := v.pace(ctx, taskID); err != nil {
+			return nil, err
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, verifyDialTimeout)
+		defer cancel()
+		return dialThrough(dialCtx, proxy(), address)
+	}
 }
 
 // pace blocks until the task's next request slot. All verifications of one
@@ -559,6 +574,22 @@ func (v *findingVerifier) gateAddr(taskID int64, live func() bool) func(context.
 	check := v.scopeCheck(taskID, live)
 	return func(_ context.Context, host string, port int) error {
 		return check(host, "tcp://"+net.JoinHostPort(host, strconv.Itoa(port)))
+	}
+}
+
+// gateZone is the gate of a zone transfer. The zone is what is tested, so it
+// is held to the block rules and to the task's allow list. The name server is
+// where the question is asked and is often run by a DNS provider under
+// another name: it is held to the block rules and the local-address guard,
+// not to the allow list.
+func (v *findingVerifier) gateZone(taskID int64, live func() bool) func(context.Context, string, string, int) error {
+	rules := v.loadScope(taskID)
+	tested, asked := rules.check(live, true), rules.check(live, false)
+	return func(_ context.Context, zone, host string, port int) error {
+		if err := tested(zone, "dns://"+zone); err != nil {
+			return err
+		}
+		return asked(host, "tcp://"+net.JoinHostPort(host, strconv.Itoa(port)))
 	}
 }
 

@@ -30,6 +30,11 @@ const (
 	OracleRedirectTarget      = "redirect_target"
 	OracleBrowserExec         = "browser_exec"
 	OracleAuthCheck           = "auth_check"
+	OracleCORSGrant           = "cors_grant"
+	OracleSchemaIntrospection = "schema_introspection"
+	OracleBucketListing       = "bucket_listing"
+	OracleZoneTransfer        = "zone_transfer"
+	OracleTLSHandshake        = "tls_handshake"
 )
 
 // Reason codes shared by more than one oracle. Oracle-specific codes live next
@@ -64,6 +69,7 @@ const (
 	placeholderOASTHost     = "${OAST_HOST}"
 	placeholderRedirectURL  = "${REDIRECT_URL}"
 	placeholderRedirectHost = "${REDIRECT_HOST}"
+	placeholderOriginHost   = "${ORIGIN_HOST}"
 	redirectProbeParentZone = "example.org" // RFC 2606: never resolves to a real party
 )
 
@@ -104,6 +110,12 @@ type Claim struct {
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
 	Database string `json:"database,omitempty"`
+
+	// zone_transfer
+	Zone string `json:"zone,omitempty"`
+
+	// tls_handshake
+	Protocol string `json:"protocol,omitempty"`
 }
 
 // ClaimError is a claim the verifier cannot act on. Code is a stable reason
@@ -157,6 +169,12 @@ var classes = map[string]classInfo{
 	"credential_reuse":    {"", []string{OracleAuthCheck}},
 
 	"open_redirect": {"CWE-601", []string{OracleRedirectTarget}},
+
+	"cors_misconfiguration": {"CWE-942", []string{OracleCORSGrant}},
+	"graphql_introspection": {"CWE-200", []string{OracleSchemaIntrospection}},
+	"public_bucket_listing": {"CWE-548", []string{OracleBucketListing}},
+	"dns_zone_transfer":     {"CWE-200", []string{OracleZoneTransfer}},
+	"deprecated_tls":        {"CWE-326", []string{OracleTLSHandshake}},
 }
 
 // outboundOnlyClasses are proven by any callback: the claim is that the target
@@ -175,6 +193,11 @@ var builtOracles = map[string]bool{
 	OracleRedirectTarget:      true,
 	OracleBrowserExec:         true,
 	OracleAuthCheck:           true,
+	OracleCORSGrant:           true,
+	OracleSchemaIntrospection: true,
+	OracleBucketListing:       true,
+	OracleZoneTransfer:        true,
+	OracleTLSHandshake:        true,
 }
 
 // Classes returns every class the policy knows, sorted.
@@ -258,6 +281,8 @@ func ParseClaim(raw json.RawMessage) (Claim, error) {
 	c.ViewTrafficID = strings.TrimSpace(c.ViewTrafficID)
 	c.Service = normalizeName(c.Service)
 	c.Target = strings.TrimSpace(c.Target)
+	c.Zone = strings.TrimSuffix(normalizeName(c.Zone), ".")
+	c.Protocol = normalizeName(c.Protocol)
 	return c, nil
 }
 
@@ -342,6 +367,13 @@ func (c Claim) Validate() error {
 		return claimErr(ReasonOracleNotBuilt, "oracle %s is not available in this build; the finding stays unverified for operator review", c.Oracle)
 	}
 
+	if c.Zone != "" && c.Oracle != OracleZoneTransfer {
+		return claimErr(ReasonInvalidClaim, "zone belongs to zone_transfer only")
+	}
+	if c.Protocol != "" && c.Oracle != OracleTLSHandshake {
+		return claimErr(ReasonInvalidClaim, "protocol belongs to tls_handshake only")
+	}
+
 	var err *ClaimError
 	switch c.Oracle {
 	case OracleIdentityDiff:
@@ -350,6 +382,10 @@ func (c Claim) Validate() error {
 		err = c.validateAuth()
 	case OracleBrowserExec:
 		err = c.validateBrowser()
+	case OracleZoneTransfer:
+		err = c.validateZone()
+	case OracleTLSHandshake:
+		err = c.validateTLS()
 	default:
 		err = c.validateInjected()
 	}
@@ -368,8 +404,22 @@ func (c Claim) foreignFields() *ClaimError {
 	if c.ViewTrafficID != "" || c.Fragment != "" {
 		return claimErr(ReasonInvalidClaim, "view_traffic_id and fragment belong to browser_exec only")
 	}
-	if c.Service != "" || c.Target != "" || c.Username != "" || c.Password != "" || c.Database != "" {
-		return claimErr(ReasonInvalidClaim, "service, target, username, password and database belong to auth_check only")
+	if c.Service != "" || c.Username != "" || c.Password != "" || c.Database != "" {
+		return claimErr(ReasonInvalidClaim, "service, username, password and database belong to auth_check only")
+	}
+	if c.Target != "" && c.Oracle != OracleZoneTransfer && c.Oracle != OracleTLSHandshake {
+		return claimErr(ReasonInvalidClaim, "target belongs to auth_check, zone_transfer and tls_handshake only")
+	}
+	return nil
+}
+
+// direct rejects, on a claim for an oracle that opens its own connection, the
+// fields that describe a recorded request.
+func (c Claim) direct() *ClaimError {
+	if c.Inject != nil || c.ProofTrafficID != "" || c.ReplaySafe ||
+		c.TrueTemplate != "" || c.FalseTemplate != "" || c.Resource != "" || c.ControlTemplate != "" ||
+		c.OwnerTrafficID != "" || c.OtherTrafficID != "" {
+		return claimErr(ReasonInvalidClaim, "%s opens its own connection and replays no recorded request; remove every field except class, oracle, target and the oracle's own", c.Oracle)
 	}
 	return nil
 }
@@ -501,6 +551,33 @@ func (c Claim) validateInjected() *ClaimError {
 		if !strings.Contains(tmpl, placeholderRedirectURL) && !strings.Contains(tmpl, placeholderRedirectHost) {
 			return claimErr(ReasonInvalidClaim, "inject.template must contain %s or %s", placeholderRedirectURL, placeholderRedirectHost)
 		}
+
+	case OracleCORSGrant:
+		if err := checkTemplate("inject.template", tmpl); err != nil {
+			return err
+		}
+		if tmpl == corsNullOrigin {
+			break
+		}
+		if err := checkPlaceholders("inject.template", tmpl, placeholderOriginHost, placeholderNonce); err != nil {
+			return err
+		}
+		if !strings.Contains(tmpl, placeholderOriginHost) && !strings.Contains(tmpl, placeholderNonce) {
+			return claimErr(ReasonInvalidClaim,
+				"inject.template is the Origin the verifier sends: write it with %s (a random host name) or %s (a random label), for example https://%s, or write null for the null origin",
+				placeholderOriginHost, placeholderNonce, placeholderOriginHost)
+		}
+
+	case OracleSchemaIntrospection, OracleBucketListing:
+		// The value is echoed back as an identifier or as XML text, so the
+		// template is the bare random value and nothing else.
+		if tmpl != placeholderNonce {
+			what := "the alias your query gives __schema"
+			if c.Oracle == OracleBucketListing {
+				what = "the value of the prefix parameter of your list request"
+			}
+			return claimErr(ReasonInvalidClaim, "inject.template must be exactly %s; inject.find is %s", placeholderNonce, what)
+		}
 	}
 
 	if c.Oracle != OracleBooleanDifferential && (c.TrueTemplate != "" || c.FalseTemplate != "") {
@@ -535,6 +612,10 @@ func Schema() map[string]any {
 	for _, s := range AuthServices() {
 		serviceList = append(serviceList, s)
 	}
+	protocolList := make([]any, 0, len(TLSProtocols()))
+	for _, p := range TLSProtocols() {
+		protocolList = append(protocolList, p)
+	}
 	return map[string]any{
 		"type": "object",
 		"description": "How the server can reproduce this finding without trusting you. It replays the recorded request with values you never see and decides in code. " +
@@ -542,7 +623,7 @@ func Schema() map[string]any {
 		"properties": map[string]any{
 			"class":            map[string]any{"type": "string", "enum": classList, "description": "vulnerability class; it decides which oracles are accepted"},
 			"oracle":           map[string]any{"type": "string", "enum": oracleList, "description": "the check to run; must be one the class accepts"},
-			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
+			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff, zone_transfer, tls_handshake and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
 			"inject": map[string]any{
 				"type":        "object",
 				"description": "where the payload sits in the recorded request and what replaces it",
@@ -551,6 +632,8 @@ func Schema() map[string]any {
 					"template": str("replacement for find, in the same encoding, with placeholders the server fills in: " +
 						"${A} ${B} (random primes; computed_marker needs their product in the response), ${DELAY} (seconds; timing_differential), " +
 						"${OAST_URL} ${OAST_HOST} (oast_callback), ${REDIRECT_URL} ${REDIRECT_HOST} (redirect_target), " +
+						"${ORIGIN_HOST} (cors_grant: a random host name; find is the Origin value you sent, template for example https://${ORIGIN_HOST}, or null), " +
+						"${NONCE} (schema_introspection: find is the alias of __schema, and the query selects types { name } under it; bucket_listing: find is the value of the prefix parameter), " +
 						"${XSS_FN} (browser_exec: the name of the function your script must call, for example <img src=x onerror=${XSS_FN}()>)"),
 				},
 				"required": []any{"find"},
@@ -565,10 +648,12 @@ func Schema() map[string]any {
 			"view_traffic_id":  str("browser_exec, class xss_stored: the recorded GET request of the page that shows the stored payload; the server stores a fresh payload with proof_traffic_id and then loads this page in a browser"),
 			"fragment":         str("browser_exec, class xss_dom: what goes after # in the URL, with ${XSS_FN} where the call is; the fragment is not part of a recorded request, so it is given here"),
 			"service":          map[string]any{"type": "string", "enum": serviceList, "description": "auth_check: the service the credential logs in to"},
-			"target":           str("auth_check on ssh, ftp, postgres or redis: host or host:port of the service"),
+			"target":           str("auth_check on ssh, ftp, postgres or redis: host or host:port of the service. zone_transfer: the name server. tls_handshake: the TLS service"),
 			"username":         str("auth_check on a TCP service: the account name (optional for redis)"),
 			"password":         str("auth_check on a TCP service: the password that was accepted"),
 			"database":         str("auth_check on postgres: database to connect to; postgres when omitted"),
+			"zone":             str("zone_transfer: the DNS zone the name server hands out, for example corp.example.com; target is the name server"),
+			"protocol":         map[string]any{"type": "string", "enum": protocolList, "description": "tls_handshake: the retired protocol version the service still accepts; target is host or host:port, 443 when omitted"},
 		},
 		"required": []any{"class", "oracle"},
 	}

@@ -266,7 +266,7 @@ wanted is written again here. Nothing is installed from one.
 
 | Add-on | Reviewed | Record | Taken |
 |---|---|---|---|
-| `JoasASantos/artex-arsenal-kit` | head `413aab2`, 682 files | `audit/artex-arsenal-kit-audit.md` | so far: custom and MCP tools under the approval rules (a prerequisite this tree lacked), trap detection (`docs/decoy-detection.md`, section 3.7) and six approval rules; each rewritten. The record lists what is planned, what is left out and why. |
+| `JoasASantos/artex-arsenal-kit` | head `413aab2`, 682 files | `audit/artex-arsenal-kit-audit.md` | so far, each rewritten: custom and MCP tools under the approval rules (a prerequisite this tree lacked), trap detection (`docs/decoy-detection.md`, section 3.7) and six approval rules; then the CVE lookup, four offline helpers and seven surface checks with five new verifier oracles (`docs/agent-helper-tools.md`). The record lists what is planned, what is left out and why. |
 
 ## Upstream links
 

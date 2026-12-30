@@ -3476,6 +3476,8 @@ export const settings: Settings = {
   tavily_key_set: true,
   deepseek_search_key_set: false,
   searxng_url: "",
+  cve_lookup_enabled: true,
+  nvd_api_key_set: false,
   web_search_proxy: "",
   global_proxy: "",
   proxy_pool: [],

@@ -515,6 +515,21 @@ export const settingsMessages = {
   "settings.keywords.autoTitles": "automatic titles task names conversations chat",
   "settings.keywords.intelligence": "task intelligence credentials leads sensitive data",
   "settings.keywords.webSearch": "web search Brave Tavily DuckDuckGo DeepSeek SearXNG searx self-hosted web_search",
+  "settings.keywords.cveLookup": "CVE lookup NVD vulnerability database EPSS KEV known exploited API key cve_lookup",
+  "settings.cveLookup": "CVE lookup",
+  "settings.cveLookupOverview":
+    "Lets agents ask the National Vulnerability Database which CVEs are published for a product and version they observed (the cve_lookup tool). Results are ordered by known exploitation, public exploits and CVSS score, with the EPSS score added. They are candidates to confirm on the target, not findings.",
+  "settings.cveLookupOn": "On: agents can look up CVEs",
+  "settings.cveLookupOff": "Off: the cve_lookup tool is not offered",
+  "settings.nvdKey": "NVD API key (optional)",
+  "settings.nvdKeyPlaceholder": "Paste an NVD API key",
+  "settings.nvdKeyHelp":
+    "Without a key NVD allows 5 requests in 30 seconds, so lookups are spaced about 7 seconds apart. A key (free, requested at nvd.nist.gov) raises the limit tenfold. The key stays on the server: it is sent only to NVD and never shown to an agent.",
+  "settings.cveLookupEgressHelp":
+    "Only product names, versions and CVE IDs are sent, to services.nvd.nist.gov and api.first.org. A query that names a host, an address or the company of the task's scope is refused. Requests use the web search proxy when one is set.",
+  "settings.nvdKeySaved": "NVD API key saved",
+  "settings.nvdKeyCleared": "NVD API key removed",
+  "settings.nvdKeyClear": "Remove",
   "settings.keywords.python": "Python interpreter custom scripts script",
   "settings.keywords.workers": "Worker concurrency model pools parallel",
   "settings.keywords.chatSend": "chat input send shortcut keyboard Enter Shift Ctrl",

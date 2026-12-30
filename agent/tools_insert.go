@@ -753,6 +753,13 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// decoy_check: compare a banner, command output or a found credential with the defaults of
 		// honeypot products and with known canary tokens, before relying on it.
 		t.decoyCheck(),
+		// cve_lookup: the published vulnerabilities of a product and version the worker observed.
+		t.cveLookup(),
+		// surface_check: fixed first-look checks (CORS, open redirect, GraphQL introspection, bucket
+		// listing, subdomain takeover, zone transfer, TLS) that end in a claim for the finding verifier.
+		t.surfaceCheck(),
+		// Offline helpers: they work on what the worker already holds and send nothing.
+		t.jwtToken(), t.hashIdentify(), t.encodePayload(), t.secretScan(),
 		// list_credentials: the operator-supplied credentials of the companies linked to the task. A worker
 		// does not get list_companies, so this is how it reads the credentials its launch overview lists.
 		t.listCredentials(),
@@ -781,6 +788,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.setConstraints(),
 		// asset management (handlers guard nil store internally)
 		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.decoyCheck(),
+		t.cveLookup(), t.surfaceCheck(),
+		t.jwtToken(), t.hashIdentify(), t.encodePayload(), t.secretScan(),
 		t.addFinding(), t.submitProof(), t.recordFact(), t.recordIntelligence(),
 		t.addTaskScope(),
 		// list_untested_assets: look up untested assets within this task's scope on demand (type + pagination) and decide independently whether to test them.
