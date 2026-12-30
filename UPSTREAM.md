@@ -257,7 +257,7 @@ the feature again on this tree.
 
 | Fork | Reviewed | Record | Taken |
 |---|---|---|---|
-| `markmini1234/ARTEX-Ultra` | head `54b867d`, 35 commits on top of `06b36d7` | `audit/artex-ultra-audit.md` | passive WAF classification, problem-domain coverage, local runtime presets; each rewritten. The record lists what was left out and why. |
+| `markmini1234/ARTEX-Ultra` | head `54b867d`, 35 commits on top of `06b36d7` | `audit/artex-ultra-audit.md` | passive WAF classification, problem-domain coverage, local runtime presets, and honeypot signals as advisory decoy detection (`docs/decoy-detection.md`); each rewritten. The record lists what was left out and why. |
 
 ## Upstream links
 

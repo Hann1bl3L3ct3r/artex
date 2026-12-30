@@ -240,11 +240,27 @@ Taken in a changed form, in a later change, because the design above is not acce
 
 | Feature | Change required |
 |---|---|
-| Honeypot signals | Advisory only: recorded on the asset and shown to the planner and the operator. They never block a call (D-1). |
+| Honeypot signals | Advisory only: recorded on the asset and shown to the planner and the operator. They never block a call (D-1). **Done**, see below. |
 | Outbound allowlist at the recording proxy | Exact `*` only; checked for tunnels and passthrough hosts; read per request (D-5). |
 | Rule expiry | For allow rules only, never for built-in or deny rules; an update that omits the field keeps it (D-8). |
 | Emergency stop | A read that fails means stopped (D-9). |
 | Behaviour audit | Keyed chain; redaction of every value shape (U-8). |
+
+Honeypot signals were taken in that changed form as decoy detection (`decoy/`, `docs/decoy-detection.md`).
+Nothing of the fork's `security/policy/honeypot.go` or `db/security_honeypot.go` was copied. What differs:
+
+| ARTEX-Ultra | This tree |
+|---|---|
+| One exposed `/.git/config`, `/.env` or backup file marks the host (D-1) | One lure is a finding. Three unrelated kinds of secret served with real content by one host is a signal, and it cannot reach the highest level alone |
+| A high score pauses the task, with no approval path and no expiry | Nothing is paused or blocked. Only the operator's decision tells agents to leave a host alone, and it can be withdrawn |
+| Product names in the technologies an agent declared | The same, plus product defaults read from recorded responses and banners, each with the source it was taken from |
+| Hidden state parameters count as a signal | Left out: ordinary frameworks send them |
+| Signals built from what the agent declared before a tool runs | Read from recorded traffic, scan output and proofs, so they do not depend on what an agent chose to declare |
+| No canary tokens | AWS keys of the published canary accounts, decoded offline; canarytokens addresses |
+| No active check | The finding verifier's decoy control: after a proof, the payload is sent once more in a query parameter that does not exist. It never changes a verdict |
+
+Signals carry the server's own wording, and no free text from a target is part of one. The signatures
+were taken from published sources and not checked against running honeypots.
 
 Not taken:
 

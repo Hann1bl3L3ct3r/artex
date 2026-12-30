@@ -115,6 +115,17 @@ Consequences:
   `boolean_differential` or `timing_differential`, and a replay that was
   denied. A proof that rests on something a firewall cannot produce stays: a
   computed marker, a callback, a returned resource, a script that ran.
+- A proof by replay cannot tell an application from an emulation of one, so
+  the verifier asks. After a proof by `computed_marker` or `content_match`
+  over a safe method with the payload in the query string, it sends one more
+  request, the decoy control (trial role `decoy_control`): the payload's place
+  gets a harmless random value and the payload goes into a query parameter
+  with a random name. An application ignores a parameter it does not know; an
+  emulator still answers. The control never changes the verdict, because an
+  application that evaluates its whole request line answers it too. The
+  result carries `decoy: {kind, host, port, parameter, fired}`, and a control
+  that fired adds an assumption to the proof and a `control.*` decoy signal
+  for the host (`docs/decoy-detection.md`).
 
 ## 5. Flow
 
@@ -591,6 +602,10 @@ so it runs only with `ARTEX_TEST_BROWSER=1` and is skipped otherwise.
 
 ## 12. Known limits
 
+- **An emulation of a vulnerable application** passes `computed_marker` and
+  `content_match`. The decoy control (section 4) catches an emulator that
+  answers a payload wherever it sits, and only for a safe method with the
+  payload in the query string; it records what it saw and leaves the verdict.
 - **A feature that evaluates input by design** (a calculator, a template
   preview) passes `computed_marker`. The behaviour is real but may be
   intended. Reviewer judgement.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	pgdb "github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/decoy"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
@@ -697,6 +698,19 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
+			// What the recorder sees in a response (the defaults of a honeypot
+			// product, a canary token, a host that serves several kinds of
+			// bait) is stored per host, for agents and the operator to read.
+			tr.SetDecoySink(func(host string, port int, exchangeID string, signals []decoy.Signal) {
+				if m.assets == nil {
+					return
+				}
+				if err := m.assets.RecordDecoySignals(pgdb.DecoyObservation{
+					Host: host, Port: port, Source: pgdb.DecoySourceTraffic, Ref: exchangeID, Signals: signals,
+				}); err != nil {
+					log.Printf("[traffic] decoy signals of %s not stored: %v", host, err)
+				}
+			})
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {

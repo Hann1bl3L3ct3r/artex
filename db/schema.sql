@@ -1794,3 +1794,34 @@ CREATE TABLE IF NOT EXISTS mcp_audit_log (
     duration_ms BIGINT NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Decoy detection: signals that a host is a honeypot or holds canary tokens, and the operator's verdict on it.
+-- Both are keyed by host, not by asset or task: a honeypot is one whichever task meets it, and the recording
+-- proxy sees a host before anything made it an asset. task_id has no foreign key: a signal outlives the task
+-- that raised it. One row per signal of a host; a repeat keeps the larger weight.
+CREATE TABLE IF NOT EXISTS decoy_signals (
+    id         BIGSERIAL PRIMARY KEY,
+    host       TEXT NOT NULL,
+    signal     TEXT NOT NULL,
+    family     TEXT NOT NULL,
+    product    TEXT NOT NULL DEFAULT '',
+    weight     DOUBLE PRECISION NOT NULL CHECK (weight > 0 AND weight <= 1),
+    evidence   TEXT NOT NULL DEFAULT '',
+    source     TEXT NOT NULL,
+    ref        TEXT NOT NULL DEFAULT '',
+    port       INTEGER CHECK (port BETWEEN 1 AND 65535),
+    task_id    BIGINT,
+    first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (host, signal)
+);
+CREATE INDEX IF NOT EXISTS idx_decoy_signals_task ON decoy_signals(task_id) WHERE task_id IS NOT NULL;
+
+-- The operator's decision is the only thing that takes a host out of a test. Signals are advice.
+CREATE TABLE IF NOT EXISTS decoy_verdicts (
+    host       TEXT PRIMARY KEY,
+    verdict    TEXT NOT NULL CHECK (verdict IN ('decoy','genuine')),
+    note       TEXT NOT NULL DEFAULT '',
+    decided_by TEXT NOT NULL DEFAULT '',
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

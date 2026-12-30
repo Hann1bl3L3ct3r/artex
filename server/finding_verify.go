@@ -360,6 +360,17 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 		log.Printf("[verify] store verification %d: %v", verificationID, err)
 		fail(verify.ReasonVerifierError, "the outcome could not be stored: "+err.Error())
 	}
+	// A decoy control that fired is a signal about the host, kept apart from
+	// the verdict: the finding stays proven and the host is listed as a
+	// possible decoy for the operator to decide on.
+	if signals := res.Decoy.Signals(claim.Class); len(signals) > 0 && v.s.m.assets != nil {
+		if err := v.s.m.assets.RecordDecoySignals(db.DecoyObservation{
+			Host: res.Decoy.Host, Port: res.Decoy.Port, TaskID: taskID, Source: db.DecoySourceVerifier,
+			Ref: fmt.Sprintf("finding:%d", job.FindingID), Signals: signals,
+		}); err != nil {
+			log.Printf("[verify] store decoy signal of verification %d: %v", verificationID, err)
+		}
+	}
 }
 
 // taskMayRun reports whether a task is in a state in which its agents would
@@ -396,8 +407,9 @@ func (v *findingVerifier) execute(ctx context.Context, taskID int64, spec json.R
 			inner: &verify.HTTPSender{Transport: transport, MaxBody: verifyBodyCap},
 			wait:  func(ctx context.Context) error { return v.pace(ctx, taskID) },
 		},
-		Gate:        v.gate(taskID, live),
-		AllowDelete: v.policy(taskID).ReplayDelete,
+		Gate:         v.gate(taskID, live),
+		AllowDelete:  v.policy(taskID).ReplayDelete,
+		DecoyControl: true,
 	}
 	switch parsed.Oracle {
 	case verify.OracleBrowserExec:

@@ -156,6 +156,10 @@ type Traffic struct {
 	// default: PRAGMA incremental_vacuum is a silent no-op there, so deletions
 	// reclaim nothing until an explicit full compaction converts the file.
 	incrementalVacuum bool
+	// decoySink receives decoy signals; decoyReported remembers what it was
+	// already told, by host and signal. Both are guarded by wmu.
+	decoySink     DecoySink
+	decoyReported map[string]string
 	// reclaiming keeps a single background reclamation in flight. Concurrent ones
 	// would only contend for wmu, never finish sooner.
 	reclaiming atomic.Bool
@@ -285,7 +289,7 @@ func (t *Traffic) initIndex() error {
 	if !t.incrementalVacuum {
 		log.Printf("[traffic] index database does not have incremental reclamation enabled (auto_vacuum=%d): deleting traffic will not shrink index.sqlite; run a storage compaction once to convert it", mode)
 	}
-	if _, err := conn.ExecContext(ctx, indexSchema+wafSchema); err != nil {
+	if _, err := conn.ExecContext(ctx, indexSchema+wafSchema+decoySchema); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, ftsSchema); err != nil {
@@ -489,6 +493,15 @@ func proxyCausedErr(err error) bool {
 // full-text index. Nothing is written to a per-request directory — only bodies
 // above maxInlineBody spill to the content-addressed blob store.
 func (t *Traffic) record(f *mproxy.Flow) {
+	// What the exchange showed about a decoy is handed on after the write lock
+	// is released: the receiver writes to another database, and a slow write
+	// there must not hold up recording.
+	if report := t.recordLocked(f); report != nil {
+		report()
+	}
+}
+
+func (t *Traffic) recordLocked(f *mproxy.Flow) (report func()) {
 	// The write lock covers blob + index writes, so DeleteHost (and its blob GC)
 	// can run under the same lock without racing a concurrent record.
 	t.wmu.Lock()
@@ -509,6 +522,7 @@ func (t *Traffic) record(f *mproxy.Flow) {
 	reqB := t.spill(f.Request.Body, f.Request.Header.Get("Content-Type"))
 	respB := t.spill(f.Response.Body, ct)
 	firewall := assess(f.Response.StatusCode, f.Response.Header, f.Response.Body)
+	bait := observeDecoy(f.Request.URL.EscapedPath(), f.Response.StatusCode, f.Response.Header, ct, f.Response.Body)
 
 	tx, err := t.db.Begin()
 	if err != nil {
@@ -544,6 +558,9 @@ VALUES(?,?,?,?,?,?,?)`,
 	if err := saveAssessment(tx, id, firewall); err != nil {
 		log.Printf("[traffic] %s recorded without its firewall classification: %v", url, err)
 	}
+	if err := saveLure(tx, host, bait); err != nil {
+		log.Printf("[traffic] %s recorded without its lure count: %v", url, err)
+	}
 
 	for _, h := range []string{reqB.hash, respB.hash} {
 		if h == "" {
@@ -567,7 +584,9 @@ VALUES(?,?,?,?,?,?,?)`,
 
 	if err := tx.Commit(); err != nil {
 		log.Printf("[traffic] failed to record %s (commit): %v", url, err)
+		return
 	}
+	return t.decoyReport(host, urlPort(f.Request.URL), id, bait)
 }
 
 // storedBody is one body after the inline/spill decision: inline is what goes in
@@ -1323,6 +1342,11 @@ func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, err
 	}
 	if _, err := tx.Exec(`DELETE FROM exchange_waf WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
 		return 0, fmt.Errorf("delete firewall classifications: %w", err)
+	}
+	// The lure counts of a host go with its exchanges. Every caller deletes
+	// by host or deletes everything.
+	if _, err := tx.Exec(`DELETE FROM host_lures WHERE host IN (SELECT DISTINCT host FROM exchanges WHERE `+where+`)`, args...); err != nil {
+		return 0, fmt.Errorf("delete lure counts: %w", err)
 	}
 	res, err := tx.Exec(`DELETE FROM exchanges WHERE `+where, args...)
 	if err != nil {

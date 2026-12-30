@@ -1,6 +1,10 @@
 package verify
 
-import "context"
+import (
+	"context"
+
+	"github.com/Autumn-27/artex/decoy"
+)
 
 // Reason codes of content_match.
 const (
@@ -82,5 +86,7 @@ func (r *run) oracleContent(ctx context.Context) Result {
 	out := r.proven(LevelReplayed, ReasonResourceReturned,
 		"the recorded request returned %s; the same request with a harmless value and with a random value did not", res.describe)
 	out.Assumptions = []string{assumptionContentNotByDesign}
+	r.decoyControl(ctx, &out, base, decoy.ControlResource, r.claim.Inject.Find, nil,
+		func(resp *Response) bool { return res.match(resp.Body) })
 	return out
 }

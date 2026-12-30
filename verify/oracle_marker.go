@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"strings"
+
+	"github.com/Autumn-27/artex/decoy"
 )
 
 // Reason codes of computed_marker.
@@ -62,8 +64,18 @@ func (r *run) oracleMarker(ctx context.Context) Result {
 			"trial %d of %d: the target was sent %d and %d in the payload and its response (HTTP %d, %d bytes) does not contain their product %s. The payload is reflected or ignored, not evaluated",
 			i, trials, a, b, resp.Status, len(resp.Body), product)
 	}
-	return r.proven(LevelReplayed, ReasonMarkerComputed,
+	out := r.proven(LevelReplayed, ReasonMarkerComputed,
 		"in %d of %d trials the target returned the product of two numbers the verifier generated for that trial", trials, trials)
+
+	a, b := r.rng.primes()
+	product := itoa(a * b)
+	payload := render(r.claim.Inject.Template, map[string]string{placeholderA: itoa(a), placeholderB: itoa(b), placeholderNonce: r.rng.nonce(12)})
+	if !strings.Contains(payload, product) {
+		r.decoyControl(ctx, &out, base, decoy.ControlComputed, payload,
+			map[string]string{"A": itoa(a), "B": itoa(b), "expected": product},
+			func(resp *Response) bool { return containsNumber(resp, a*b) })
+	}
+	return out
 }
 
 // numberForms returns n in plain decimal and with the thousands separators a

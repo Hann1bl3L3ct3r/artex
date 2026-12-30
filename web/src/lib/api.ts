@@ -31,6 +31,7 @@ import type {
   CoverageGraphData,
   CredentialTrafficDetail,
   DailyTokenBucket,
+  DecoyHost,
   DeleteTaskOptions,
   DeleteTaskResult,
   DomainCoverage,
@@ -645,6 +646,10 @@ export const api = {
     }>(`/tasks/${id}/coverage`),
   // Asset coverage graph: all in-scope assets + root-domain/company nodes used for connections, including tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
+  // ---- decoy detection: hosts with signs of deception, and the operator's decision ----
+  taskDecoys: (id: string) => get<{ hosts: DecoyHost[] | null }>(`/tasks/${id}/decoys`).then((r) => arr(r.hosts)),
+  setDecoyVerdict: (host: string, verdict: "decoy" | "genuine" | "", note = "") =>
+    put<{ host: string; decoy: DecoyHost | null }>("/decoys/verdict", { host, verdict, note }),
   startTopologyMapping: (id: string) =>
     post<{ status: string; agent_key: string; conversation_id: number }>(`/tasks/${id}/topology-mapping`, {}),
   topologyMappingStatus: (id: string) =>

@@ -80,6 +80,8 @@ type Result struct {
 	Assumptions []string `json:"assumptions,omitempty"`
 	Trials      []Trial  `json:"trials"`
 	Sent        []Sent   `json:"-"`
+	// Decoy is the outcome of the decoy control, when one was run.
+	Decoy *DecoyControl `json:"decoy,omitempty"`
 }
 
 // ErrExchangeNotFound is returned by Exchanges when an ID is unknown.
@@ -134,6 +136,11 @@ type Deps struct {
 
 	// AllowDelete permits replaying DELETE when the claim also sets replay_safe.
 	AllowDelete bool
+
+	// DecoyControl adds one request to a proof by computed_marker or
+	// content_match: the payload moved to a query parameter that does not
+	// exist, to see whether the target answers it there too.
+	DecoyControl bool
 
 	// Browser loads pages for browser_exec. nil when no headless browser is
 	// present; such claims are then unverifiable.

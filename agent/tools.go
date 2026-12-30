@@ -620,6 +620,15 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 					m["domain_gaps_note"] = domainGapsNote
 				}
 			}
+			// decoys: hosts that show signs of being a honeypot or of holding
+			// canary tokens. Advice for planning, never a reason to stop.
+			if decoys, total, err := t.decoyOverview(); err != nil {
+				out["decoys_error"] = err.Error()
+			} else if total > 0 {
+				out["decoys"] = decoys
+				out["decoys_total"] = total
+				out["decoys_note"] = decoysNote
+			}
 			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err == nil {
 				// Give only the host total and no longer flatten the host list into graph_overview (in a large-scope task that is a lot of
 				// strings carried again every round, of limited value to planning decisions); look up specific hosts with list_assets on demand.

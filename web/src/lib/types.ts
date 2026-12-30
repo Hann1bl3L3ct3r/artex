@@ -1100,6 +1100,36 @@ export interface DomainCoverage {
   truncated: boolean;
 }
 
+/** One reason a host looks like a decoy. The wording is the server's own; it never repeats what the target sent. */
+export interface DecoySignal {
+  id: string;
+  family: "product" | "scanner" | "control" | "lure" | "profile" | "canary";
+  product?: string;
+  weight: number;
+  evidence: string;
+  source: "traffic" | "scan" | "verifier" | "agent";
+  ref?: string;
+  port?: number;
+  first_seen: string;
+  last_seen: string;
+}
+
+/** A host with signs of deception, and what the operator decided about it. Signals are advice, not proof. */
+export interface DecoyHost {
+  host: string;
+  level: "" | "low" | "medium" | "high";
+  score: number;
+  product?: string;
+  canary?: boolean;
+  summary: string;
+  signals: DecoySignal[];
+  verdict?: "decoy" | "genuine";
+  verdict_note?: string;
+  verdict_by?: string;
+  verdict_at?: string;
+  version: string;
+}
+
 /** One reason for a firewall classification. It names a fixed signature and carries no response content. */
 export interface WAFSignal {
   id: string;

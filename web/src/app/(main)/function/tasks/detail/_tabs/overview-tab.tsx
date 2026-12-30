@@ -32,6 +32,7 @@ import { api } from "@/lib/api";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
+  DecoyHost,
   DomainCoverage,
   Finding,
   ModelTokenStat,
@@ -711,6 +712,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       </Card>
       <TaskProofOptionsCard taskId={taskId} />
       <TaskInterceptRulesCard taskId={taskId} />
+      <TaskDecoysCard taskId={taskId} />
       {coverage && coverage.enabled && coverage.scope_rows > 0 && (
         <Card>
           <CardHeader>
@@ -1466,6 +1468,145 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
         ) : (
           <p className="text-muted-foreground text-sm">{ui("screen.fc8a845b142807")}</p>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// TaskDecoysCard lists the hosts of the task that show signs of deception (a honeypot, a canary token)
+// and takes the operator's decision on each. The signals are advice and stop nothing; a confirmed decoy
+// is what tells agents to leave a host alone. The card is absent while there is nothing to show.
+function TaskDecoysCard({ taskId }: { taskId: string }) {
+  const { ui } = useUITranslation();
+  const [hosts, setHosts] = React.useState<DecoyHost[]>([]);
+  const [error, setError] = React.useState("");
+  const [saving, setSaving] = React.useState("");
+  const [round, setRound] = React.useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: round is the reload trigger
+  React.useEffect(() => {
+    let cancelled = false;
+    api
+      .taskDecoys(taskId)
+      .then((next) => {
+        if (cancelled) return;
+        setHosts(next);
+        setError("");
+      })
+      .catch((e) => {
+        if (!cancelled) setError(ui("decoys.loadFailed", { message: (e as Error).message }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, ui, round]);
+
+  const decide = async (host: string, verdict: "decoy" | "genuine" | "") => {
+    if (saving) return;
+    setSaving(host);
+    try {
+      const saved = await api.setDecoyVerdict(host, verdict);
+      setHosts((current) => current.map((h) => (h.host === host && saved.decoy ? saved.decoy : h)));
+      toast.success(ui("decoys.saved", { host }));
+    } catch (e) {
+      toast.error(ui("decoys.saveFailed", { message: (e as Error).message }));
+    } finally {
+      setSaving("");
+    }
+  };
+
+  if (hosts.length === 0 && !error) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldAlertIcon className="size-4 text-amber-500" /> {ui("decoys.title")}
+          <span className="text-muted-foreground text-xs font-normal">{ui("decoys.subtitle")}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ml-auto size-7"
+            onClick={() => setRound((n) => n + 1)}
+            aria-label={ui("decoys.title")}
+          >
+            <RefreshCwIcon className="size-3.5" />
+          </Button>
+        </CardTitle>
+        <CardDescription>{ui("decoys.description")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {error && <p className="text-sm text-red-500">{error}</p>}
+        {hosts.map((h) => (
+          <div key={h.host} className="flex flex-col gap-1.5 rounded border p-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-sm">{h.host}</span>
+              {h.verdict ? (
+                <span
+                  className={
+                    h.verdict === "decoy"
+                      ? "rounded bg-red-500/15 px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400"
+                      : "rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400"
+                  }
+                >
+                  {ui(`decoys.verdict.${h.verdict}`)}
+                </span>
+              ) : h.level ? (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
+                  {ui(`decoys.level.${h.level}`)}
+                </span>
+              ) : null}
+              {h.canary && (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
+                  {ui("decoys.canary")}
+                </span>
+              )}
+              {h.product && <span className="text-muted-foreground text-xs">{h.product}</span>}
+              {h.level && (
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {ui("decoys.score", { score: h.score.toFixed(2) })}
+                </span>
+              )}
+              <span className="ml-auto flex flex-wrap gap-1.5">
+                {h.verdict ? (
+                  <Button variant="outline" size="sm" disabled={saving === h.host} onClick={() => decide(h.host, "")}>
+                    {ui("decoys.withdraw")}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={saving === h.host}
+                      title={ui("decoys.confirmHint")}
+                      onClick={() => decide(h.host, "decoy")}
+                    >
+                      {ui("decoys.confirm")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={saving === h.host}
+                      title={ui("decoys.clearHint")}
+                      onClick={() => decide(h.host, "genuine")}
+                    >
+                      {ui("decoys.clear")}
+                    </Button>
+                  </>
+                )}
+              </span>
+            </div>
+            <ul className="text-muted-foreground flex flex-col gap-0.5 text-xs">
+              {h.signals.map((signal) => (
+                <li key={signal.id}>
+                  {signal.evidence}{" "}
+                  <span className="opacity-70">
+                    ({ui("decoys.signalFrom", { source: ui(`decoys.source.${signal.source}`) })})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </CardContent>
     </Card>
   );
