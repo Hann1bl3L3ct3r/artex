@@ -978,8 +978,9 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, pro
 }
 
 // browserMCPName is the seeded Playwright MCP whose proxy args + CA env are kept
-// in sync with the traffic-capture toggle.
-const browserMCPName = "browser"
+// in sync with the traffic-capture toggle. The rule system knows the same name:
+// the browser's tools are not part of its MCP tool class.
+const browserMCPName = intercept.BuiltinBrowserMCP
 
 // syncBrowserMCPProxy reconciles the seeded browser MCP's proxy args + CA env with
 // the current traffic-capture state: capture on → route Playwright through the

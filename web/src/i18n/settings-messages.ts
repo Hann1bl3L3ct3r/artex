@@ -551,4 +551,8 @@ export const settingsMessages = {
   "settings.egressCheck.direct": "① Direct outbound IP",
   "settings.egressCheck.global": "② Global proxy outbound IP",
   "settings.noGlobalProxy": "No global proxy configured",
+  "settings.interceptScope.classes": "Tool classes",
+  "settings.interceptScope.custom":
+    "Every custom tool (command, script, HTTP), including ones added later and ones an agent defines",
+  "settings.interceptScope.mcp": "Every tool of an attached MCP server, except the built-in browser",
 } satisfies Record<string, string>;

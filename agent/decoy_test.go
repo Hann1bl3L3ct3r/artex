@@ -112,6 +112,12 @@ func TestDecoyStatus(t *testing.T) {
 		{db.DecoyHost{Verdict: db.DecoyVerdictDecoy}, "confirmed decoy"},
 		{db.DecoyHost{Level: decoy.LevelHigh, Canary: true, Verdict: db.DecoyVerdictGenuine}, ""},
 		{db.DecoyHost{}, ""},
+		// A trap is about the content, whatever the host turns out to be.
+		{db.DecoyHost{Trap: true}, "serves a code-execution trap"},
+		{db.DecoyHost{Trap: true, Canary: true}, "serves a code-execution trap"},
+		{db.DecoyHost{Level: decoy.LevelMedium, Trap: true}, "possible decoy, serves a code-execution trap"},
+		{db.DecoyHost{Trap: true, Verdict: db.DecoyVerdictGenuine}, "genuine host that serves a code-execution trap"},
+		{db.DecoyHost{Level: decoy.LevelHigh, Trap: true, Verdict: db.DecoyVerdictDecoy}, "confirmed decoy"},
 	}
 	for _, c := range cases {
 		if got := decoyStatus(c.host); got != c.want {

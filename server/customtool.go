@@ -81,7 +81,17 @@ func (s *Server) pgCreateCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.customToolsChanged()
 	writeJSON(w, 200, map[string]any{"key": req.Key})
+}
+
+// customToolsChanged tells the rule system that the set of custom tools is no
+// longer the one it loaded. The custom-tool class covers a tool by its key, so
+// a tool created a moment ago must be known before its first call.
+func (s *Server) customToolsChanged() {
+	if s.m != nil && s.m.interceptor != nil {
+		s.m.interceptor.Invalidate()
+	}
 }
 
 func (s *Server) pgUpdateCustomTool(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +129,7 @@ func (s *Server) pgUpdateCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.customToolsChanged()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -132,6 +143,7 @@ func (s *Server) pgDeleteCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.customToolsChanged()
 	writeJSON(w, 200, map[string]any{"deleted": key})
 }
 

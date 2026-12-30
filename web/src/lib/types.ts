@@ -1103,7 +1103,7 @@ export interface DomainCoverage {
 /** One reason a host looks like a decoy. The wording is the server's own; it never repeats what the target sent. */
 export interface DecoySignal {
   id: string;
-  family: "product" | "scanner" | "control" | "lure" | "profile" | "canary";
+  family: "product" | "scanner" | "control" | "lure" | "profile" | "trap" | "canary";
   product?: string;
   weight: number;
   evidence: string;
@@ -1121,6 +1121,8 @@ export interface DecoyHost {
   score: number;
   product?: string;
   canary?: boolean;
+  /** Content from the host runs code when it is used; true whether or not the host is a decoy. */
+  trap?: boolean;
   summary: string;
   signals: DecoySignal[];
   verdict?: "decoy" | "genuine";

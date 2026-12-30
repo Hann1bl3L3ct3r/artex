@@ -1,0 +1,146 @@
+# artex-arsenal-kit - source review of a third-party toolkit
+
+**Date:** 2026-12-30
+**Scope:** the `JoasASantos/artex-arsenal-kit` repository: an installer that adds custom tools,
+intercept rules, skills, MCP server presets, environment profiles, a command-and-control adapter and
+an egress redirector to an ARTEX installation.
+**Question:** does it contain a backdoor or other code that acts against the operator, and which of
+its parts are worth having in this repository?
+
+This is a source review. Nothing from the repository was built, installed or run, so no finding below
+was reproduced by execution. It is not a proof that the code is free of defects.
+
+## Verdict
+
+**No malicious code was found.** There is no hidden destination, no encoded or obfuscated payload, no
+install-time trick, no hardcoded credential and no code that behaves differently by date, host or
+environment.
+
+**It is not installed as it is.** The security problems are design weaknesses, most of them in the
+redirector and its relay (section 3). The larger issue is one of this tree and not of the kit: a
+custom tool or an MCP tool did not pass through the approval rules here at all, so installing thirty
+of them would have put thirty commands outside the control the same commands meet through Bash.
+Section 5 says what was done about that before anything else is taken.
+
+## 1. Source
+
+| Field | Value |
+|---|---|
+| Repository | `JoasASantos/artex-arsenal-kit` |
+| Reviewed head | `413aab2` |
+| Size | 682 files |
+| Written for | a later release line of the original project (0.7.x) than the `v0.3.32` this repository imports |
+
+## 2. Method
+
+The clone was kept in a directory of its own, read only, and nothing in it was executed. The scripts
+used to read it were kept elsewhere and run with Python's isolated mode.
+
+| Part | Coverage |
+|---|---|
+| The installer, `c2/`, `redirector/` | read in full |
+| The 29 custom tool scripts (embedded in the installer as text, extracted for reading) | read in full |
+| Intercept rules, MCP presets, environment profiles, install wrappers | read in full |
+| The decoy and stealth skills | read in full |
+| The other skill files (595 Markdown files in all) | swept by pattern; about 8 read |
+| Binary files: one PNG, three PDFs | structure checked: no scripts, no automatic actions, no embedded files, no data after the end marker. Byte sequences that look like a script marker occur only inside compressed streams |
+| Other documents and the tests | skimmed |
+
+## 3. Findings
+
+Scores are CVSS v3.1 and describe the code as the kit ships it.
+
+| # | Finding | CVSS v3.1 |
+|---|---|---|
+| A-1 | **Redirector command execution is not confined.** The scope check looks only for URLs and IPv4 literals in the text of the command, and the allowlist checks only the first word, while the examples allow `bash`, `sh` and `python3`. Whoever holds the token runs any command on the hop, to any destination. | 8.8 `CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H` (the token is needed; full control of the hop) |
+| A-2 | **One hop can act as another.** The agent token of the relay falls back to the API token when it is not set, and a hop can poll under any agent name. A compromised hop can task the others or take their jobs. | 9.9 `CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H` (crosses from one hop to the rest) |
+| A-3 | **Scope is decided on the name, not on the address.** The resolved address is never checked, and an empty scope list allows everything. `allow_private: false` is passed by a name that resolves to loopback or to a cloud metadata address. | 8.5 `CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N` (request forgery from the hop) |
+| A-4 | **The relay has no transport security.** Its configuration has certificate fields that nothing reads, and the examples bind every interface. Tokens, commands and output travel in clear text. | 8.1 `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H` (needs a position on the path) |
+| A-5 | **File paths are checked by prefix without being normalised** in `ffuf_fuzz`, `jwt_crack` and `cve_lookup`, so a path that starts inside the workspace and climbs out of it reads any file. `ffuf_fuzz` then sends each line of that file to the target. | 5.9 `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N` (needs the agent steered by content from a target) |
+| A-6 | **A hop identifies itself.** `/health` answers without a token and the `Server` header names the product. | 5.3 `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N` |
+
+Not scored:
+
+- A relay job that timed out stays queued and runs on the hop's next poll.
+- Regular expressions supplied by the caller can stall the redirector.
+- Both audit logs are best effort: a write that fails is not an error.
+- The command-and-control adapter formats values into console lines and argument lists, which allows
+  argument injection.
+- The `c2_*` tools have no scope check and no approval step.
+- The check for swapped bytecode in the kit's `decoy_detect` compares the size recorded in a `.pyc`
+  with the source beside it. Python makes that comparison itself and recompiles on a mismatch, so the
+  check finds nothing Python would run. What Python does run without looking is bytecode marked as
+  unchecked; that is what the detector written here looks for.
+
+## 4. Fit with this tree
+
+- **Compatible as they are:** custom tools (the same convention: parameters as JSON on standard input
+  and mirrored to `TOOL_` variables), intercept rules, skills, and the MCP API.
+- **The environment profiles do nothing here.** None of the 12 variables they set is read by this
+  tree's code. Pacing, sandboxing and the rest belong to the later release line the kit was written
+  for.
+- **Most of the stealth profile is already the default here.** Requests carry a current browser
+  User-Agent, and there is no assessment label to remove.
+- **Traffic through the redirector does not pass the recording proxy.** Nothing sent that way is
+  recorded, so there is no proof replay, no decoy signal and no firewall classification for it.
+- **Custom and MCP tools were outside the approval rules.** See section 5.
+- **The skills are mostly another framework's prompt templates.** 541 of the 595 files carry unfilled
+  placeholders such as `{target}` and `{recon_json}` and their own finding format, 51 are exact
+  duplicates (197 KB), three are in Portuguese, and 547 contain characters outside ASCII, which this
+  tree's English check refuses.
+
+## 5. What this repository does with it
+
+Excluded by the operator before the review: the cross-platform installer (this tree has its own
+build) and the "zero secrets, zero client data" validator (authorised testing needs the client's data
+for notification).
+
+No file of the kit was copied. What is taken is written again on this tree.
+
+### Done first (this change)
+
+| Item | What was written here |
+|---|---|
+| **Custom and MCP tools under the approval rules** (prerequisite) | A deferred tool is called through the SDK's dispatcher, `ExecuteExtraTool`, which names the tool in its input and runs it without raising another event. Every MCP tool and every custom tool marked deferred is called that way, so the guard saw only the dispatcher's name: such a tool could not be put into the rule scope, and no rule could match it. The guard now applies the rules to the tool that will run and to its parameters. The scope gained two classes, `@custom` and `@mcp`, which stand for every custom tool and every tool of an MCP server (the built-in browser excepted), including tools defined later. The agent tools that define a custom tool or an MCP server enter the rules by default. A scope saved before this change gets the additions once. An agent can no longer change the built-in browser server or give its name to another server. |
+| **Trap detection** (from the idea of the kit's `decoy_detect`) | `decoy/artifact.go`: a git configuration that makes git run a program, a serialized Python object that names a callable which runs a command, compiled Python marked to be loaded without a check against its source, an active git hook. Read from recorded responses and, through `decoy_check` with a path, from files in a working directory. Nothing is executed, loaded or parsed by the tool the content is meant for. See `docs/decoy-detection.md`, section 3.7. The kit's URL-side checks were not taken; the detection already here is stronger. |
+| **Rules** (from two of the kit's six) | `git clone` at run time; download from a code host or an exploit archive; repository dumpers; loading a serialized object; running a `.pyc`; an MCP tool whose name says it runs a command. All ask the operator. The kit's install and pipe-to-shell rules were already covered here, and the secrets its deny rule protects are already removed from the environment at start. |
+
+### Planned, in this order
+
+| Item | Form |
+|---|---|
+| `cve_lookup`, `tech_fingerprint` | Product and version to candidate CVEs. The API key comes from server configuration, and the path check is fixed (A-5). |
+| Offline helpers (JWT, hashes, encodings, word lists, `secret_scan`) | With the path checks fixed (A-5). |
+| Probes (CORS, open redirect, GraphQL, S3, subdomain takeover, zone transfer, TLS) | Written again: sent through the recording proxy with this tree's identity, and ending in a claim for the finding verifier. `ssti_probe` and `xss_reflection_check` are left out; the verifier's oracles are stronger. |
+| Skills | A curated set: de-duplicated, placeholders removed, English only, each playbook ending in a claim. |
+| MCP presets | Seven of the twelve (Ghidra, IDA, radare2, Binary Ninja, Frida, Burp, Metasploit), as catalogue entries that are off until the operator switches them on. |
+| Egress through a hop | The idea only: an authenticated forwarder used as the recording proxy's upstream, scoped by resolved address, with no remote command execution (A-1 to A-4, A-6). |
+| Command and control | Sliver only, written again: off unless the task opts in, approval on every tasking call, sessions bound to the task's assets. The other three adapters are one generic REST client whose paths could not be matched to either product's API. |
+
+### Not taken
+
+| Item | Why |
+|---|---|
+| Scanner wrappers (nmap, nuclei, ffuf, sqlmap, httpx, subfinder, dig, whois) | Agents already run these through Bash, under about thirty built-in rules that a wrapper would have to repeat. |
+| Environment and stealth profiles | Nothing to port (section 4). Per-host pacing and back-off would be worth building at the recording proxy. |
+| The redirector and relay as written | A-1 to A-4 and A-6. |
+| The installer and the secrets validator | Excluded by the operator. |
+
+## 6. Verification
+
+The review ran nothing from the kit. What was written here was built and tested on a Linux host with
+Go 1.26 and PostgreSQL 17; `CHANGELOG.md` and `docs/decoy-detection.md` (section 11) name the tests.
+
+Beyond the tests, the pickle detector was run over 3,140 objects written by Python 3.14 in all six
+protocols, plain, optimized and base64-encoded: each one that calls a listed callable was reported
+(`os.system`, `os.popen`, `subprocess`, `eval`, `exec`, `__import__`, alone and nested in data), and
+none of 2,766 pickles of data was, among them bound methods, dataclasses with a field called
+`system`, and strings and byte values that contain the bytes of a reference. Every pickle fixture of
+the tests (24, among them the ones written to get past a scanner) was loaded in Python with the
+command callables replaced by recorders, which confirmed that the hostile ones call what they are
+said to and the others call nothing. Git 2.53 was seen to run a `core.fsmonitor` value on
+`git status` in a scratch repository.
+
+Not verified: the trap detector against content served by a real deception product (the tests use
+files written for them), the MCP tool-name rule against the tool lists of real servers other than the
+ones named in its tests, and a task run by a live model.

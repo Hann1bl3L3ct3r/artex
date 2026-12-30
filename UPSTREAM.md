@@ -259,6 +259,15 @@ the feature again on this tree.
 |---|---|---|---|
 | `markmini1234/ARTEX-Ultra` | head `54b867d`, 35 commits on top of `06b36d7` | `audit/artex-ultra-audit.md` | passive WAF classification, problem-domain coverage, local runtime presets, and honeypot signals as advisory decoy detection (`docs/decoy-detection.md`); each rewritten. The record lists what was left out and why. |
 
+## Third-party add-ons
+
+A toolkit that installs into ARTEX is treated like a fork: read, recorded in `audit/`, and what is
+wanted is written again here. Nothing is installed from one.
+
+| Add-on | Reviewed | Record | Taken |
+|---|---|---|---|
+| `JoasASantos/artex-arsenal-kit` | head `413aab2`, 682 files | `audit/artex-arsenal-kit-audit.md` | so far: custom and MCP tools under the approval rules (a prerequisite this tree lacked), trap detection (`docs/decoy-detection.md`, section 3.7) and six approval rules; each rewritten. The record lists what is planned, what is left out and why. |
+
 ## Upstream links
 
 - Source: https://github.com/RuoJi6/ARTEX

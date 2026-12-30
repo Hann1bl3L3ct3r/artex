@@ -387,7 +387,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	tmpDir := ensureTmpDir(taskDir)
 	base = wrapLocalFileTools(base, taskDir, "")
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), WorkDir: taskDir, TmpDir: tmpDir})
+	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), WorkDir: taskDir, TaskRoot: taskDir, TmpDir: tmpDir})
 	tools, def, cleanup := AugmentTools(ctx, "planner", base)
 	defer cleanup()
 	// The key situation (just-finished intents + the pre-fetched full graph) now lives in [this round's user input] (see input

@@ -127,6 +127,7 @@ type Interceptor struct {
 	mu           sync.RWMutex
 	cached       []compiledRule  // sorted by priority DESC; nil means not loaded yet
 	enabledTools map[string]bool // nil means not loaded yet
+	customTools  map[string]bool // keys of the callable custom tools; loaded with enabledTools
 	pending      *pendingManager
 	reviewer     Reviewer // nil = LLM fallback judge not wired
 }
@@ -145,6 +146,52 @@ var defaultEnabledTools = []string{
 	"deepseek_search", "deepseek_fetch",
 	"shell_open", "shell_send",
 	"Write", "Edit", "MultiEdit",
+	"create_custom_tool", "update_custom_tool",
+	"create_mcp", "update_mcp",
+	ClassCustomTools, ClassMCPTools,
+}
+
+// A tool class is a name in the enabled-tools list that stands for every tool
+// of one kind, including those defined after the list was saved. Custom tools
+// and the tools of an MCP server are defined at run time, by the operator or
+// by an agent, and run code the platform did not ship: a list of names would
+// always be one tool behind.
+const (
+	// ClassCustomTools is every custom tool that can be called: the rows of
+	// the tools table that are not system tools, except shell-kind rows, which
+	// describe the environment and run nothing.
+	ClassCustomTools = "@custom"
+	// ClassMCPTools is every tool of an MCP server, except the tools of the
+	// built-in browser.
+	ClassMCPTools = "@mcp"
+)
+
+// BuiltinBrowserMCP is the name of the seeded browser server. Its tools are
+// the agent's browser: they act on the page in front of it, their requests
+// are recorded by the proxy like any other, and there are many calls. They
+// stay outside the MCP class, as they were outside the rule system before it
+// existed. A single browser tool can still be listed by its full name.
+const BuiltinBrowserMCP = "browser"
+
+// mcpToolPrefix starts the name of every MCP tool: mcp__<server>__<tool>.
+const mcpToolPrefix = "mcp__"
+
+// settingEnabledTools holds the saved enabled-tools list. settingToolClassesV1
+// records that the list knows about tool classes: it was either saved by a
+// version that has them or brought up to date once.
+const (
+	settingEnabledTools  = "intercept_enabled_tools"
+	settingToolClassesV1 = "intercept_tool_classes_v1"
+)
+
+// toolClassAdditionsV1 is what a list saved before tool classes existed is
+// missing: the two classes, and the tools with which an agent defines a custom
+// tool or an MCP server. A definition is code that runs later, outside the
+// call that wrote it, so it is checked when it is written, as a script is.
+var toolClassAdditionsV1 = []string{
+	"create_custom_tool", "update_custom_tool",
+	"create_mcp", "update_mcp",
+	ClassCustomTools, ClassMCPTools,
 }
 
 // interceptToolAliases maps a tool to the tools that stand in for it. With the
@@ -170,6 +217,7 @@ func (i *Interceptor) Invalidate() {
 	i.mu.Lock()
 	i.cached = nil
 	i.enabledTools = nil
+	i.customTools = nil
 	i.mu.Unlock()
 }
 
@@ -196,29 +244,77 @@ func (i *Interceptor) loadLocked() error {
 	i.cached = out
 
 	// Load enabled-tools set from settings, falling back to hard-coded defaults.
-	val, ok, _ := i.db.GetSetting("intercept_enabled_tools")
-	if !ok {
-		m := make(map[string]bool, len(defaultEnabledTools))
-		for _, n := range defaultEnabledTools {
-			m[n] = true
-		}
-		i.enabledTools = m
-	} else {
-		var names []string
-		if json.Unmarshal([]byte(val), &names) != nil {
-			i.enabledTools = map[string]bool{}
-		} else {
-			m := make(map[string]bool, len(names))
-			for _, n := range names {
-				m[n] = true
-				for _, alias := range interceptToolAliases[n] {
-					m[alias] = true
-				}
+	names, saved, _ := i.savedEnabledTools()
+	if !saved {
+		names = defaultEnabledTools
+	}
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+		if saved {
+			for _, alias := range interceptToolAliases[n] {
+				m[alias] = true
 			}
-			i.enabledTools = m
 		}
 	}
+	i.enabledTools = m
+
+	// The custom tools that exist now. Creating, changing or deleting one
+	// invalidates the cache, so the set is never older than the last change.
+	custom := map[string]bool{}
+	if tools, err := i.db.ListCustomTools(); err == nil {
+		for _, t := range tools {
+			if t.Kind != "shell" {
+				custom[t.Key] = true
+			}
+		}
+	}
+	i.customTools = custom
 	return nil
+}
+
+// savedEnabledTools returns the saved enabled-tools list. saved is false when
+// no list was ever saved, and the defaults apply. A list saved before tool
+// classes existed gets them added once, so an upgrade does not leave custom
+// and MCP tools outside the rules; after that the list is the operator's and a
+// class that was switched off stays off. An empty list is left empty: it means
+// the rule system was switched off for every tool.
+func (i *Interceptor) savedEnabledTools() (names []string, saved bool, err error) {
+	val, ok, err := i.db.GetSetting(settingEnabledTools)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	if json.Unmarshal([]byte(val), &names) != nil {
+		return []string{}, true, nil
+	}
+	if names == nil {
+		names = []string{}
+	}
+	if flag, _, _ := i.db.GetSetting(settingToolClassesV1); flag == "done" {
+		return names, true, nil
+	}
+	if len(names) > 0 {
+		have := make(map[string]bool, len(names))
+		for _, n := range names {
+			have[n] = true
+		}
+		for _, n := range toolClassAdditionsV1 {
+			if !have[n] {
+				names = append(names, n)
+			}
+		}
+		b, err := json.Marshal(names)
+		if err != nil {
+			return nil, true, err
+		}
+		if err := i.db.SetSetting(settingEnabledTools, string(b)); err != nil {
+			return nil, true, err
+		}
+	}
+	if err := i.db.SetSetting(settingToolClassesV1, "done"); err != nil {
+		return nil, true, err
+	}
+	return names, true, nil
 }
 
 func (i *Interceptor) rules() ([]compiledRule, error) {
@@ -247,7 +343,7 @@ func (i *Interceptor) rules() ([]compiledRule, error) {
 func (i *Interceptor) IsToolEnabled(name string) bool {
 	i.mu.RLock()
 	if i.enabledTools != nil {
-		v := i.enabledTools[name]
+		v := i.toolEnabledLocked(name)
 		i.mu.RUnlock()
 		return v
 	}
@@ -258,25 +354,41 @@ func (i *Interceptor) IsToolEnabled(name string) bool {
 	if i.enabledTools == nil {
 		_ = i.loadLocked()
 	}
-	return i.enabledTools[name]
+	return i.toolEnabledLocked(name)
+}
+
+// toolEnabledLocked decides for one tool name: it is listed itself, or it
+// belongs to a class that is listed. The caller holds the lock.
+func (i *Interceptor) toolEnabledLocked(name string) bool {
+	if i.enabledTools[name] {
+		return true
+	}
+	if strings.HasPrefix(name, mcpToolPrefix) {
+		return i.enabledTools[ClassMCPTools] && !isBuiltinBrowserTool(name)
+	}
+	return i.enabledTools[ClassCustomTools] && i.customTools[name]
+}
+
+// isBuiltinBrowserTool reports whether name is a tool of the built-in browser
+// server: mcp__browser__<tool>. A server whose own name merely starts with
+// "browser__" yields a name with a third separator and is not exempt.
+func isBuiltinBrowserTool(name string) bool {
+	tool, ok := strings.CutPrefix(name, mcpToolPrefix+BuiltinBrowserMCP+"__")
+	return ok && tool != "" && !strings.Contains(tool, "__")
 }
 
 // GetEnabledTools returns the ordered list of tool names that are currently
 // configured to enter the intercept rule system. When the setting has never been
 // saved the hard-coded default list is returned.
 func (i *Interceptor) GetEnabledTools() ([]string, error) {
-	val, ok, err := i.db.GetSetting("intercept_enabled_tools")
+	names, saved, err := i.savedEnabledTools()
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !saved {
 		out := make([]string, len(defaultEnabledTools))
 		copy(out, defaultEnabledTools)
 		return out, nil
-	}
-	var names []string
-	if err := json.Unmarshal([]byte(val), &names); err != nil {
-		return []string{}, nil
 	}
 	return names, nil
 }
@@ -288,7 +400,12 @@ func (i *Interceptor) SetEnabledTools(tools []string) error {
 	if err != nil {
 		return err
 	}
-	if err := i.db.SetSetting("intercept_enabled_tools", string(b)); err != nil {
+	if err := i.db.SetSetting(settingEnabledTools, string(b)); err != nil {
+		return err
+	}
+	// A list saved now was chosen with the classes on offer: it is not to be
+	// brought up to date later.
+	if err := i.db.SetSetting(settingToolClassesV1, "done"); err != nil {
 		return err
 	}
 	i.Invalidate()

@@ -59,6 +59,7 @@ type DecoyHost struct {
 	Score   float64       `json:"score"`
 	Product string        `json:"product,omitempty"`
 	Canary  bool          `json:"canary,omitempty"`
+	Trap    bool          `json:"trap,omitempty"`
 	Summary string        `json:"summary"`
 	Signals []DecoySignal `json:"signals"`
 	// Verdict is the operator's decision, "" when there is none.
@@ -195,6 +196,7 @@ func decoyHostsFromRows(rows *sql.Rows) ([]DecoyHost, error) {
 		}
 		a := decoy.Assess(plain)
 		h.Level, h.Score, h.Product, h.Canary, h.Summary, h.Version = a.Level, a.Score, a.Product, a.Canary, a.Summary(), a.Version
+		h.Trap = a.Trap
 		sort.SliceStable(h.Signals, func(i, j int) bool {
 			if h.Signals[i].Weight != h.Signals[j].Weight {
 				return h.Signals[i].Weight > h.Signals[j].Weight

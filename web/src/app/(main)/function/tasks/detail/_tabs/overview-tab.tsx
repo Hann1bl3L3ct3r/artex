@@ -1560,6 +1560,14 @@ function TaskDecoysCard({ taskId }: { taskId: string }) {
                   {ui("decoys.canary")}
                 </span>
               )}
+              {h.trap && (
+                <span
+                  className="rounded bg-red-500/15 px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400"
+                  title={ui("decoys.trapHint")}
+                >
+                  {ui("decoys.trap")}
+                </span>
+              )}
               {h.product && <span className="text-muted-foreground text-xs">{h.product}</span>}
               {h.level && (
                 <span className="text-muted-foreground text-xs tabular-nums">

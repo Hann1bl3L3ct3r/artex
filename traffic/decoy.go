@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
+
 	"github.com/Autumn-27/artex/decoy"
 )
 
@@ -26,7 +28,8 @@ CREATE TABLE IF NOT EXISTS host_lures (
 
 // DecoySink receives the decoy signals the recorder raised for a host: the
 // defaults of a honeypot product in a response, a canary token in a body, a
-// host that serves several kinds of bait. It is called once for a signal of
+// host that serves several kinds of bait, content that runs code when it is
+// used. It is called once for a signal of
 // a host, and again only when the signal's wording changes. exchangeID names
 // the exchange that raised them.
 type DecoySink func(host string, port int, exchangeID string, signals []decoy.Signal)
@@ -67,6 +70,16 @@ func observeDecoy(path string, status int, header http.Header, contentType strin
 	if seen.lure != "" {
 		seen.served = decoy.LureServed(seen.lure, status, obs.Body)
 	}
+	// A trap is read from what was served, whatever type the server gave it:
+	// a pickle and compiled bytecode are binary, and a git configuration is
+	// often sent with no type at all.
+	if status == http.StatusOK {
+		content := obs.Body
+		if !textual && seen.lure == "" {
+			content = decodedPrefix(header.Get("Content-Encoding"), body, decoy.MaxArtifactScan)
+		}
+		seen.signals = append(seen.signals, decoy.Artifact(path, content, textual)...)
+	}
 	return seen
 }
 
@@ -90,6 +103,69 @@ func textualType(contentType string) bool {
 		}
 	}
 	return false
+}
+
+// ownPickles takes the pickle signals out of what a response showed when the
+// tester has sent this host a serialized object that runs a command. That is
+// what a deserialization test sends, and a target that echoes a cookie or
+// serves an upload back returns it: the response then holds the tester's own
+// payload, which is no trap. From the first such request on, a pickle from
+// that host is not reported, since it cannot be told whose it is. The caller
+// holds the write lock.
+func (t *Traffic) ownPickles(host string, r *mproxy.Request, signals []decoy.Signal) []decoy.Signal {
+	if requestCarriesPickle(r) {
+		if t.picklesSent == nil || len(t.picklesSent) >= decoyReportedCap {
+			t.picklesSent = map[string]bool{}
+		}
+		t.picklesSent[host] = true
+	}
+	if !t.picklesSent[host] {
+		return signals
+	}
+	kept := signals[:0]
+	for _, s := range signals {
+		if !strings.HasPrefix(s.ID, "trap.pickle.") {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
+
+// requestCarriesPickle looks for such an object in the address, the headers
+// and the body of a request, as sent and with percent-encoding removed.
+func requestCarriesPickle(r *mproxy.Request) bool {
+	if r == nil {
+		return false
+	}
+	carries := func(s string) bool {
+		if len(s) < 16 {
+			return false
+		}
+		if decoy.CarriesExecPickle([]byte(s)) {
+			return true
+		}
+		if strings.Contains(s, "%") {
+			if plain, err := url.QueryUnescape(s); err == nil && decoy.CarriesExecPickle([]byte(plain)) {
+				return true
+			}
+		}
+		return false
+	}
+	if r.URL != nil && carries(r.URL.RawQuery) {
+		return true
+	}
+	for _, values := range r.Header {
+		for _, v := range values {
+			if carries(v) {
+				return true
+			}
+		}
+	}
+	body := r.Body
+	if len(body) > decoy.MaxArtifactScan {
+		body = body[:decoy.MaxArtifactScan]
+	}
+	return carries(string(body))
 }
 
 // saveLure counts a lure request inside the transaction that writes its

@@ -16,6 +16,7 @@ import (
 
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/hook"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // AuditEntry records one gated tool call.
@@ -84,6 +85,16 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
+	// A deferred tool is not called by its own name. The model calls the
+	// dispatcher and names the tool in the input, and the dispatcher runs it
+	// without raising another event. Every MCP tool is called this way, and so
+	// is every custom tool marked deferred. The rules are applied to the tool
+	// that will run and to the parameters it will get; otherwise none of those
+	// tools could ever be matched by name, and a rule on the input would have
+	// to be written against the dispatcher's wrapping.
+	if name, params, ok := deferredCall(ev); ok {
+		ev.ToolName, ev.Input = name, params
+	}
 	if !g.interceptor.IsToolEnabled(ev.ToolName) {
 		return hook.Result{}
 	}
@@ -121,6 +132,27 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		return hook.Result{}
 	}
 	return hook.Result{}
+}
+
+// deferredCall unwraps a call to the dispatcher of deferred tools into the
+// tool it names and that tool's parameters. It reads the input with the same
+// field names and the same decoder as the dispatcher, so both see one call.
+// An input the dispatcher would refuse is left as it is.
+func deferredCall(ev hook.Event) (name string, params json.RawMessage, ok bool) {
+	if ev.ToolName != actool.ExecuteExtraToolName {
+		return "", nil, false
+	}
+	var in struct {
+		ToolName string          `json:"tool_name"`
+		Params   json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(ev.Input, &in) != nil || in.ToolName == "" {
+		return "", nil, false
+	}
+	if len(in.Params) == 0 {
+		in.Params = json.RawMessage("{}")
+	}
+	return in.ToolName, in.Params, true
 }
 
 // systemBlockMessage frames an intercept block as an ARTEX platform-governance

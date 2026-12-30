@@ -160,6 +160,9 @@ type Traffic struct {
 	// already told, by host and signal. Both are guarded by wmu.
 	decoySink     DecoySink
 	decoyReported map[string]string
+	// picklesSent holds the hosts the tester sent an executing pickle to; see
+	// ownPickles. Guarded by wmu.
+	picklesSent map[string]bool
 	// reclaiming keeps a single background reclamation in flight. Concurrent ones
 	// would only contend for wmu, never finish sooner.
 	reclaiming atomic.Bool
@@ -523,6 +526,7 @@ func (t *Traffic) recordLocked(f *mproxy.Flow) (report func()) {
 	respB := t.spill(f.Response.Body, ct)
 	firewall := assess(f.Response.StatusCode, f.Response.Header, f.Response.Body)
 	bait := observeDecoy(f.Request.URL.EscapedPath(), f.Response.StatusCode, f.Response.Header, ct, f.Response.Body)
+	bait.signals = t.ownPickles(host, f.Request, bait.signals)
 
 	tx, err := t.db.Begin()
 	if err != nil {

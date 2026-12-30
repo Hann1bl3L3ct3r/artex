@@ -105,6 +105,14 @@ const SDK_WRITE = (ui: UITranslate): Tool[] => [
   sdkTool("MultiEdit", ui("screen.10212c4792cb7f")),
 ];
 
+// Tool classes are not tools: each stands for every tool of a kind, including
+// ones that do not exist yet. The keys are the server's (intercept.ClassCustomTools,
+// intercept.ClassMCPTools).
+const TOOL_CLASSES = (ui: UITranslate): Tool[] => [
+  sdkTool("@custom", ui("settings.interceptScope.custom")),
+  sdkTool("@mcp", ui("settings.interceptScope.mcp")),
+];
+
 const SDK_KEYS = new Set([
   "Bash",
   "WebFetch",
@@ -130,6 +138,7 @@ function groupTools(dbTools: Tool[], ui: UITranslate) {
   return [
     { label: ui("screen.c667b3003f6281"), tools: SDK_EXEC(ui) },
     { label: ui("screen.1fa38c61d3eb5c"), tools: SDK_WRITE(ui) },
+    { label: ui("settings.interceptScope.classes"), tools: TOOL_CLASSES(ui) },
     { label: ui("screen.6ea702ad9c2b49"), tools: sys },
     { label: ui("screen.1e976a626f6f83"), tools: custom },
   ].filter((g) => g.tools.length > 0);

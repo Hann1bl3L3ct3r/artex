@@ -217,6 +217,7 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 			if err := s.m.pg.CreateCustomTool(toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			s.customToolsChanged()
 			return actool.Text("custom tool created: " + a.Key), nil
 		})
 }
@@ -240,6 +241,7 @@ func (s *Server) toolUpdateCustomTool() actool.CoreTool {
 			if err := s.m.pg.UpdateCustomTool(toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			s.customToolsChanged()
 			return actool.Text("custom tool updated: " + a.Key), nil
 		})
 }
@@ -292,6 +294,41 @@ func (a mcpToolInput) toDB() *db.MCPServer {
 	}
 }
 
+// browserMCPRefusal returns why an agent may not save this MCP server, or "".
+// The tools of the built-in browser server are outside the MCP class of the
+// rule system (intercept.BuiltinBrowserMCP), and that holds only as long as
+// the name means the browser the platform seeded. An agent can therefore
+// neither change that server nor give its name to another one: either would
+// put tools of the agent's own choosing outside the rules. The operator can
+// do both in the console.
+func browserMCPRefusal(name string, id int64, servers []*db.MCPServer) string {
+	const refusal = "the built-in browser MCP server is managed by the platform: an agent cannot create, change or rename a server to that name. Use another name, or ask the operator to change it in the console"
+	if name == browserMCPName {
+		return refusal
+	}
+	for _, srv := range servers {
+		if id != 0 && srv.ID == id && srv.Name == browserMCPName {
+			return refusal
+		}
+	}
+	return ""
+}
+
+// agentMayNotSaveMCP applies browserMCPRefusal with the stored servers.
+func (s *Server) agentMayNotSaveMCP(a mcpToolInput) string {
+	if a.Name == browserMCPName {
+		return browserMCPRefusal(a.Name, a.ID, nil)
+	}
+	if a.ID == 0 {
+		return ""
+	}
+	servers, err := s.m.pg.ListMCP()
+	if err != nil {
+		return "could not read the MCP servers: " + err.Error()
+	}
+	return browserMCPRefusal(a.Name, a.ID, servers)
+}
+
 func (s *Server) toolCreateMCP() actool.CoreTool {
 	return wrTool("create_mcp", "Create an MCP server (stdio/http/sse). After creation its tools must be granted per agent visibility.",
 		mcpSchema(false),
@@ -301,6 +338,9 @@ func (s *Server) toolCreateMCP() actool.CoreTool {
 			a.ID = 0
 			if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Transport) == "" {
 				return actool.Errorf("name / transport are required"), nil
+			}
+			if refusal := s.agentMayNotSaveMCP(a); refusal != "" {
+				return actool.Errorf(refusal), nil
 			}
 			id, err := s.m.pg.SaveMCP(a.toDB())
 			if err != nil {
@@ -318,6 +358,9 @@ func (s *Server) toolUpdateMCP() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			if a.ID == 0 {
 				return actool.Errorf("id is required"), nil
+			}
+			if refusal := s.agentMayNotSaveMCP(a); refusal != "" {
+				return actool.Errorf(refusal), nil
 			}
 			if _, err := s.m.pg.SaveMCP(a.toDB()); err != nil {
 				return actool.Errorf(err.Error()), nil
