@@ -21,9 +21,12 @@ type scriptedVerifier struct {
 	taskID   int64
 	finding  int64
 	claim    db.FindingClaimInput
+	policy   db.TaskProofOptions
 }
 
 func (v *scriptedVerifier) Enabled() bool { return v.enabled }
+
+func (v *scriptedVerifier) Policy(int64) db.TaskProofOptions { return v.policy }
 
 func (v *scriptedVerifier) Verify(_ context.Context, id int64) ProofOutcome {
 	v.verified = append(v.verified, id)
@@ -290,5 +293,191 @@ func TestProofGuidanceReachesTheSystemPrompt(t *testing.T) {
 	}
 	if system, _ = deferredSystem("PROMPT", DeferredInfo{}); len(system) != 1 || system[0] != "PROMPT" {
 		t.Fatalf("system prompt without guidance: %q", system)
+	}
+}
+
+// decide gives the finding's queued verification the given verdict, as the
+// server's verifier would.
+func decide(t *testing.T, d *db.DB, findingID int64, verdict string, level int, reason string) {
+	t.Helper()
+	runs, err := d.ListFindingVerifications(findingID, 1)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("verification of finding %d: %v %v", findingID, runs, err)
+	}
+	if ok, err := d.StartFindingVerification(runs[0].ID); err != nil || !ok {
+		t.Fatalf("start verification: %v %v", ok, err)
+	}
+	if _, err := d.FinishFindingVerification(t.Context(), runs[0].ID, db.FindingVerificationResult{Verdict: verdict, Level: level, Reason: reason}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func findingNode(t *testing.T, d *db.DB, findingID int64) int64 {
+	t.Helper()
+	f, err := d.GetFinding(findingID)
+	if err != nil || f == nil || f.NodeID == nil {
+		t.Fatalf("finding %d: %+v %v", findingID, f, err)
+	}
+	return *f.NodeID
+}
+
+func goalState(t *testing.T, ts *ToolSet, goal int64) string {
+	t.Helper()
+	n, err := ts.ts.GetNode(goal)
+	if err != nil || n == nil {
+		t.Fatalf("goal %d: %v", goal, err)
+	}
+	return n.State
+}
+
+// The acceptance test of enforce mode: a task whose only finding is refuted
+// cannot complete a goal that requires a finding.
+func TestEnforcedTaskCannotCloseAGoalWithARefutedFinding(t *testing.T) {
+	ts, d := proofToolSet(t)
+	useVerifier(t, &scriptedVerifier{enabled: true, policy: db.TaskProofOptions{Mode: db.ProofModeEnforce},
+		outcome: ProofOutcome{State: db.ProofCandidate, Pending: true}})
+	goal, err := ts.addOneGoal(goalItem{Text: "find a template injection", VulnClass: "SSTI"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := report(t, ts, "template injection in /render", fixtureClaim)
+	node := findingNode(t, d, reported.FindingID)
+
+	// While the claim is being verified the finding is a candidate.
+	if out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": node}); !strings.Contains(out, "does not count") {
+		t.Fatalf("a candidate closed the goal: %s", out)
+	}
+
+	decide(t, d, reported.FindingID, db.ProofRefuted, 0, "marker_reflected")
+	out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": node})
+	if !strings.Contains(out, "does not count") || !strings.Contains(out, "marker_reflected") {
+		t.Fatalf("prove_goal with a refuted finding: %s", out)
+	}
+	if state := goalState(t, ts, goal); state == "met" || ts.GoalMet {
+		t.Fatalf("the goal is %s, task complete=%v", state, ts.GoalMet)
+	}
+
+	// Neither the shortcut nor a fact gets around it.
+	if out := callToolText(t, ts.goalMet(), map[string]any{"reason": "found it"}); !strings.Contains(out, "goal_met is not available") || ts.GoalMet {
+		t.Fatalf("goal_met: %s (complete=%v)", out, ts.GoalMet)
+	}
+	fact, err := ts.ts.AddNode(db.KindFact, map[string]any{"summary": "the page evaluates templates"}, 0, "confirmed", "fixture", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": fact}); !strings.Contains(out, "not a fact") {
+		t.Fatalf("a fact closed a goal that asks for a finding: %s", out)
+	}
+	if state := goalState(t, ts, goal); state == "met" || ts.GoalMet {
+		t.Fatalf("the goal is %s, task complete=%v", state, ts.GoalMet)
+	}
+
+	// The planner is told what counts.
+	overview := ts.graphOverviewData()
+	if overview["findings_total"] != 0 || overview["findings_not_counted"] != 1 || overview["proof_policy"] == nil {
+		t.Fatalf("overview: total=%v not_counted=%v", overview["findings_total"], overview["findings_not_counted"])
+	}
+	var listed []map[string]any
+	if err := json.Unmarshal([]byte(callToolText(t, ts.listFindings(), map[string]any{})), &listed); err != nil || len(listed) != 1 || listed[0]["counts"] != false {
+		t.Fatalf("list_findings: %v %v", listed, err)
+	}
+
+	// The operator's acceptance is the way through for a finding the server
+	// could not reproduce.
+	if _, err := d.SetFindingStatus(reported.FindingID, "confirmed"); err != nil {
+		t.Fatal(err)
+	}
+	if out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": node}); !strings.Contains(out, "marked met") {
+		t.Fatalf("an accepted finding did not close the goal: %s", out)
+	}
+	if goalState(t, ts, goal) != "met" || !ts.GoalMet {
+		t.Fatal("the goal is not met after the operator accepted the finding")
+	}
+}
+
+func TestEnforcedTaskCountsAProvenFinding(t *testing.T) {
+	ts, d := proofToolSet(t)
+	policy := db.TaskProofOptions{Mode: db.ProofModeEnforce}
+	v := &scriptedVerifier{enabled: true, policy: policy, outcome: ProofOutcome{State: db.ProofCandidate, Pending: true}}
+	useVerifier(t, v)
+	goal, err := ts.addOneGoal(goalItem{Text: "find a template injection", VulnClass: "SSTI"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := report(t, ts, "template injection in /render", fixtureClaim)
+	decide(t, d, reported.FindingID, db.ProofProven, 2, "marker_computed")
+	if overview := ts.graphOverviewData(); overview["findings_total"] != 1 || overview["findings_not_counted"] != 0 {
+		t.Fatalf("overview: total=%v not_counted=%v", overview["findings_total"], overview["findings_not_counted"])
+	}
+
+	// With out-of-band proof required, a replay is not enough for a critical
+	// finding in a class that can call back; SSTI can. This one is high.
+	v.policy.RequireOOB = true
+	if overview := ts.graphOverviewData(); overview["findings_total"] != 1 {
+		t.Fatalf("a high finding was held to the level of a critical one: %v", overview["findings_total"])
+	}
+	if _, err := d.SetFindingSeverity(reported.FindingID, "critical"); err != nil {
+		t.Fatal(err)
+	}
+	node := findingNode(t, d, reported.FindingID)
+	if out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": node}); !strings.Contains(out, "oast_callback") {
+		t.Fatalf("a replayed critical finding closed the goal although a callback is required: %s", out)
+	}
+	v.policy.RequireOOB = false
+	if out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": node}); !strings.Contains(out, "marked met") {
+		t.Fatalf("a proven finding did not close the goal: %s", out)
+	}
+}
+
+// Without enforcement nothing is gated: annotate mode behaves as phase 1 did.
+func TestAnnotateModeGatesNothing(t *testing.T) {
+	ts, d := proofToolSet(t)
+	useVerifier(t, &scriptedVerifier{enabled: true, policy: db.TaskProofOptions{Mode: db.ProofModeAnnotate},
+		outcome: ProofOutcome{State: db.ProofCandidate, Pending: true}})
+	goal, err := ts.addOneGoal(goalItem{Text: "find a template injection", VulnClass: "SSTI"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := report(t, ts, "template injection in /render", fixtureClaim)
+	if reported.Proof == nil || reported.Proof.Counts != nil {
+		t.Fatalf("annotate mode reported a gate: %+v", reported.Proof)
+	}
+	decide(t, d, reported.FindingID, db.ProofRefuted, 0, "marker_reflected")
+	overview := ts.graphOverviewData()
+	if overview["findings_total"] != 1 || overview["proof_policy"] != nil {
+		t.Fatalf("overview: %v %v", overview["findings_total"], overview["proof_policy"])
+	}
+	if strings.Contains(callToolText(t, ts.listFindings(), map[string]any{}), `"counts"`) {
+		t.Fatal("list_findings shows counts without enforcement")
+	}
+	if out := callToolText(t, ts.proveGoal(), map[string]any{"goal_id": goal, "evidence_id": findingNode(t, d, reported.FindingID)}); !strings.Contains(out, "marked met") {
+		t.Fatalf("annotate mode refused a goal: %s", out)
+	}
+}
+
+// The planner is woken with the verdict next to the finding, and a finding
+// reported without a claim says at once that it does not count.
+func TestEnforcedReportTellsThePlannerWhatCounts(t *testing.T) {
+	ts, _ := proofToolSet(t)
+	no := false
+	useVerifier(t, &scriptedVerifier{enabled: true, policy: db.TaskProofOptions{Mode: db.ProofModeEnforce},
+		outcome: ProofOutcome{State: db.ProofRefuted, Reason: "marker_reflected", Counts: &no}})
+	var woken []string
+	ts.notifyFinding = func(_ int64, summary string) { woken = append(woken, summary) }
+
+	refuted := report(t, ts, "refuted finding", fixtureClaim)
+	if refuted.Proof == nil || refuted.Proof.Counts == nil || *refuted.Proof.Counts || !strings.Contains(refuted.Proof.Next, "enforces proof") {
+		t.Fatalf("refuted outcome: %+v", refuted.Proof)
+	}
+	bare := report(t, ts, "finding without a claim", "")
+	if bare.Proof == nil || bare.Proof.Counts == nil || *bare.Proof.Counts {
+		t.Fatalf("a finding without a claim counts in an enforcing task: %+v", bare.Proof)
+	}
+	if len(woken) != 2 || !strings.Contains(woken[0], "refuted, marker_reflected") || !strings.Contains(woken[0], "does not count") || !strings.Contains(woken[1], "does not count") {
+		t.Fatalf("planner triggers: %q", woken)
+	}
+	text := renderTriggers(ts.ts, []TriggerEvent{{Kind: "proof", NodeID: 7, Summary: "refuted finding", Detail: "the operator set its status to confirmed"}})
+	if !strings.Contains(text, "Proof of finding #7 (refuted finding): the operator set its status to confirmed") {
+		t.Fatalf("proof trigger: %s", text)
 	}
 }

@@ -891,6 +891,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/task-archives/restore/batch", s.restoreTaskArchivesBatch)
 	mux.HandleFunc("DELETE /api/task-archives/{id}", s.queueTaskArchiveDelete)
 	mux.HandleFunc("POST /api/task-archives/delete/batch", s.deleteTaskArchivesBatch)
+	mux.HandleFunc("GET /api/tasks/{id}/proof-options", s.getTaskProofOptions)
+	mux.HandleFunc("PUT /api/tasks/{id}/proof-options", s.putTaskProofOptions)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage", s.taskCoverage)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", s.taskCoverageGraph)
 	// Asset relationships are read directly from the asset store. This action
@@ -1825,6 +1827,7 @@ type createTaskReq struct {
 	PlanHeartbeatSeconds int              `json:"plan_heartbeat_seconds"`      // planner heartbeat trigger interval (seconds); 0/omitted = default 600 (10min); floor = default = 600, lower values are raised to 600 automatically
 	SeedFirstIntent      *bool            `json:"seed_first_intent,omitempty"` // issue one seed intent at creation (content = description + goal) so a worker starts right away without waiting for the first planner round; omitted/null = off by default, following the standard plan-then-execute flow. Only an explicit true turns it on (for CTFs often solved by a single work item, this saves the planner round before the run starts).
 	ShareGlobalAssets    bool             `json:"share_global_assets"`
+	ProofMode            string           `json:"proof_mode,omitempty"`
 	CoverageEnabled      *bool            `json:"coverage_enabled,omitempty"` // asset-coverage feature; omitted/null = on by default (true). false = disable coverage computation/display/automatic scope accumulation + hide add_task_scope/list_untested_assets. Company links are unaffected.
 	Remark               string           `json:"remark,omitempty"`           // task remark (at most 2000 characters); empty = none
 	WorkerCount          int              `json:"worker_count,omitempty"`     // Worker count for this task; 0/omitted = use the global default; capped at 50
@@ -1916,6 +1919,12 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 	if req.WorkerCount > db.MaxTaskWorkerCount {
 		return nil, &taskCreateError{400, fmt.Sprintf("worker count must be at most %d", db.MaxTaskWorkerCount)}
 	}
+	// proof_mode: annotate or enforce for this task; empty takes the global
+	// setting as it stands now.
+	proofMode := strings.TrimSpace(req.ProofMode)
+	if proofMode != "" && !db.ValidTaskProofMode(proofMode) {
+		return nil, &taskCreateError{400, "proof_mode must be annotate or enforce"}
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Schedule: schedule,
 		Name:     strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
@@ -1927,6 +1936,7 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 		Remark:            remark,
 		WorkerCount:       req.WorkerCount,
 		InterceptRules:    interceptRules,
+		ProofMode:         proofMode,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
@@ -2597,6 +2607,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.markProofGates(fs)
 	now := time.Now()
 	stamp := now.Format("20060102-150405")
 	setDownload := func(contentType, filename string) {
@@ -2766,6 +2777,9 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		if !notified && from != *body.Status {
 			log.Printf("[notify] status change event not recorded finding=%d %s→%s (status was updated)", id, from, *body.Status)
 		}
+		// In a task that enforces proof the operator's decision is what lets a
+		// finding without an oracle count, or takes a proven one out.
+		s.findingStatusChanged(id, from, *body.Status)
 	}
 	if body.Severity != nil {
 		n, err := s.m.pg.SetFindingSeverity(id, *body.Severity)
@@ -2907,6 +2921,7 @@ func (s *Server) deleteFindings(w http.ResponseWriter, r *http.Request) {
 			Severity   string `json:"severity"`
 			Status     string `json:"status"`
 			VulnClass  string `json:"vulnclass"`
+			Proof      string `json:"proof"`
 			TaskID     string `json:"task_id"`
 			Query      string `json:"q"`
 			From       string `json:"from"`
@@ -2984,6 +2999,7 @@ func (s *Server) deleteFindings(w http.ResponseWriter, r *http.Request) {
 				Severity:   normFilter(req.Filters.Severity),
 				Status:     normFilter(req.Filters.Status),
 				VulnClass:  normFilter(req.Filters.VulnClass),
+				Proof:      normFilter(req.Filters.Proof),
 				TaskID:     normFilter(req.Filters.TaskID),
 				Query:      req.Filters.Query,
 				From:       strings.TrimSpace(req.Filters.From),
@@ -4102,7 +4118,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		CredentialAgent     *bool `json:"credential_agent_enabled"`
 		CredentialTraffic   *bool `json:"credential_traffic_binding"`
 		LLMRecord           *bool `json:"llm_record"` // LLM recording switch (off by default); takes effect immediately, no agent rebuild needed
-		// Finding verification: "off" or "annotate" (see findingProofMode).
+		// Finding verification: "off", "annotate" or "enforce" (see findingProofMode).
 		FindingProofMode *string `json:"finding_proof_mode"`
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
@@ -4316,13 +4332,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FindingProofMode != nil {
 		mode := strings.TrimSpace(*req.FindingProofMode)
-		if mode != findingProofOff && mode != findingProofAnnotate {
-			writeErr(w, 400, "finding_proof_mode must be off or annotate")
+		if mode != findingProofOff && mode != findingProofAnnotate && mode != findingProofEnforce {
+			writeErr(w, 400, "finding_proof_mode must be off, annotate or enforce")
 			return
 		}
 		if err := s.m.pg.SetSetting(settingFindingProofMode, mode); err != nil {
 			writeErr(w, 500, err.Error())
 			return
+		}
+		if mode == findingProofOff {
+			// Nothing is verified from here on, so nothing may wait for a verdict.
+			s.releaseAllProofHolds()
 		}
 	}
 	if req.BrowserScreenshot != nil {
@@ -4841,9 +4861,12 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	if counts == nil {
 		counts = map[string]int{}
 	}
+	// In a task that enforces proof only the findings that stand are listed
+	// as confirmed; the rest follow as candidates, the refuted in an appendix.
+	findings, unverified, refuted := s.splitFindingsByProof(t, findings)
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
-		AssetCounts: counts, Findings: findings,
+		AssetCounts: counts, Findings: findings, Unverified: unverified, Refuted: refuted,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

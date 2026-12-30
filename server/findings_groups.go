@@ -32,6 +32,7 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 		Severity:  normFilter(q.Get("severity")),
 		Status:    normFilter(q.Get("status")),
 		VulnClass: normFilter(q.Get("vulnclass")),
+		Proof:     normFilter(q.Get("proof")),
 		// task_id (separate from the task parameter, which switches to the "by task node" branch): filters the global table by task.
 		TaskID:        normFilter(q.Get("task_id")),
 		Query:         q.Get("q"),

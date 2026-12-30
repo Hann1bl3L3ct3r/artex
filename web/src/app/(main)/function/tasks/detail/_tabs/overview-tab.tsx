@@ -18,6 +18,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ import type {
   TaskConstraint,
   TaskGoal,
   TaskNode,
+  TaskProofOptions,
   TaskScopeRow,
 } from "@/lib/types";
 
@@ -705,6 +707,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+      <TaskProofOptionsCard taskId={taskId} />
       <TaskInterceptRulesCard taskId={taskId} />
       {coverage && coverage.enabled && coverage.scope_rows > 0 && (
         <Card>
@@ -1097,6 +1100,112 @@ const TASK_RULE_KIND_OPTIONS = (
 
 const TASK_RULE_KIND_LABEL = (ui: UITranslate): Record<AssetInterceptKind, string> =>
   Object.fromEntries(TASK_RULE_KIND_OPTIONS(ui).map((o) => [o.value, o.label])) as Record<AssetInterceptKind, string>;
+
+// TaskProofOptionsCard shows and edits the proof policy of the task: whether an unproven
+// finding counts, whether a critical one needs a callback, and whether DELETE may be replayed.
+function TaskProofOptionsCard({ taskId }: { taskId: string }) {
+  const { ui } = useUITranslation();
+  const [options, setOptions] = React.useState<TaskProofOptions | null>(null);
+  const [error, setError] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    api
+      .taskProofOptions(taskId)
+      .then((next) => {
+        if (cancelled) return;
+        setOptions(next);
+        setError("");
+      })
+      .catch((e) => {
+        if (!cancelled) setError(ui("taskProof.loadFailed", { message: (e as Error).message }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, ui]);
+
+  const save = async (change: Partial<Omit<TaskProofOptions, "global_mode">>) => {
+    if (!options || saving) return;
+    const previous = options;
+    setOptions({ ...options, ...change });
+    setSaving(true);
+    try {
+      setOptions(await api.setTaskProofOptions(taskId, change));
+      setError("");
+      toast.success(ui("taskProof.saved"));
+    } catch (e) {
+      setOptions(previous);
+      toast.error(ui("taskProof.saveFailed", { message: (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const off = options?.global_mode === "off";
+  const enforcing = options?.mode === "enforce";
+  const rows = [
+    {
+      id: "task-proof-enforce",
+      label: ui("taskProof.enforce"),
+      help: ui("taskProof.enforceHelp"),
+      checked: enforcing,
+      disabled: false,
+      change: (v: boolean) => void save({ mode: v ? "enforce" : "annotate" }),
+    },
+    {
+      id: "task-proof-oob",
+      label: ui("taskProof.requireOob"),
+      help: ui("taskProof.requireOobHelp"),
+      checked: options?.require_oob ?? false,
+      disabled: !enforcing,
+      change: (v: boolean) => void save({ require_oob: v }),
+    },
+    {
+      id: "task-proof-delete",
+      label: ui("taskProof.replayDelete"),
+      help: ui("taskProof.replayDeleteHelp"),
+      checked: options?.replay_delete ?? false,
+      disabled: false,
+      change: (v: boolean) => void save({ replay_delete: v }),
+    },
+  ];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldCheckIcon className="size-4 text-emerald-500" /> {ui("taskProof.title")}
+        </CardTitle>
+        <CardDescription>{ui("taskProof.description")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {error ? <p className="text-destructive text-sm">{error}</p> : null}
+        {off ? <p className="text-muted-foreground text-sm">{ui("taskProof.globalOff")}</p> : null}
+        {rows.map((row) => (
+          <div key={row.id} className="flex items-start justify-between gap-4">
+            <div className="flex flex-col gap-0.5">
+              <label htmlFor={row.id} className="font-medium text-sm">
+                {row.label}
+              </label>
+              <p id={`${row.id}-help`} className="text-muted-foreground text-xs">
+                {row.help}
+              </p>
+            </div>
+            <Switch
+              id={row.id}
+              aria-describedby={`${row.id}-help`}
+              checked={row.checked}
+              disabled={!options || saving || off || row.disabled}
+              onCheckedChange={row.change}
+            />
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
 
 // TaskInterceptRulesCard manages "task-level asset block / allow rules" in the task overview:
 // list + add + inline edit + delete + enable switch. Rules apply only to this task and are not

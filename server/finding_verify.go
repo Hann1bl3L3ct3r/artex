@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,13 +40,15 @@ import (
 // capture is on, and is paced per task.
 
 const (
-	settingFindingProofMode = "finding_proof_mode"
+	settingFindingProofMode = db.SettingFindingProofMode
 
-	// Modes. "annotate" verifies and shows the result without gating anything.
-	// An enforcing mode, in which unproven findings stop counting towards goals
-	// and reports, is not built yet.
-	findingProofOff      = "off"
-	findingProofAnnotate = "annotate"
+	// Modes of the global setting. "off" verifies nothing. "annotate" verifies
+	// and shows the result without gating anything. "enforce" is annotate plus
+	// the gates of db.ProofEstablished, and applies to tasks created while it
+	// is set: every task keeps its own copy of the mode (db.TaskProofOptions).
+	findingProofOff      = db.ProofModeOff
+	findingProofAnnotate = db.ProofModeAnnotate
+	findingProofEnforce  = db.ProofModeEnforce
 
 	// verifyInlineWait bounds how long a tool call waits for its verdict. A run
 	// that takes longer finishes in the background.
@@ -60,22 +63,15 @@ const (
 	verifyBodyCap = 2 << 20
 	// verifyCallbackTTL is how long a callback token minted for a trial lives.
 	verifyCallbackTTL = 10 * time.Minute
+	// verifyDialTimeout bounds opening one connection for auth_check.
+	verifyDialTimeout = 10 * time.Second
 
 	reasonTaskNotRunning = "task_not_running"
 	reasonClaimMissing   = "claim_missing"
 )
 
-// findingProofMode reads the operator's setting. Anything that is not an
-// explicit "off" is annotate, the default.
-func findingProofMode(pg *db.DB) string {
-	if pg == nil {
-		return findingProofOff
-	}
-	if v, ok, err := pg.GetSetting(settingFindingProofMode); err == nil && ok && strings.TrimSpace(v) == findingProofOff {
-		return findingProofOff
-	}
-	return findingProofAnnotate
-}
+// findingProofMode reads the operator's global setting.
+func findingProofMode(pg *db.DB) string { return pg.GlobalProofMode() }
 
 // findingVerifier runs verification jobs. It implements agent.FindingVerifier.
 type findingVerifier struct {
@@ -83,6 +79,11 @@ type findingVerifier struct {
 
 	mu   sync.Mutex
 	next map[int64]time.Time // per task: when its next verifier request may leave
+
+	// inline holds the jobs a tool call is still waiting for. A verdict that
+	// arrives while its caller waits is handed over in the tool result; one
+	// that arrives later is announced to the planner instead.
+	inline sync.Map
 }
 
 func (s *Server) findingProofs() *findingVerifier {
@@ -95,9 +96,36 @@ func (v *findingVerifier) Enabled() bool {
 	return v.s.m != nil && findingProofMode(v.s.m.pg) != findingProofOff
 }
 
+// Policy implements agent.FindingVerifier.
+func (v *findingVerifier) Policy(taskID int64) db.TaskProofOptions { return v.policy(taskID) }
+
+// policy returns the proof policy of a task. With verification switched off
+// globally no task enforces anything.
+func (v *findingVerifier) policy(taskID int64) db.TaskProofOptions {
+	annotate := db.TaskProofOptions{Mode: db.ProofModeAnnotate}
+	if v.s.m == nil || v.s.m.pg == nil || taskID <= 0 || findingProofMode(v.s.m.pg) == findingProofOff {
+		return annotate
+	}
+	opts, err := v.s.m.pg.TaskProofOptions(taskID)
+	if err != nil {
+		log.Printf("[verify] read the proof policy of task %d: %v", taskID, err)
+		return annotate
+	}
+	return opts
+}
+
+// findingEstablished applies a task's policy to one finding.
+func findingEstablished(opts db.TaskProofOptions, f *db.DBFinding) bool {
+	if !opts.Enforce() {
+		return true
+	}
+	return db.ProofEstablished(f.ProofState, f.ProofLevel, opts.RequiredLevel(f.Severity, verify.CallbackCapable(f.ProofClass)), f.Status)
+}
+
 // Verify implements agent.FindingVerifier. The run belongs to the server, not
 // to the caller: a worker that is cancelled while it waits does not cancel it.
 func (v *findingVerifier) Verify(ctx context.Context, verificationID int64) agent.ProofOutcome {
+	v.inline.Store(verificationID, struct{}{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -110,6 +138,10 @@ func (v *findingVerifier) Verify(ctx context.Context, verificationID int64) agen
 	case <-timer.C:
 	case <-ctx.Done():
 	}
+	// A run that has finished took the mark with it. If it is still there the
+	// run goes on in the background, finds the mark gone and announces its
+	// verdict itself.
+	v.inline.Delete(verificationID)
 	return v.outcome(verificationID)
 }
 
@@ -162,7 +194,36 @@ func (v *findingVerifier) outcome(verificationID int64) agent.ProofOutcome {
 	default:
 		out.State, out.Pending = db.ProofCandidate, true
 	}
+	if job.Origin != db.ProofOriginRetest {
+		if f, ferr := v.s.m.pg.GetFinding(job.FindingID); ferr == nil && f != nil && f.TaskID != nil {
+			if opts := v.policy(*f.TaskID); opts.Enforce() {
+				counts := findingEstablished(opts, f)
+				out.Counts = &counts
+			}
+		}
+	}
 	return out
+}
+
+// RunRetest runs the finding's current claim for a retest and waits for the
+// verdict. override, when set, is the claim with the recorded requests the
+// retest captured. The verdict belongs to the retest: the finding keeps the
+// proof state it has.
+func (v *findingVerifier) RunRetest(ctx context.Context, findingID, retestID int64, override json.RawMessage) (agent.ProofOutcome, error) {
+	verificationID, err := v.s.m.pg.QueueRetestVerification(ctx, findingID, retestID, override)
+	if err != nil {
+		return agent.ProofOutcome{}, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		v.run(verificationID, false)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	return v.outcome(verificationID), nil
 }
 
 // drain runs the jobs left pending by an earlier process. Called once at start.
@@ -201,6 +262,19 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 			log.Printf("[verify] close verification %d: %v", verificationID, ferr)
 		}
 	}
+	// Runs last, after the job is closed whichever way it ended: whoever
+	// waited for this verdict (a held report, a held notification, the
+	// planner) is told. A retest run changes nothing they wait for.
+	var closing struct {
+		findingID int64
+		origin    string
+	}
+	defer func() {
+		_, inline := v.inline.LoadAndDelete(verificationID)
+		if closing.findingID > 0 && closing.origin != db.ProofOriginRetest && v.s.ctx.Err() == nil {
+			v.afterVerdict(closing.findingID, closing.origin, inline)
+		}
+	}()
 	defer func() {
 		if p := recover(); p != nil {
 			log.Printf("[verify] verification %d panicked: %v", verificationID, p)
@@ -213,6 +287,7 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 		fail(verify.ReasonVerifierError, "the verification record could not be read: "+err.Error())
 		return
 	}
+	closing.findingID, closing.origin = job.FindingID, job.Origin
 	if claim == nil {
 		fail(reasonClaimMissing, "the claim of this verification no longer exists")
 		return
@@ -226,7 +301,10 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 	if f.TaskID != nil {
 		taskID = *f.TaskID
 	}
-	if recovered && job.Origin != db.ProofOriginManual && !v.taskMayRun(taskID) {
+	// A run an operator asked for (a re-run, a retest) is that person's
+	// deliberate act and goes out whatever state the task is in.
+	operatorRun := job.Origin == db.ProofOriginManual || job.Origin == db.ProofOriginRetest
+	if recovered && !operatorRun && !v.taskMayRun(taskID) {
 		fail(reasonTaskNotRunning, "the task was paused or finished when this verification was due, so no request was sent; an operator can run it from the finding page")
 		return
 	}
@@ -237,7 +315,7 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 	// a finished task) is somebody's deliberate act and is not watched.
 	var halted atomic.Bool
 	var live func() bool
-	if job.Origin != db.ProofOriginManual && v.taskMayRun(taskID) {
+	if !operatorRun && v.taskMayRun(taskID) {
 		live = func() bool {
 			if v.taskMayRun(taskID) {
 				return true
@@ -247,8 +325,14 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 		}
 	}
 
+	// A retest names the requests it captured itself; every other run uses the
+	// claim as stored.
+	spec := claim.Spec
+	if len(job.Spec) > 0 {
+		spec = job.Spec
+	}
 	ctx, cancel := context.WithTimeout(v.s.ctx, verifyHardTimeout)
-	res := v.execute(ctx, taskID, claim, live)
+	res := v.execute(ctx, taskID, spec, live)
 	cancel()
 	if v.s.ctx.Err() != nil {
 		// Shutting down: the job stays "running" and is queued again at the
@@ -264,7 +348,9 @@ func (v *findingVerifier) run(verificationID int64, recovered bool) {
 
 	storeCtx, cancelStore := context.WithTimeout(v.s.ctx, verifyStoreTimeout)
 	defer cancelStore()
-	if res.Verdict == verify.Proven {
+	// The exchanges of a retest are the retest's own record; they are not
+	// added to what the finding was reported with.
+	if res.Verdict == verify.Proven && job.Origin != db.ProofOriginRetest {
 		v.bindProof(storeCtx, job.FindingID, verificationID, claim.Oracle, res)
 	}
 	trials, _ := json.Marshal(res.Trials)
@@ -287,10 +373,10 @@ func (v *findingVerifier) taskMayRun(taskID int64) bool {
 	return !isTerminalStatus(state.Status) && !state.Paused && !v.s.engine.IsPaused(t.ID)
 }
 
-// execute parses the stored claim and runs its oracle. live, when set, is
-// asked before every request whether the task may still send.
-func (v *findingVerifier) execute(ctx context.Context, taskID int64, claim *db.FindingClaim, live func() bool) verify.Result {
-	parsed, err := verify.ParseClaim(claim.Spec)
+// execute parses a claim and runs its oracle. live, when set, is asked before
+// every request whether the task may still send.
+func (v *findingVerifier) execute(ctx context.Context, taskID int64, spec json.RawMessage, live func() bool) verify.Result {
+	parsed, err := verify.ParseClaim(spec)
 	if err != nil {
 		var ce *verify.ClaimError
 		if errors.As(err, &ce) {
@@ -310,7 +396,23 @@ func (v *findingVerifier) execute(ctx context.Context, taskID int64, claim *db.F
 			inner: &verify.HTTPSender{Transport: transport, MaxBody: verifyBodyCap},
 			wait:  func(ctx context.Context) error { return v.pace(ctx, taskID) },
 		},
-		Gate: v.gate(taskID, live),
+		Gate:        v.gate(taskID, live),
+		AllowDelete: v.policy(taskID).ReplayDelete,
+	}
+	switch parsed.Oracle {
+	case verify.OracleBrowserExec:
+		deps.Browser = &headlessBrowser{upstream: v.s.verifierProxy(), live: live, scope: v.loadScope(taskID).check(live, false)}
+	case verify.OracleAuthCheck:
+		deps.GateAddr = v.gateAddr(taskID, live)
+		deps.Dial = func(ctx context.Context, address string) (net.Conn, error) {
+			// A login is paced like any other request of the verifier.
+			if err := v.pace(ctx, taskID); err != nil {
+				return nil, err
+			}
+			dialCtx, cancel := context.WithTimeout(ctx, verifyDialTimeout)
+			defer cancel()
+			return dialThrough(dialCtx, v.s.verifierProxy(), address)
+		}
 	}
 	if listener := v.s.m.oast; listener != nil {
 		deps.OAST = &oastCallbacks{listener: listener, store: v.s.m.traffic, taskID: taskID}
@@ -344,10 +446,35 @@ func (v *findingVerifier) pace(ctx context.Context, taskID int64) error {
 	}
 }
 
-// gate returns the check applied to every request of one verification: the
-// task may still send (live, when set), and the request is in scope. The scope
-// rules are read once; if they cannot be read, nothing is sent.
-func (v *findingVerifier) gate(taskID int64, live func() bool) func(context.Context, *verify.Request) error {
+// verifierProxy is the proxy the verifier's own connections leave through,
+// the same choice the Repeater makes: the recording proxy while capture is on,
+// otherwise the operator's global proxy, otherwise none.
+func (s *Server) verifierProxy() *url.URL {
+	raw := ""
+	if s.m.TrafficEnabled() {
+		raw = strings.TrimSpace(s.m.ProxyAddr())
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(s.m.GlobalProxy())
+	}
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	return u
+}
+
+// scopeRules are the rules one verification is held to: the global block
+// rules and the task's block and allow rules, read once.
+type scopeRules struct {
+	block, allow []db.AssetInterceptRule
+	err          error
+}
+
+func (v *findingVerifier) loadScope(taskID int64) scopeRules {
 	block, err := v.s.m.pg.ListAssetInterceptRules()
 	var allow []db.AssetInterceptRule
 	if err == nil && taskID > 0 && v.s.m.assets != nil {
@@ -355,33 +482,94 @@ func (v *findingVerifier) gate(taskID int64, live func() bool) func(context.Cont
 		taskBlock, allow, err = v.s.m.assets.TaskInterceptRulesSplit(taskID)
 		block = append(block, taskBlock...)
 	}
-	if err != nil {
-		rulesErr := fmt.Errorf("the scope rules could not be read: %w", err)
-		return func(context.Context, *verify.Request) error { return rulesErr }
+	return scopeRules{block: block, allow: allow, err: err}
+}
+
+// scopeCheck returns the scope decision for one host of a task: the
+// local-address guard of the Repeater, the global block rules and the task's
+// block and allow rules. If the rules cannot be read, nothing is in scope.
+// target is what the rules see as the URL.
+func (v *findingVerifier) scopeCheck(taskID int64, live func() bool) func(host, target string) error {
+	return v.loadScope(taskID).check(live, true)
+}
+
+// check builds the decision. withAllow is false for what a page under
+// verification loads from its own host: the block rules hold there as well,
+// while the allow list names what may be tested, and a page's own scripts and
+// images are not tests.
+func (sr scopeRules) check(live func() bool, withAllow bool) func(host, target string) error {
+	if sr.err != nil {
+		rulesErr := fmt.Errorf("the scope rules could not be read: %w", sr.err)
+		return func(string, string) error { return rulesErr }
 	}
-	return func(_ context.Context, r *verify.Request) error {
+	block, allow := sr.block, sr.allow
+	if !withAllow {
+		allow = nil
+	}
+	return func(host, target string) error {
 		if live != nil && !live() {
 			return errors.New("the task was paused or stopped")
 		}
-		u, perr := url.Parse(r.Scheme + "://" + r.Authority)
-		if perr != nil || u.Hostname() == "" {
-			return errors.New("the recorded request has no usable host")
+		if host == "" {
+			return errors.New("the target has no usable host")
 		}
-		if cerr := repeaterCheckURL(u); cerr != nil {
+		if cerr := repeaterCheckURL(&url.URL{Host: net.JoinHostPort(host, "0")}); cerr != nil {
 			return cerr
 		}
-		host := u.Hostname()
 		var domains, ips []string
 		if net.ParseIP(host) != nil {
 			ips = []string{host}
 		} else {
 			domains = []string{host}
 		}
-		if d := db.EvaluateAssetGate(block, allow, domains, ips, []string{r.URL()}); !d.Allowed {
+		if d := db.EvaluateAssetGate(block, allow, domains, ips, []string{target}); !d.Allowed {
 			return fmt.Errorf("%s: %s", host, d.Reason)
 		}
 		return nil
 	}
+}
+
+// gate returns the check applied to every HTTP request of one verification:
+// the task may still send (live, when set), and the request is in scope.
+func (v *findingVerifier) gate(taskID int64, live func() bool) func(context.Context, *verify.Request) error {
+	check := v.scopeCheck(taskID, live)
+	return func(_ context.Context, r *verify.Request) error {
+		u, perr := url.Parse(r.Scheme + "://" + r.Authority)
+		if perr != nil || u.Hostname() == "" {
+			return errors.New("the recorded request has no usable host")
+		}
+		return check(u.Hostname(), r.URL())
+	}
+}
+
+// gateAddr is gate for the TCP services auth_check logs in to.
+func (v *findingVerifier) gateAddr(taskID int64, live func() bool) func(context.Context, string, int) error {
+	check := v.scopeCheck(taskID, live)
+	return func(_ context.Context, host string, port int) error {
+		return check(host, "tcp://"+net.JoinHostPort(host, strconv.Itoa(port)))
+	}
+}
+
+// afterVerdict tells whoever waited for a finding's verdict that it is in. In
+// a task that enforces proof the report writer and the notification of the
+// finding were held back, and the planner counts only established findings,
+// so each of them hears about it here. inline says a tool call was still
+// waiting and carries the verdict back itself.
+func (v *findingVerifier) afterVerdict(findingID int64, origin string, inline bool) {
+	f, err := v.s.m.pg.GetFinding(findingID)
+	if err != nil || f == nil || f.TaskID == nil {
+		return
+	}
+	opts := v.policy(*f.TaskID)
+	if !opts.Enforce() {
+		return
+	}
+	v.s.releaseFindingHolds(f)
+	// report_finding hands its inline verdict to the planner with the finding.
+	if inline && origin == db.ProofOriginReport {
+		return
+	}
+	v.s.notifyProof(f, findingEstablished(opts, f), "")
 }
 
 // bindProof stores the exchanges of a proven run as evidence of the finding.

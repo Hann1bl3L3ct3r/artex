@@ -33,15 +33,82 @@ func findingTitle(f *db.DBFinding) string {
 	return nz(f.Name, nz(f.VulnClass, "Uncategorized"))
 }
 
+// The proof notices below are written by this code and never by an agent: a
+// report must not present a finding the platform could not reproduce as if it
+// had been.
+const (
+	notVerifiedNotice = "> **Not verified.** The platform did not reproduce this finding itself and no operator has accepted it. Treat it as a candidate until one of the two has happened."
+	refutedNotice     = "> **Refuted.** The platform replayed the claim made for this finding and it did not hold. It is kept for review and is not a confirmed finding."
+)
+
+// proofLine describes what the platform's verifier decided about a finding,
+// or returns "" when there is nothing to say (a finding without a claim in a
+// task that gates nothing).
+func proofLine(f *db.DBFinding) string {
+	state := f.ProofState
+	if state == "" {
+		state = db.ProofAsserted
+	}
+	if state == db.ProofAsserted && f.ProofGate == "" {
+		return ""
+	}
+	text := state
+	switch state {
+	case db.ProofProven:
+		text = fmt.Sprintf("proven by the platform (level %d)", f.ProofLevel)
+	case db.ProofRefuted:
+		text = "refuted by the platform"
+	case db.ProofUnverifiable:
+		text = "not decided by the platform"
+	case db.ProofCandidate:
+		text = "verification pending"
+	case db.ProofAsserted:
+		text = "reported without a claim; not checked by the platform"
+	}
+	if f.ProofReason != "" {
+		text += " (" + f.ProofReason + ")"
+	}
+	if f.ProofGate == db.ProofGateEstablished && state != db.ProofProven {
+		text += "; accepted by the operator"
+	}
+	return text
+}
+
+// proofNotice is the notice for a finding that does not stand in a task that
+// enforces proof, "" for every other finding.
+func proofNotice(f *db.DBFinding) string {
+	switch f.ProofGate {
+	case db.ProofGateUnverified:
+		return notVerifiedNotice
+	case db.ProofGateRefuted:
+		return refutedNotice
+	}
+	return ""
+}
+
 // FindingsMarkdown combines a batch of findings into one summary report (summary +
 // grouped by severity, each entry with class/status/task/evidence/detailed report).
+// Findings a proof-enforcing task refuted are not counted and not listed with
+// the others; they follow in an appendix.
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
-	items := append([]*db.DBFinding(nil), fs...)
-	sortFindingsForExport(items)
+	all := append([]*db.DBFinding(nil), fs...)
+	sortFindingsForExport(all)
+	items := make([]*db.DBFinding, 0, len(all))
+	var refuted []*db.DBFinding
+	for _, f := range all {
+		if f.ProofGate == db.ProofGateRefuted {
+			refuted = append(refuted, f)
+			continue
+		}
+		items = append(items, f)
+	}
 
 	var b strings.Builder
 	b.WriteString("# Findings Summary Report\n\n")
 	fmt.Fprintf(&b, "- **Generated at**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
+	if len(refuted) > 0 {
+		fmt.Fprintf(&b, "- **Refuted candidates (appendix, not counted)**: %d\n", len(refuted))
+	}
 	fmt.Fprintf(&b, "- **Total findings**: %d\n\n", len(items))
 
 	// Summary: counts per severity.
@@ -63,6 +130,7 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 
 	if len(items) == 0 {
 		b.WriteString("_No matching findings._\n")
+		writeRefutedAppendix(&b, refuted)
 		return b.String()
 	}
 
@@ -73,10 +141,16 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 			fmt.Fprintf(&b, "- **Class**: %s\n", f.VulnClass)
 		}
 		fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
+		if proof := proofLine(f); proof != "" {
+			fmt.Fprintf(&b, "- **Proof**: %s\n", proof)
+		}
 		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 			fmt.Fprintf(&b, "- **Task**: %s\n", desc)
 		}
 		fmt.Fprintf(&b, "- **Found at**: %s\n\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
+		if notice := proofNotice(f); notice != "" {
+			fmt.Fprintf(&b, "%s\n\n", notice)
+		}
 		if s := strings.TrimSpace(f.Summary); s != "" {
 			fmt.Fprintf(&b, "%s\n\n", s)
 		}
@@ -94,7 +168,31 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		b.WriteString(findingTrafficMarkdown(f, false))
 		b.WriteString("---\n\n")
 	}
+	writeRefutedAppendix(&b, refuted)
 	return b.String()
+}
+
+// writeRefutedAppendix lists the candidates a proof-enforcing task refuted:
+// what was claimed and why it did not hold, without the evidence and report
+// text that would make them read like findings.
+func writeRefutedAppendix(b *strings.Builder, refuted []*db.DBFinding) {
+	if len(refuted) == 0 {
+		return
+	}
+	b.WriteString("## Appendix: Refuted Candidates\n\n")
+	b.WriteString("These were reported in a task that enforces proof. The platform replayed the claim made for each and it did not hold. They are not counted above and are listed so a reviewer can see what was tried.\n\n")
+	for i, f := range refuted {
+		fmt.Fprintf(b, "%d. **%s**", i+1, findingTitle(f))
+		if f.VulnClass != "" {
+			fmt.Fprintf(b, " (%s)", f.VulnClass)
+		}
+		fmt.Fprintf(b, ": %s", proofLine(f))
+		if s := strings.TrimSpace(f.Summary); s != "" {
+			fmt.Fprintf(b, "\n   %s", strings.ReplaceAll(s, "\n", " "))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 }
 
 // SingleFindingMarkdown renders a single finding as a standalone Markdown document (used for "one finding per file" packaging).
@@ -106,11 +204,17 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	}
 	fmt.Fprintf(&b, "- **Severity**: %s\n", nz(f.Severity, "info"))
 	fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
+	if proof := proofLine(f); proof != "" {
+		fmt.Fprintf(&b, "- **Proof**: %s\n", proof)
+	}
 	if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 		fmt.Fprintf(&b, "- **Task**: %s\n", desc)
 	}
 	fmt.Fprintf(&b, "- **Found at**: %s\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", generatedAt.Format("2006-01-02 15:04:05"))
+	if notice := proofNotice(f); notice != "" {
+		fmt.Fprintf(&b, "%s\n\n", notice)
+	}
 	if s := strings.TrimSpace(f.Summary); s != "" {
 		fmt.Fprintf(&b, "## Overview\n\n%s\n\n", s)
 	}
@@ -164,7 +268,9 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "Name", "Class", "Severity", "Status", "Task", "Found at", "Summary", "Notes", "Traffic evidence count", "Traffic evidence IDs"})
+	// Proof gate: empty when the finding's task gates nothing on proof;
+	// otherwise established, unverified or refuted.
+	_ = w.Write([]string{"ID", "Name", "Class", "Severity", "Status", "Task", "Found at", "Summary", "Notes", "Traffic evidence count", "Traffic evidence IDs", "Proof state", "Proof level", "Proof gate"})
 	for _, f := range items {
 		id := fmt.Sprintf("%d", f.ID)
 		if f.ExportCaseID > 0 {
@@ -181,6 +287,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 			csvSafeCell(strings.TrimSpace(f.Summary)),
 			csvSafeCell(strings.TrimSpace(f.Remark)),
 			fmt.Sprint(len(f.TrafficBindings)), findingTrafficIDs(f),
+			csvSafeCell(nz(f.ProofState, db.ProofAsserted)), fmt.Sprint(f.ProofLevel), csvSafeCell(f.ProofGate),
 		})
 	}
 	w.Flush()

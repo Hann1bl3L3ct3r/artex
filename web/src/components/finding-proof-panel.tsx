@@ -244,6 +244,16 @@ export function FindingProofPanel({
           <>
             <p className="text-sm">{ui(`findingProof.help.${state}`)}</p>
             {proof.mode === "off" ? <p className="text-muted-foreground text-xs">{ui("findingProof.off")}</p> : null}
+            {proof.enforced && proof.gate ? (
+              <p className="text-xs">
+                <Badge variant={proof.gate === "established" ? "default" : "outline"} className="mr-2">
+                  {ui(`findingProof.gate.${proof.gate}`)}
+                </Badge>
+                <span className="text-muted-foreground">
+                  {ui(`findingProof.gateHelp.${proof.gate}`, { level: proof.required_level ?? 2 })}
+                </span>
+              </p>
+            ) : null}
             {proof.claim ? (
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                 <dt className="text-muted-foreground">{ui("findingProof.claimClass")}</dt>

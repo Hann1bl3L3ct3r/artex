@@ -53,6 +53,7 @@ import type {
   FindingAssetNode,
   FindingCaseListRow,
   FindingGroup,
+  FindingProofState,
   FindingStats,
   FindingStatus,
   Severity,
@@ -137,6 +138,8 @@ const EMPTY_STATS: FindingStats = {
   tasks: [],
 };
 
+const FINDING_PROOF_STATES: FindingProofState[] = ["asserted", "candidate", "proven", "refuted", "unverifiable"];
+
 export default function FindingsPage() {
   const { ui, liveUI } = useUITranslation();
 
@@ -145,6 +148,7 @@ export default function FindingsPage() {
   const [severity, setSeverity] = React.useState<"all" | Severity>("all");
   const [status, setStatus] = React.useState<"all" | FindingStatus>("all");
   const [vulnclass, setVulnclass] = React.useState<string>("all");
+  const [proof, setProof] = React.useState<"all" | FindingProofState>("all");
   const [task, setTask] = React.useState<string>("all");
   const [sort, setSort] = React.useState<"severity" | "time">("severity");
   const [search, setSearch] = React.useState("");
@@ -179,6 +183,7 @@ export default function FindingsPage() {
     severity,
     status,
     vulnclass,
+    proof,
     task,
     sort,
     query,
@@ -223,6 +228,7 @@ export default function FindingsPage() {
           severity?: unknown;
           status?: unknown;
           vulnclass?: unknown;
+          proof?: unknown;
           task?: unknown;
           sort?: unknown;
         };
@@ -234,6 +240,9 @@ export default function FindingsPage() {
           setStatus(parsed.status as "all" | FindingStatus);
         }
         if (typeof parsed.vulnclass === "string" && parsed.vulnclass) setVulnclass(parsed.vulnclass);
+        if (parsed.proof === "all" || FINDING_PROOF_STATES.includes(parsed.proof as FindingProofState)) {
+          setProof(parsed.proof as "all" | FindingProofState);
+        }
         if (typeof parsed.task === "string" && parsed.task) setTask(parsed.task);
         if (parsed.sort === "severity" || parsed.sort === "time") setSort(parsed.sort);
       } catch {
@@ -247,9 +256,9 @@ export default function FindingsPage() {
     if (!preferencesHydrated) return;
     setLocalStorageValue(
       FINDING_LIST_PREFERENCE_KEY,
-      JSON.stringify({ view, severity, status, vulnclass, task, sort }),
+      JSON.stringify({ view, severity, status, vulnclass, proof, task, sort }),
     );
-  }, [preferencesHydrated, severity, sort, status, task, view, vulnclass]);
+  }, [preferencesHydrated, proof, severity, sort, status, task, view, vulnclass]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 300);
@@ -323,6 +332,7 @@ export default function FindingsPage() {
     severity !== "all" ||
     status !== "all" ||
     vulnclass !== "all" ||
+    proof !== "all" ||
     task !== "all" ||
     query !== "" ||
     Boolean(dateRange.from) ||
@@ -346,6 +356,7 @@ export default function FindingsPage() {
           severity,
           status,
           vulnclass,
+          proof,
           task,
           query,
           sort,
@@ -394,6 +405,7 @@ export default function FindingsPage() {
           severity,
           status,
           vulnclass,
+          proof,
           task,
           query,
           sort,
@@ -424,6 +436,7 @@ export default function FindingsPage() {
     severity,
     status,
     vulnclass,
+    proof,
     task,
     query,
     sort,
@@ -437,7 +450,16 @@ export default function FindingsPage() {
     const request = ++assetTreeRequest.current;
     setAssetTree((current) => ({ ...current, loading: true }));
     try {
-      const result = await api.findingAssetTree({ severity, status, vulnclass, task, query, sort, ...dateRange });
+      const result = await api.findingAssetTree({
+        severity,
+        status,
+        vulnclass,
+        proof,
+        task,
+        query,
+        sort,
+        ...dateRange,
+      });
       if (request !== assetTreeRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       setAssetTree({
         nodes: result.nodes ?? [],
@@ -452,7 +474,7 @@ export default function FindingsPage() {
       setAssetTree((current) => ({ ...current, loading: false }));
       toast.error(liveUI("screen.4dfcf1b3cb8efc", { v0: (e as Error).message }));
     }
-  }, [dateRange, filterFingerprint, severity, status, vulnclass, task, query, sort, liveUI]);
+  }, [dateRange, filterFingerprint, severity, status, vulnclass, proof, task, query, sort, liveUI]);
 
   const refreshGroups = React.useCallback(async () => {
     const requestFilter = filterFingerprint;
@@ -465,6 +487,7 @@ export default function FindingsPage() {
         severity,
         status,
         vulnclass,
+        proof,
         task,
         query,
         sort,
@@ -477,7 +500,7 @@ export default function FindingsPage() {
     } catch {
       // Polling keeps the last successful snapshot visible.
     }
-  }, [dateRange, filterFingerprint, page, pageSize, severity, status, vulnclass, task, query, sort]);
+  }, [dateRange, filterFingerprint, page, pageSize, severity, status, vulnclass, proof, task, query, sort]);
 
   const loadGroup = React.useCallback(
     async (key: string, groupPage: number, groupPageSize: number) => {
@@ -505,6 +528,7 @@ export default function FindingsPage() {
             severity,
             status,
             vulnclass,
+            proof,
             task: key,
             query,
             sort,
@@ -543,7 +567,7 @@ export default function FindingsPage() {
         }));
       }
     },
-    [dateRange, filterFingerprint, severity, status, vulnclass, query, sort],
+    [dateRange, filterFingerprint, severity, status, vulnclass, proof, query, sort],
   );
 
   React.useEffect(() => {
@@ -659,8 +683,17 @@ export default function FindingsPage() {
   }, [flat.loaded, flat.total, flatPage, flatPageSize]);
 
   const statsQuery = React.useMemo(
-    () => ({ severity, status, vulnclass, task, query, ...dateRange, assetScope: activeAssetScope ?? undefined }),
-    [severity, status, vulnclass, task, query, dateRange, activeAssetScope],
+    () => ({
+      severity,
+      status,
+      vulnclass,
+      proof,
+      task,
+      query,
+      ...dateRange,
+      assetScope: activeAssetScope ?? undefined,
+    }),
+    [severity, status, vulnclass, proof, task, query, dateRange, activeAssetScope],
   );
   const statsFingerprint = JSON.stringify(statsQuery);
   const activeStatsFingerprint = React.useRef(statsFingerprint);
@@ -832,6 +865,7 @@ export default function FindingsPage() {
           severity,
           status,
           vulnclass,
+          proof,
           task,
           query,
           sort,
@@ -896,6 +930,7 @@ export default function FindingsPage() {
         severity,
         status,
         vulnclass,
+        proof,
         task,
         query,
         ...dateRange,
@@ -1097,6 +1132,20 @@ export default function FindingsPage() {
             </SelectContent>
           </Select>
 
+          <Select value={proof} onValueChange={(v) => setProof(v as "all" | FindingProofState)}>
+            <SelectTrigger size="sm" className="w-36 shrink-0" aria-label={ui("findingProof.filter.label")}>
+              <SelectValue placeholder={ui("findingProof.filter.label")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{ui("findingProof.filter.all")}</SelectItem>
+              {FINDING_PROOF_STATES.map((state) => (
+                <SelectItem key={state} value={state}>
+                  {ui(`findingProof.state.${state}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
           <Select value={vulnclass} onValueChange={setVulnclass}>
             <SelectTrigger size="sm" className="w-40 shrink-0">
               <SelectValue placeholder={ui("screen.5600494fad709b")} />
@@ -1249,7 +1298,7 @@ export default function FindingsPage() {
         {view === "cases" && (
           <FindingCaseList
             onTotal={setCaseTotal}
-            query={{ severity, status, vulnclass, task, query, sort, ...dateRange }}
+            query={{ severity, status, vulnclass, proof, task, query, sort, ...dateRange }}
             selectedIds={selectedIds}
             onSelect={toggleSelected}
             showReviewPanel={false}

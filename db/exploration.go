@@ -71,6 +71,9 @@ type Node struct {
 	ProofState    string          `json:"proof_state,omitempty"` // finding nodes only; filled with FindingID
 	ProofLevel    int             `json:"proof_level,omitempty"`
 	ProofReason   string          `json:"proof_reason,omitempty"`
+	ProofClass    string          `json:"-"` // class of the finding's current claim
+	FindingStatus string          `json:"-"` // the operator's triage status of the finding
+	FindingSev    string          `json:"-"` // severity of the finding row, which the operator may have changed
 	ID            int64           `json:"id"`
 	Kind          string          `json:"kind"`
 	Payload       json.RawMessage `json:"payload"`

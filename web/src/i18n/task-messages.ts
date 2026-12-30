@@ -1,4 +1,20 @@
 export const taskMessages = {
+  "taskProof.title": "Proof policy",
+  "taskProof.description":
+    "How this task treats the server's verdict on a finding. Changes apply to the running task at once.",
+  "taskProof.globalOff": "Finding verification is turned off in Settings, so nothing below takes effect.",
+  "taskProof.enforce": "Enforce proof",
+  "taskProof.enforceHelp":
+    "A finding counts only once the server reproduced it or you set its status to Confirmed. Until then it closes no goal, its report is not written, and a refuted finding is not announced.",
+  "taskProof.requireOob": "Out-of-band proof for critical findings",
+  "taskProof.requireOobHelp":
+    "A critical finding in a class that can call back (command, code, template and SQL injection, SSRF, XXE) counts only with a callback the listener received. Takes effect while proof is enforced.",
+  "taskProof.replayDelete": "Let the verifier replay DELETE",
+  "taskProof.replayDeleteHelp":
+    "Off, a DELETE request is never sent again. On, the verifier may replay a DELETE whose claim declares it safe to repeat. The object it names is deleted on the target each time.",
+  "taskProof.saved": "Proof policy updated",
+  "taskProof.saveFailed": "Could not update the proof policy: {{message}}",
+  "taskProof.loadFailed": "Could not load the proof policy: {{message}}",
   "taskWorkers.edit": "Adjust Worker concurrency",
   "taskWorkers.label": "Worker count (0–50)",
   "taskWorkers.counts": "Workers actual / target: {{actual}} / {{target}}",

@@ -475,6 +475,24 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 			out["findings_proof"] = byState
 		}
 	}
+	// In a task that enforces proof a finding counts only once the server
+	// reproduced it or the operator accepted it. The goal judgement reads
+	// findings_total, so that number is the findings that stand.
+	var policy db.TaskProofOptions
+	if proofOn {
+		policy = t.proofPolicy()
+	}
+	if policy.Enforce() {
+		counted := 0
+		for _, n := range vulnNodes {
+			if findingCounts(policy, n) {
+				counted++
+			}
+		}
+		out["findings_total"] = counted
+		out["findings_not_counted"] = len(vulnNodes) - counted
+		out["proof_policy"] = proofPolicyNote
+	}
 	const findingListCap = 10
 	findingList := make([]map[string]any, 0, findingListCap)
 	for _, n := range vulnNodes {
@@ -486,6 +504,9 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 		m := map[string]any{"id": n.ID, "summary": fp["summary"]}
 		if proofOn && n.ProofState != "" {
 			m["proof"] = n.ProofState
+		}
+		if policy.Enforce() {
+			m["counts"] = findingCounts(policy, n)
 		}
 		if from := factFrom[n.ID]; from > 0 {
 			m["from_intent"] = from // which intent produced this finding
@@ -959,6 +980,7 @@ func (t *ToolSet) listFindings() actool.CoreTool {
 				taskID, _ = t.ts.TaskID()
 			}
 			proofOn := findingProofEnabled()
+			policy := t.proofPolicy()
 			out := make([]map[string]any, 0, len(f))
 			for _, n := range f {
 				m := compactFinding(n)
@@ -970,6 +992,10 @@ func (t *ToolSet) listFindings() actool.CoreTool {
 					if n.ProofReason != "" {
 						m["proof_reason"] = n.ProofReason
 					}
+				}
+				if policy.Enforce() {
+					// Only a finding that counts can prove a goal in this task.
+					m["counts"] = findingCounts(policy, n)
 				}
 				if n.Inherited {
 					m["task_id"] = n.SourceTaskID
@@ -1252,6 +1278,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact/finding node of this task or a directly linked task"), nil
 			}
+			if policy := t.proofPolicy(); policy.Enforce() {
+				if refusal := t.goalEvidenceRefusal(policy, goalNode, evidenceNode); refusal != "" {
+					return actool.Errorf(refusal), nil
+				}
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// Every time a goal is marked met, check whether ALL of this task's goals are now met; if so, automatically judge
@@ -1280,6 +1311,12 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
+			if t.proofPolicy().Enforce() {
+				// The shortcut would close goals that ask for a finding without one that stands.
+				if open := t.openFindingGoals(); len(open) > 0 {
+					return actool.Errorf("goal_met is not available while a goal that asks for a finding is open (" + strings.Join(open, ", ") + "): this task enforces proof, so close each of them with prove_goal and a finding that counts"), nil
+				}
+			}
 			t.GoalMet = true
 			t.Reason = a.Reason
 			return actool.Text("acknowledged: goal marked met"), nil
@@ -1362,8 +1399,11 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		// ignored, like the traffic arguments above: a stray field must not cost a
 		// confirmed finding.
 		proofOn := findingProofEnabled()
+		var policy db.TaskProofOptions
 		if proofOn {
 			input.Claim = findingClaimInput(a.Claim, db.ProofOriginReport)
+			policy = t.proofPolicy()
+			input.ProofEnforced = policy.Enforce()
 		}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
@@ -1383,6 +1423,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			outcome := ProofOutcome{State: db.ProofAsserted}
 			if recorded.VerificationID > 0 {
 				outcome = FindingProof.Verify(ctx, recorded.VerificationID)
+			} else if policy.Enforce() {
+				no := false
+				outcome.Counts = &no
 			}
 			outcome.Next = proofNext(outcome)
 			proof = &outcome
@@ -1392,7 +1435,11 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if iid <= 0 {
 				iid = t.ownerNode
 			}
-			t.notifyFinding(iid, a.Summary)
+			summary := a.Summary
+			if proof != nil {
+				summary += proofTriggerNote(*proof)
+			}
+			t.notifyFinding(iid, summary)
 		} else if t.notify != nil {
 			t.notify()
 		}

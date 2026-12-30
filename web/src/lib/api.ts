@@ -106,6 +106,7 @@ import type {
   TaskIntelligence,
   TaskLLMResolutions,
   TaskNode,
+  TaskProofOptions,
   TaskSchedule,
   TaskScopeRow,
   TaskTemplate,
@@ -377,6 +378,7 @@ function findingFilterParams(q: Omit<FindingQuery, "page" | "pageSize">): URLSea
   if (q.severity && q.severity !== "all") p.set("severity", q.severity);
   if (q.status && q.status !== "all") p.set("status", q.status);
   if (q.vulnclass && q.vulnclass !== "all") p.set("vulnclass", q.vulnclass);
+  if (q.proof && q.proof !== "all") p.set("proof", q.proof);
   if (q.task && q.task !== "all") p.set("task_id", q.task);
   if (q.query?.trim()) p.set("q", q.query.trim());
   if (q.sort) p.set("sort", q.sort);
@@ -675,6 +677,10 @@ export const api = {
   deleteConstraint: (id: string, constraintId: string) =>
     del<{ ok: boolean }>(`/tasks/${id}/constraints/${constraintId}`),
 
+  // ---- task-level proof policy (overview) ----
+  taskProofOptions: (id: string) => get<TaskProofOptions>(`/tasks/${id}/proof-options`),
+  setTaskProofOptions: (id: string, options: Partial<Omit<TaskProofOptions, "global_mode">>) =>
+    put<TaskProofOptions>(`/tasks/${id}/proof-options`, options),
   // ---- task-level asset intercept/allow rules (overview) ----
   taskInterceptRules: (id: string) =>
     get<{ rules: AssetInterceptRule[] | null }>(`/tasks/${id}/intercept-rules`).then((r) => arr(r.rules)),
@@ -893,6 +899,7 @@ export const api = {
               severity: filters.severity && filters.severity !== "all" ? filters.severity : undefined,
               status: filters.status && filters.status !== "all" ? filters.status : undefined,
               vulnclass: filters.vulnclass && filters.vulnclass !== "all" ? filters.vulnclass : undefined,
+              proof: filters.proof && filters.proof !== "all" ? filters.proof : undefined,
               task_id: filters.task && filters.task !== "all" ? filters.task : undefined,
               q: filters.query || undefined,
               from: filters.from || undefined,
@@ -1061,6 +1068,7 @@ export const api = {
         ...(f.severity && f.severity !== "all" ? { severity: f.severity } : {}),
         ...(f.status && f.status !== "all" ? { status: f.status } : {}),
         ...(f.vulnclass && f.vulnclass !== "all" ? { vulnclass: f.vulnclass } : {}),
+        ...(f.proof && f.proof !== "all" ? { proof: f.proof } : {}),
         ...(f.task && f.task !== "all" ? { task_id: f.task } : {}),
         ...(f.query?.trim() ? { q: f.query.trim() } : {}),
         ...(f.from ? { from: f.from } : {}),

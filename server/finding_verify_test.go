@@ -206,8 +206,8 @@ func TestFindingProofRefutedAndOperatorRerun(t *testing.T) {
 	}
 
 	// With verification switched off the operator gets a refusal, not a run.
-	if res := request("PUT", "/api/settings", `{"finding_proof_mode":"enforce"}`); res.Code != 400 {
-		t.Fatalf("a mode that is not built was accepted: %d", res.Code)
+	if res := request("PUT", "/api/settings", `{"finding_proof_mode":"strict"}`); res.Code != 400 {
+		t.Fatalf("an unknown mode was accepted: %d", res.Code)
 	}
 	if res := request("PUT", "/api/settings", `{"finding_proof_mode":"off"}`); res.Code != 200 {
 		t.Fatalf("switch off: %d %s", res.Code, res.Body.String())

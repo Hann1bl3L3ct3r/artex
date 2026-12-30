@@ -223,6 +223,13 @@ func (d *DB) DeleteNotificationChannel(ctx context.Context, id int64) error {
 //     finding out of the database. So the error is isolated and logged and false is returned, letting the finding write commit as usual - at the cost of losing this one push.
 //     Returning bool instead of error is deliberate: callers should not treat it as an error that decides whether the write succeeds.
 func RecordNotificationEventTx(ctx context.Context, tx *sql.Tx, kind string, findingID int64, snap notify.Snapshot) bool {
+	return recordNotificationEventTx(ctx, tx, kind, findingID, snap, false)
+}
+
+// recordNotificationEventTx is RecordNotificationEventTx with the option to
+// hold the event: a held event is stored but not fanned out until
+// ReleaseFindingNotification lets it go.
+func recordNotificationEventTx(ctx context.Context, tx *sql.Tx, kind string, findingID int64, snap notify.Snapshot, held bool) bool {
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		log.Printf("[notify] failed to serialize push event finding=%d: %v", findingID, err)
@@ -232,8 +239,8 @@ func RecordNotificationEventTx(ctx context.Context, tx *sql.Tx, kind string, fin
 		log.Printf("[notify] failed to create savepoint finding=%d: %v", findingID, err)
 		return false
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3)`,
-		kind, findingID, string(raw)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot,held) VALUES($1,$2,$3,$4)`,
+		kind, findingID, string(raw), held); err != nil {
 		log.Printf("[notify] failed to write push event finding=%d (finding record unaffected): %v", findingID, err)
 		// Roll back to the savepoint to rescue the transaction from the aborted state.
 		if _, rbErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT notify_event`); rbErr != nil {
@@ -244,6 +251,52 @@ func RecordNotificationEventTx(ctx context.Context, tx *sql.Tx, kind string, fin
 	// Release the savepoint so a long transaction does not accumulate useless savepoints.
 	_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT notify_event`)
 	return true
+}
+
+// ReleaseFindingNotification lets the held announcement of a finding go out,
+// stamped with the proof state the finding has reached. It does nothing when
+// no announcement is held, so every verdict and triage decision may call it.
+func (d *DB) ReleaseFindingNotification(ctx context.Context, findingID int64, proofState string, proofLevel int) (released bool, err error) {
+	res, err := d.ExecContext(ctx, `UPDATE notification_events
+SET held=false, snapshot = snapshot || jsonb_build_object('proof_state', $2::text, 'proof_level', $3::int)
+WHERE finding_id=$1 AND kind=$4 AND held AND NOT fanned_out`, findingID, proofState, proofLevel, notify.EventFindingCreated)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ReleaseTaskNotifications lets every held announcement of a task go out, as
+// when the task stops enforcing proof. Each carries the proof state its
+// finding has at that moment.
+func (d *DB) ReleaseTaskNotifications(ctx context.Context, taskID int64) (int64, error) {
+	res, err := d.ExecContext(ctx, `UPDATE notification_events e
+SET held=false, snapshot = e.snapshot || jsonb_build_object('proof_state', f.proof_state, 'proof_level', f.proof_level)
+FROM findings f WHERE f.id=e.finding_id AND f.task_id=$1 AND e.kind=$2 AND e.held AND NOT e.fanned_out`, taskID, notify.EventFindingCreated)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// HeldReportFindings lists the findings of a task whose report writer is still
+// waiting for a verdict.
+func (d *DB) HeldReportFindings(taskID int64) ([]int64, error) {
+	rows, err := d.Query(`SELECT id FROM findings WHERE task_id=$1 AND report_held<>0 ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // AddNotificationEvent is the standalone-transaction version of InsertNotificationEventTx, for call sites that are
@@ -287,7 +340,7 @@ func (d *DB) FanOutPendingEvents(ctx context.Context, limit int) (eventCount, de
 		return 0, 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, kind, finding_id, snapshot FROM notification_events
-WHERE NOT fanned_out ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1`, limit)
+WHERE NOT fanned_out AND NOT held ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1`, limit)
 	if err != nil {
 		return 0, 0, err
 	}

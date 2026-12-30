@@ -1290,6 +1290,33 @@ CREATE TABLE IF NOT EXISTS finding_verifications (
 );
 CREATE INDEX IF NOT EXISTS idx_finding_verifications_history ON finding_verifications(finding_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_finding_verifications_open ON finding_verifications(id) WHERE status IN ('pending','running');
+-- A retest names fresh recorded requests for the stored claim. spec is the
+-- claim as that run used it (NULL: the stored claim unchanged) and retest_id
+-- the retest it belongs to. A retest run decides the retest, never the proof
+-- state of the finding: a finding that was real stays proven after it is fixed.
+ALTER TABLE finding_verifications ADD COLUMN IF NOT EXISTS spec JSONB;
+ALTER TABLE finding_verifications ADD COLUMN IF NOT EXISTS retest_id BIGINT REFERENCES finding_retests(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_retest ON finding_verifications(retest_id, id DESC) WHERE retest_id IS NOT NULL;
+
+-- Proof policy of a task. mode: annotate (verdicts are stored and shown) or
+-- enforce (only an established finding counts towards goals, reports and
+-- notifications). The row is written with the task, from the global setting at
+-- that moment, so changing the setting never changes a task that already runs.
+-- A task without a row is annotate.
+CREATE TABLE IF NOT EXISTS task_proof_options (
+    task_id       BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    mode          TEXT NOT NULL DEFAULT 'annotate' CHECK (mode IN ('annotate','enforce')),
+    replay_delete BOOLEAN NOT NULL DEFAULT false, -- the verifier may replay a DELETE the claim declares safe
+    require_oob   BOOLEAN NOT NULL DEFAULT false, -- critical findings in callback-capable classes need level 3
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Enforce mode: agents that would have been started for this finding were not,
+-- because it was a candidate or refuted. Bit 1: those triggered by the
+-- report_finding tool call; bit 2: those triggered by a new finding. The
+-- verdict or triage decision that lets the finding through clears the mark and
+-- starts exactly those.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_held SMALLINT NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
@@ -1507,6 +1534,10 @@ CREATE TABLE IF NOT EXISTS notification_events (
 );
 CREATE INDEX IF NOT EXISTS idx_notification_events_pending
     ON notification_events(id) WHERE NOT fanned_out;
+-- Enforce mode: a new finding whose claim is still being verified is not
+-- announced yet. The event is released with the verdict, or never when the
+-- claim is refuted and nobody accepts the finding.
+ALTER TABLE notification_events ADD COLUMN IF NOT EXISTS held BOOLEAN NOT NULL DEFAULT false;
 
 -- Delivery jobs: one event × one enabled channel = one row. Fan-out happens outside the transaction, so a channel
 -- enabled later does not backfill history (consistent with agent_triggers' "a trigger enabled late does not backfill history" semantics,

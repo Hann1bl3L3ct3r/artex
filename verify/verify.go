@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"time"
 )
@@ -129,6 +130,17 @@ type Deps struct {
 	// AllowDelete permits replaying DELETE when the claim also sets replay_safe.
 	AllowDelete bool
 
+	// Browser loads pages for browser_exec. nil when no headless browser is
+	// present; such claims are then unverifiable.
+	Browser Browser
+
+	// Dial opens a TCP connection for auth_check. nil when the caller offers
+	// none; only the http_basic service can be checked then.
+	Dial func(ctx context.Context, address string) (net.Conn, error)
+	// GateAddr is Gate for a TCP service: it is called before every connection
+	// auth_check opens, and a non-nil error stops the verification.
+	GateAddr func(ctx context.Context, host string, port int) error
+
 	MaxRequests int           // per verification; 20 when zero
 	OASTWait    time.Duration // how long to wait for a callback; 30 s when zero
 	OASTPoll    time.Duration // 1 s when zero
@@ -212,6 +224,10 @@ func (r *run) execute(ctx context.Context) Result {
 		return Result{Verdict: Unverifiable, Reason: ReasonVerifierError, Detail: "the verifier has no traffic store or no sender"}
 	}
 	switch r.claim.Oracle {
+	case OracleBrowserExec:
+		return r.oracleBrowser(ctx)
+	case OracleAuthCheck:
+		return r.oracleAuth(ctx)
 	case OracleComputedMarker:
 		return r.oracleMarker(ctx)
 	case OracleOASTCallback:
@@ -275,8 +291,11 @@ func (r *run) load(ctx context.Context, field, id string) (Recorded, *Request, e
 	switch req.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 	case http.MethodDelete:
-		if !r.deps.AllowDelete || !r.claim.ReplaySafe {
-			return Recorded{}, nil, &halt{ReasonDeleteNotReplayed, "the recorded request is a DELETE; the verifier does not replay DELETE"}
+		if !r.deps.AllowDelete {
+			return Recorded{}, nil, &halt{ReasonDeleteNotReplayed, "the recorded request is a DELETE, and the verifier replays DELETE only when the operator allowed it for this task. Find a read-only request that shows the same behaviour, or leave the finding for operator review"}
+		}
+		if !r.claim.ReplaySafe {
+			return Recorded{}, nil, &halt{ReasonNotReplaySafe, "the recorded request is a DELETE and the claim does not set replay_safe. The operator allowed replaying DELETE for this task; set replay_safe: true only if sending it several more times does no damage"}
 		}
 	default:
 		if !r.claim.ReplaySafe {

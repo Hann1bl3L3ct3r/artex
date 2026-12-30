@@ -52,6 +52,18 @@ export const findingMessages = {
   "findingProof.origin.report": "claim from the report",
   "findingProof.origin.submit_proof": "corrected claim",
   "findingProof.origin.manual": "operator re-run",
+  "findingProof.origin.retest": "retest run",
+  "findingProof.filter.label": "Proof",
+  "findingProof.filter.all": "Any proof",
+  "findingProof.gate.established": "Counts",
+  "findingProof.gate.unverified": "Does not count yet",
+  "findingProof.gate.refuted": "Does not count",
+  "findingProof.gateHelp.established":
+    "This task enforces proof. The finding stands: it can close a goal, its report is written and it is announced.",
+  "findingProof.gateHelp.unverified":
+    "This task enforces proof. Until the server proves this finding at level {{level}} or you set its status to Confirmed, it closes no goal and no report is written for it.",
+  "findingProof.gateHelp.refuted":
+    "This task enforces proof and the claim did not hold. The finding closes no goal, is not announced and goes to the appendix of an export. Set its status to Confirmed if you verified it yourself.",
   "findingProof.outcome.pass": "pass",
   "findingProof.outcome.fail": "fail",
   "findingProof.outcome.info": "info",

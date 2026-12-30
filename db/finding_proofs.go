@@ -23,6 +23,7 @@ const (
 	ProofOriginReport      = "report"       // attached to report_finding
 	ProofOriginSubmitProof = "submit_proof" // replaced through submit_proof
 	ProofOriginManual      = "manual"       // an operator asked for a re-run
+	ProofOriginRetest      = "retest"       // run for a retest; decides the retest, not the finding
 )
 
 // Verification job states (finding_verifications.status).
@@ -74,6 +75,10 @@ type FindingVerification struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	StartedAt   *time.Time      `json:"started_at,omitempty"`
 	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
+	// Spec is the claim as this run used it, when it differs from the stored
+	// claim: a retest names fresh recorded requests. RetestID is that retest.
+	Spec     json.RawMessage `json:"spec,omitempty"`
+	RetestID int64           `json:"retest_id,string,omitempty"`
 }
 
 // FindingVerificationResult is what a finished run writes back.
@@ -167,6 +172,38 @@ func (d *DB) QueueFindingVerification(ctx context.Context, findingID int64, orig
 	return verificationID, err
 }
 
+// QueueRetestVerification queues a run of the finding's current claim for a
+// retest. spec, when set, is the claim with the recorded requests the retest
+// captured in place of the original ones. The run decides nothing about the
+// finding itself.
+func (d *DB) QueueRetestVerification(ctx context.Context, findingID, retestID int64, spec json.RawMessage) (verificationID int64, err error) {
+	var claimID int64
+	err = d.QueryRowContext(ctx, `SELECT id FROM finding_claims WHERE finding_id=$1 AND NOT superseded`, findingID).Scan(&claimID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNoFindingClaim
+	}
+	if err != nil {
+		return 0, err
+	}
+	var override any
+	if len(spec) > 0 {
+		override = claimSpecJSON(spec)
+	}
+	err = d.QueryRowContext(ctx, `INSERT INTO finding_verifications(finding_id,claim_id,origin,spec,retest_id) VALUES($1,$2,$3,$4::jsonb,$5) RETURNING id`,
+		findingID, claimID, ProofOriginRetest, override, retestID).Scan(&verificationID)
+	return verificationID, err
+}
+
+// LatestRetestVerification returns the newest oracle run of a retest, or nil
+// when the retest ran none.
+func (d *DB) LatestRetestVerification(ctx context.Context, retestID int64) (*FindingVerification, error) {
+	v, err := scanFindingVerification(d.QueryRowContext(ctx, `SELECT `+findingVerificationCols+` FROM finding_verifications v WHERE v.retest_id=$1 ORDER BY v.id DESC LIMIT 1`, retestID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return v, err
+}
+
 // StartFindingVerification moves a pending job to running. ok is false when
 // another runner already took it or it is no longer pending.
 func (d *DB) StartFindingVerification(id int64) (ok bool, err error) {
@@ -178,16 +215,20 @@ func (d *DB) StartFindingVerification(id int64) (ok bool, err error) {
 	return n == 1, err
 }
 
-const findingVerificationCols = `v.id, v.finding_id, COALESCE(v.claim_id,0), v.origin, v.status, v.verdict, v.level, v.reason, v.detail, v.assumptions, v.trials, v.created_at, v.started_at, v.finished_at`
+const findingVerificationCols = `v.id, v.finding_id, COALESCE(v.claim_id,0), v.origin, v.status, v.verdict, v.level, v.reason, v.detail, v.assumptions, v.trials, v.created_at, v.started_at, v.finished_at, COALESCE(v.spec::text,''), COALESCE(v.retest_id,0)`
 
 func scanFindingVerification(row interface{ Scan(...any) error }) (*FindingVerification, error) {
 	v := &FindingVerification{}
 	var assumptions, trials []byte
 	var started, finished sql.NullTime
-	if err := row.Scan(&v.ID, &v.FindingID, &v.ClaimID, &v.Origin, &v.Status, &v.Verdict, &v.Level, &v.Reason, &v.Detail, &assumptions, &trials, &v.CreatedAt, &started, &finished); err != nil {
+	var spec string
+	if err := row.Scan(&v.ID, &v.FindingID, &v.ClaimID, &v.Origin, &v.Status, &v.Verdict, &v.Level, &v.Reason, &v.Detail, &assumptions, &trials, &v.CreatedAt, &started, &finished, &spec, &v.RetestID); err != nil {
 		return nil, err
 	}
 	v.Assumptions, v.Trials = json.RawMessage(assumptions), json.RawMessage(trials)
+	if spec != "" {
+		v.Spec = json.RawMessage(spec)
+	}
 	if started.Valid {
 		v.StartedAt = &started.Time
 	}
@@ -286,16 +327,19 @@ func (d *DB) FinishFindingVerification(ctx context.Context, id int64, res Findin
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 	var findingID int64
 	var claimID sql.NullInt64
+	var origin string
 	err = tx.QueryRow(`UPDATE finding_verifications SET status=$2, verdict=$3, level=$4, reason=$5, detail=$6, assumptions=$7::jsonb, trials=$8::jsonb, finished_at=now()
-WHERE id=$1 AND status=$9 RETURNING finding_id, claim_id`,
-		id, VerificationCompleted, res.Verdict, res.Level, res.Reason, res.Detail, string(assumptionsJSON), string(trials), VerificationRunning).Scan(&findingID, &claimID)
+WHERE id=$1 AND status=$9 RETURNING finding_id, claim_id, origin`,
+		id, VerificationCompleted, res.Verdict, res.Level, res.Reason, res.Detail, string(assumptionsJSON), string(trials), VerificationRunning).Scan(&findingID, &claimID, &origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, errors.New("the verification is not running")
 	}
 	if err != nil {
 		return false, err
 	}
-	if claimID.Valid {
+	// A retest asks whether the finding still reproduces today. Its answer is
+	// the retest's; the finding keeps the verdict it earned when it was found.
+	if claimID.Valid && origin != ProofOriginRetest {
 		var update sql.Result
 		update, err = tx.Exec(`UPDATE findings SET proof_state=$2, proof_level=$3, proof_reason=$4
 WHERE id=$1 AND NOT ($2=$6 AND proof_state IN ($7,$8))
@@ -321,15 +365,16 @@ func (d *DB) FailFindingVerification(id int64, reason, detail string) error {
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 	var findingID int64
 	var claimID sql.NullInt64
+	var origin string
 	err = tx.QueryRow(`UPDATE finding_verifications SET status=$2, reason=$3, detail=$4, finished_at=now()
-WHERE id=$1 AND status IN ($5,$6) RETURNING finding_id, claim_id`, id, VerificationFailed, reason, detail, VerificationPending, VerificationRunning).Scan(&findingID, &claimID)
+WHERE id=$1 AND status IN ($5,$6) RETURNING finding_id, claim_id, origin`, id, VerificationFailed, reason, detail, VerificationPending, VerificationRunning).Scan(&findingID, &claimID, &origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if claimID.Valid {
+	if claimID.Valid && origin != ProofOriginRetest {
 		if _, err = tx.Exec(`UPDATE findings SET proof_state=$2, proof_level=0, proof_reason=$3
 WHERE id=$1 AND proof_state=$4 AND EXISTS(SELECT 1 FROM finding_claims c WHERE c.id=$5 AND c.finding_id=$1 AND NOT c.superseded)`,
 			findingID, ProofUnverifiable, reason, ProofCandidate, claimID.Int64); err != nil {
@@ -344,6 +389,12 @@ WHERE id=$1 AND proof_state=$4 AND EXISTS(SELECT 1 FROM finding_claims c WHERE c
 // between requests, so it can simply start again. It returns how many jobs
 // were reset.
 func (d *DB) RecoverFindingVerifications() (int64, error) {
+	// A retest does not survive a restart (RecoverFindingRetests stops it), so
+	// neither do the oracle runs it started: nobody would read their result.
+	if _, err := d.Exec(`UPDATE finding_verifications SET status=$1, reason='retest_interrupted', detail='the service restarted and the retest this run belonged to was stopped', finished_at=now()
+WHERE origin=$2 AND status IN ($3,$4)`, VerificationFailed, ProofOriginRetest, VerificationPending, VerificationRunning); err != nil {
+		return 0, err
+	}
 	res, err := d.Exec(`UPDATE finding_verifications SET status=$1, started_at=NULL WHERE status=$2`, VerificationPending, VerificationRunning)
 	if err != nil {
 		return 0, err

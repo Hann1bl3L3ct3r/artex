@@ -2512,6 +2512,16 @@ func (t *Task) NotifyFinding(intentID int64, summary string) {
 	t.Notify()
 }
 
+// NotifyProof records what was decided about the proof of finding node nodeID
+// (summary), then wakes the planner. It is used only in a task that enforces
+// proof, where the decision changes whether the finding counts.
+func (t *Task) NotifyProof(nodeID int64, summary, detail string) {
+	t.trigMu.Lock()
+	t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: "proof", NodeID: nodeID, Summary: summary, Detail: detail})
+	t.trigMu.Unlock()
+	t.Notify()
+}
+
 // NotifyGoal records that one OR MORE goals were added in a single set_goals call —
 // by the human via the main agent — then wakes the planner, so the next round spells
 // out "a human added N goals: ..." instead of the planner having to spot new open goals in

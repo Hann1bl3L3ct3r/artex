@@ -28,6 +28,11 @@ type DBFinding struct {
 	ProofState  string
 	ProofLevel  int
 	ProofReason string
+	ProofClass  string // class of the current claim; empty without one
+	// ProofGate is set for an export only, and only for a finding of a task
+	// that enforces proof: how the finding stands there (see the ProofGate
+	// constants). Empty means nothing is gated on its proof.
+	ProofGate string
 
 	ID                   int64
 	TaskID               *int64
@@ -120,7 +125,8 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 		f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), COALESCE(f.remark, ''), f.created_at,
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
 	(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
-	f.proof_state, f.proof_level, f.proof_reason`
+	f.proof_state, f.proof_level, f.proof_reason,
+	COALESCE((SELECT c.class FROM finding_claims c WHERE c.finding_id=f.id AND NOT c.superseded), '')`
 
 // scanFindings materializes rows selected via findingSelectCols.
 func scanFindings(rows interface {
@@ -134,7 +140,7 @@ func scanFindings(rows interface {
 		var aidsJSON string
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
-			&f.ProofState, &f.ProofLevel, &f.ProofReason); err != nil {
+			&f.ProofState, &f.ProofLevel, &f.ProofReason, &f.ProofClass); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
@@ -169,6 +175,7 @@ type FindingFilter struct {
 	Severity      string // high | medium | low
 	Status        string // pending | false_positive | ignored | resolved
 	VulnClass     string
+	Proof         string // proof state: asserted | candidate | proven | refuted | unverifiable
 	TaskID        string // task id (as a string; empty/invalid = do not filter by task)
 	Query         string // fuzzy search keyword over name/class/summary/evidence/report body
 	Sort          string // "severity" | "time"
@@ -214,6 +221,7 @@ func (f FindingFilter) where() (string, []any) {
 	add("severity", f.Severity)
 	add("status", f.Status)
 	add("vulnclass", f.VulnClass)
+	add("proof_state", f.Proof)
 	if from := strings.TrimSpace(f.From); from != "" {
 		if parsed, err := time.Parse(time.RFC3339, from); err == nil {
 			args = append(args, parsed)
@@ -553,7 +561,7 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark, &f.CreatedAt,
 			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
-			&f.ProofState, &f.ProofLevel, &f.ProofReason, &f.Report); err != nil {
+			&f.ProofState, &f.ProofLevel, &f.ProofReason, &f.ProofClass, &f.Report); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
@@ -707,6 +715,17 @@ func (d *DB) FilteredFindingStats(filter FindingFilter) (*FindingStats, error) {
 	return st, nil
 }
 
+// FindingIDByNode returns the ID of the finding recorded for an exploration
+// node, or 0 when the node has none.
+func (d *DB) FindingIDByNode(nodeID int64) (int64, error) {
+	var id int64
+	err := d.QueryRow(`SELECT id FROM findings WHERE node_id=$1`, nodeID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return id, err
+}
+
 // GetFinding returns a single finding row (with task_description joined and the
 // full Markdown report), or nil when no row has that id. Unlike the list queries
 // it also selects `report` — that column is only needed on the detail page.
@@ -721,7 +740,7 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark, &f.CreatedAt,
 		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
-		&f.ProofState, &f.ProofLevel, &f.ProofReason, &f.Report, &reportConv)
+		&f.ProofState, &f.ProofLevel, &f.ProofReason, &f.ProofClass, &f.Report, &reportConv)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

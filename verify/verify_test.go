@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -168,7 +169,14 @@ func TestClassPolicy(t *testing.T) {
 	}{
 		{"class without an oracle", Claim{Class: "clickjacking", Oracle: OracleComputedMarker}, ReasonNoOracleForClass},
 		{"weak oracle for a serious class", Claim{Class: "ssti", Oracle: OracleContentMatch}, ReasonOracleNotAccepted},
-		{"oracle not built yet", Claim{Class: "xss_reflected", Oracle: OracleBrowserExec}, ReasonOracleNotBuilt},
+		{"script payload that calls no verifier function", Claim{Class: "xss_reflected", Oracle: OracleBrowserExec, ProofTrafficID: "1", Inject: &Inject{Find: "x", Template: "<script>alert(1)</script>"}}, ReasonInvalidClaim},
+		{"stored script without the page that shows it", Claim{Class: "xss_stored", Oracle: OracleBrowserExec, ProofTrafficID: "1", Inject: &Inject{Find: "x", Template: "<script>${XSS_FN}()</script>"}}, ReasonInvalidClaim},
+		{"fragment outside the DOM class", Claim{Class: "xss_reflected", Oracle: OracleBrowserExec, ProofTrafficID: "1", Fragment: "<img src=x onerror=${XSS_FN}()>"}, ReasonInvalidClaim},
+		{"login to a service the oracle cannot speak", Claim{Class: "default_credentials", Oracle: OracleAuthCheck, Service: "smb", Target: "192.0.2.10", Username: "admin", Password: "admin"}, ReasonInvalidClaim},
+		{"login target with a scheme", Claim{Class: "default_credentials", Oracle: OracleAuthCheck, Service: "ssh", Target: "ssh://192.0.2.10", Username: "admin", Password: "admin"}, ReasonInvalidClaim},
+		{"login without a password", Claim{Class: "weak_credentials", Oracle: OracleAuthCheck, Service: "ftp", Target: "192.0.2.10:21", Username: "admin"}, ReasonInvalidClaim},
+		{"line break in a user name", Claim{Class: "weak_credentials", Oracle: OracleAuthCheck, Service: "ftp", Target: "192.0.2.10", Username: "a\r\nDELE x", Password: "p"}, ReasonInvalidClaim},
+		{"login fields on another oracle", Claim{Class: "ssti", Oracle: OracleComputedMarker, ProofTrafficID: "1", Inject: &Inject{Find: "x", Template: "${A}*${B}"}, Username: "admin"}, ReasonInvalidClaim},
 		{"missing class", Claim{Oracle: OracleComputedMarker}, ReasonInvalidClaim},
 		{"missing oracle", Claim{Class: "sqli"}, ReasonInvalidClaim},
 		{"marker without both factors", Claim{Class: "ssti", Oracle: OracleComputedMarker, ProofTrafficID: "1", Inject: &Inject{Find: "x", Template: "{{${A}}}"}}, ReasonInvalidClaim},
@@ -216,8 +224,10 @@ func TestSchemaListsOnlyBuiltOracles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte(OracleBrowserExec)) || bytes.Contains(raw, []byte(OracleAuthCheck)) {
-		t.Fatal("the schema offers an oracle that is not built")
+	for _, oracle := range []string{OracleBrowserExec, OracleAuthCheck} {
+		if !slices.Contains(BuiltOracles(), oracle) {
+			t.Errorf("%s is not listed as built", oracle)
+		}
 	}
 	for _, oracle := range BuiltOracles() {
 		if !bytes.Contains(raw, []byte(oracle)) {
@@ -470,10 +480,16 @@ func TestMethodPolicy(t *testing.T) {
 	if count() != before {
 		t.Fatal("a DELETE was replayed")
 	}
+	// The operator's permit alone is not enough: the claim must still say the
+	// request can be repeated.
 	f.deps.AllowDelete = true
 	expect(t, Run(context.Background(), claim, f.deps), Proven, ReasonMarkerComputed)
 	claim.ReplaySafe = false
-	expect(t, Run(context.Background(), claim, f.deps), Unverifiable, ReasonDeleteNotReplayed)
+	before = count()
+	expect(t, Run(context.Background(), claim, f.deps), Unverifiable, ReasonNotReplaySafe)
+	if count() != before {
+		t.Fatal("a DELETE was replayed without replay_safe")
+	}
 }
 
 func TestRequestBudget(t *testing.T) {

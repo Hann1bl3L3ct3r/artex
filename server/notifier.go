@@ -439,6 +439,7 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		Assets:     assets,
 		FromStatus: snap.FromStatus,
 		ToStatus:   snap.ToStatus,
+		ProofState: snap.ProofState,
 	}
 	if baseURL != "" {
 		// For the detail page route see web/src/app/(main)/function/findings/detail/page.tsx;

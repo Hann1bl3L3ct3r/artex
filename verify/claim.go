@@ -28,10 +28,8 @@ const (
 	OracleContentMatch        = "content_match"
 	OracleIdentityDiff        = "identity_diff"
 	OracleRedirectTarget      = "redirect_target"
-
-	// Named in the class policy but not built yet.
-	OracleBrowserExec = "browser_exec"
-	OracleAuthCheck   = "auth_check"
+	OracleBrowserExec         = "browser_exec"
+	OracleAuthCheck           = "auth_check"
 )
 
 // Reason codes shared by more than one oracle. Oracle-specific codes live next
@@ -94,6 +92,17 @@ type Claim struct {
 	// identity_diff
 	OwnerTrafficID string `json:"owner_traffic_id,omitempty"`
 	OtherTrafficID string `json:"other_traffic_id,omitempty"`
+
+	// browser_exec
+	ViewTrafficID string `json:"view_traffic_id,omitempty"`
+	Fragment      string `json:"fragment,omitempty"`
+
+	// auth_check
+	Service  string `json:"service,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	Database string `json:"database,omitempty"`
 }
 
 // ClaimError is a claim the verifier cannot act on. Code is a stable reason
@@ -163,6 +172,8 @@ var builtOracles = map[string]bool{
 	OracleContentMatch:        true,
 	OracleIdentityDiff:        true,
 	OracleRedirectTarget:      true,
+	OracleBrowserExec:         true,
+	OracleAuthCheck:           true,
 }
 
 // Classes returns every class the policy knows, sorted.
@@ -183,6 +194,18 @@ func OraclesFor(class string) []string {
 		return nil
 	}
 	return append([]string(nil), info.oracles...)
+}
+
+// CallbackCapable reports whether class can be proven out of band, that is,
+// whether oast_callback is among its oracles. A policy that asks for
+// out-of-band proof applies to these classes only.
+func CallbackCapable(class string) bool {
+	for _, o := range classes[normalizeName(class)].oracles {
+		if o == OracleOASTCallback {
+			return true
+		}
+	}
+	return false
 }
 
 // CWE returns the CWE identifier mapped to class, or "".
@@ -231,6 +254,9 @@ func ParseClaim(raw json.RawMessage) (Claim, error) {
 	c.ProofTrafficID = strings.TrimSpace(c.ProofTrafficID)
 	c.OwnerTrafficID = strings.TrimSpace(c.OwnerTrafficID)
 	c.OtherTrafficID = strings.TrimSpace(c.OtherTrafficID)
+	c.ViewTrafficID = strings.TrimSpace(c.ViewTrafficID)
+	c.Service = normalizeName(c.Service)
+	c.Target = strings.TrimSpace(c.Target)
 	return c, nil
 }
 
@@ -319,11 +345,30 @@ func (c Claim) Validate() error {
 	switch c.Oracle {
 	case OracleIdentityDiff:
 		err = c.validateIdentity()
+	case OracleAuthCheck:
+		err = c.validateAuth()
+	case OracleBrowserExec:
+		err = c.validateBrowser()
 	default:
 		err = c.validateInjected()
 	}
+	if err == nil && c.Oracle != OracleAuthCheck && c.Oracle != OracleBrowserExec {
+		err = c.foreignFields()
+	}
 	if err != nil {
 		return err
+	}
+	return nil
+}
+
+// foreignFields rejects the fields of browser_exec and auth_check on a claim
+// for another oracle, where they would be silently ignored.
+func (c Claim) foreignFields() *ClaimError {
+	if c.ViewTrafficID != "" || c.Fragment != "" {
+		return claimErr(ReasonInvalidClaim, "view_traffic_id and fragment belong to browser_exec only")
+	}
+	if c.Service != "" || c.Target != "" || c.Username != "" || c.Password != "" || c.Database != "" {
+		return claimErr(ReasonInvalidClaim, "service, target, username, password and database belong to auth_check only")
 	}
 	return nil
 }
@@ -485,6 +530,10 @@ func Schema() map[string]any {
 	for _, r := range Resources() {
 		resourceList = append(resourceList, r)
 	}
+	serviceList := make([]any, 0, len(AuthServices()))
+	for _, s := range AuthServices() {
+		serviceList = append(serviceList, s)
+	}
 	return map[string]any{
 		"type": "object",
 		"description": "How the server can reproduce this finding without trusting you. It replays the recorded request with values you never see and decides in code. " +
@@ -492,7 +541,7 @@ func Schema() map[string]any {
 		"properties": map[string]any{
 			"class":            map[string]any{"type": "string", "enum": classList, "description": "vulnerability class; it decides which oracles are accepted"},
 			"oracle":           map[string]any{"type": "string", "enum": oracleList, "description": "the check to run; must be one the class accepts"},
-			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff"),
+			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
 			"inject": map[string]any{
 				"type":        "object",
 				"description": "where the payload sits in the recorded request and what replaces it",
@@ -500,17 +549,25 @@ func Schema() map[string]any {
 					"find": str("the payload exactly as it went on the wire, same encoding; must occur exactly once in the request target, headers and body"),
 					"template": str("replacement for find, in the same encoding, with placeholders the server fills in: " +
 						"${A} ${B} (random primes; computed_marker needs their product in the response), ${DELAY} (seconds; timing_differential), " +
-						"${OAST_URL} ${OAST_HOST} (oast_callback), ${REDIRECT_URL} ${REDIRECT_HOST} (redirect_target)"),
+						"${OAST_URL} ${OAST_HOST} (oast_callback), ${REDIRECT_URL} ${REDIRECT_HOST} (redirect_target), " +
+						"${XSS_FN} (browser_exec: the name of the function your script must call, for example <img src=x onerror=${XSS_FN}()>)"),
 				},
 				"required": []any{"find"},
 			},
-			"replay_safe":      map[string]any{"type": "boolean", "description": "set true only when repeating this request several times does no damage; required for any method other than GET, HEAD or OPTIONS. DELETE is never replayed"},
+			"replay_safe":      map[string]any{"type": "boolean", "description": "set true only when repeating this request several times does no damage; required for any method other than GET, HEAD or OPTIONS. DELETE is replayed only when the operator allowed it for this task"},
 			"true_template":    str("boolean_differential: replacement for find whose condition is true, written with ${N}=${N}"),
 			"false_template":   str("boolean_differential: the same text with the second ${N} written as ${M}"),
 			"resource":         map[string]any{"type": "string", "enum": resourceList, "description": "content_match: what the response is expected to contain"},
 			"control_template": str("content_match: a harmless value for the same parameter; its response must not contain the resource"),
 			"owner_traffic_id": str("identity_diff: recorded request where identity A reads its own object"),
 			"other_traffic_id": str("identity_diff: recorded request where identity B asks for the same object with its own credentials"),
+			"view_traffic_id":  str("browser_exec, class xss_stored: the recorded GET request of the page that shows the stored payload; the server stores a fresh payload with proof_traffic_id and then loads this page in a browser"),
+			"fragment":         str("browser_exec, class xss_dom: what goes after # in the URL, with ${XSS_FN} where the call is; the fragment is not part of a recorded request, so it is given here"),
+			"service":          map[string]any{"type": "string", "enum": serviceList, "description": "auth_check: the service the credential logs in to"},
+			"target":           str("auth_check on ssh, ftp, postgres or redis: host or host:port of the service"),
+			"username":         str("auth_check on a TCP service: the account name (optional for redis)"),
+			"password":         str("auth_check on a TCP service: the password that was accepted"),
+			"database":         str("auth_check on postgres: database to connect to; postgres when omitted"),
 		},
 		"required": []any{"class", "oracle"},
 	}

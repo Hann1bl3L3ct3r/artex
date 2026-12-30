@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/verify"
 )
 
 // seedFindingProofTools adds the optional claim parameter to a report_finding
@@ -58,6 +59,12 @@ type findingProofDTO struct {
 	ClaimsMax     int                       `json:"claims_max"`
 	Running       bool                      `json:"running"`
 	Verifications []*db.FindingVerification `json:"verifications"`
+	// Enforced: the finding's task gates on proof. Gate then says how the
+	// finding stands there (established, unverified or refuted) and
+	// RequiredLevel which level it needs to be established by proof alone.
+	Enforced      bool   `json:"enforced"`
+	Gate          string `json:"gate,omitempty"`
+	RequiredLevel int    `json:"required_level,omitempty"`
 }
 
 func (s *Server) findingProof(id int64) (*findingProofDTO, error) {
@@ -85,6 +92,14 @@ func (s *Server) findingProof(id int64) (*findingProofDTO, error) {
 	for _, v := range out.Verifications {
 		if v.Status == db.VerificationPending || v.Status == db.VerificationRunning {
 			out.Running = true
+		}
+	}
+	if f.TaskID != nil && out.Mode != findingProofOff {
+		if opts := s.findingProofs().policy(*f.TaskID); opts.Enforce() {
+			callback := verify.CallbackCapable(f.ProofClass)
+			out.Enforced = true
+			out.Gate = opts.Gate(f.ProofState, f.ProofLevel, f.Severity, f.Status, callback)
+			out.RequiredLevel = opts.RequiredLevel(f.Severity, callback)
 		}
 	}
 	return out, nil

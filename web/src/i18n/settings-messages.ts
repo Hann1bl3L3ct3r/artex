@@ -31,6 +31,8 @@ export const settingsMessages = {
   "settings.category.chatHint": "Input and interaction preferences",
   "settings.findingProofEnabled": "Finding verification enabled",
   "settings.findingProofDisabled": "Finding verification disabled",
+  "settings.findingProofEnforceEnabled": "New tasks enforce proof",
+  "settings.findingProofEnforceDisabled": "New tasks show the verdict without enforcing it",
   "settings.trafficBindingEnabled": "Automatic traffic binding enabled",
   "settings.trafficBindingDisabled": "Automatic traffic binding disabled",
   "settings.noaEnabled": "noa context compaction enabled; applies to runs started afterward",
@@ -131,6 +133,11 @@ export const settingsMessages = {
     "Replays stay inside the task's scope rules, leave at two requests a second per task, and go through the capture proxy when capture is on. A request other than GET, HEAD or OPTIONS is replayed only when the Agent declared it safe to repeat; DELETE never is. Applies to new Agent runs; once disabled, claims from running Agents are ignored.",
   "settings.findingProofOn": "Enabled · Claims are verified and the verdict is shown",
   "settings.findingProofOff": "Disabled · Findings are stored as reported",
+  "settings.findingProofEnforce": "Enforce proof in new tasks",
+  "settings.findingProofEnforceHelp":
+    "A task created while this is on counts a finding only once the server reproduced it or you confirmed it: an unproven finding closes no goal, its report waits, and a refuted one is not announced. Tasks that already exist keep their own setting, which you can change on the task's overview.",
+  "settings.findingProofEnforceOn": "On · New tasks gate goals, reports and notifications on the verdict",
+  "settings.findingProofEnforceOff": "Off · New tasks show the verdict and gate nothing",
   "settings.bindingOn": "Enabled · Uses additional tokens",
   "settings.bindingOff": "Disabled · Manual binding remains available",
   "settings.browserSecurity": "Browser and report security",
@@ -492,7 +499,8 @@ export const settingsMessages = {
     "). If you run the artex binary directly, it will not restart automatically after exiting.",
   "settings.keywords.trafficCapture": "traffic capture recording proxy HTTP",
   "settings.keywords.trafficBinding": "Agent automatic traffic binding packets report evidence",
-  "settings.keywords.findingProof": "finding verification proof claim oracle replay verifier proven refuted",
+  "settings.keywords.findingProof":
+    "finding verification proof claim oracle replay verifier proven refuted enforce gate",
   "settings.keywords.browserSecurity": "screenshots browser report timestamp OPSEC headers proxy TLS traffic",
   "settings.keywords.globalProxy":
     "global proxy outbound IP egress SOCKS5 HTTP HTTPS pool rotation health check reconnection",

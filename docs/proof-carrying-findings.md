@@ -1,9 +1,10 @@
 # Proof-carrying findings
 
-Status: phase 1 is implemented and runs in `annotate` mode: claims are verified
-and the verdict is shown, and nothing is gated on it. Phases 2 and 3 (section
-10) are design only. Sections marked "phase 2" describe work that does not
-exist yet.
+Status: phases 1 and 2 are implemented. Verification is on by default in
+`annotate` mode: claims are verified and the verdict is shown, and nothing is
+gated on it. `enforce` mode makes a task count only what the server reproduced
+or the operator accepted (section 10). Phase 3 is design only. Section 13 lists
+where the build differs from the first draft of this document.
 
 ## 1. Goal
 
@@ -12,10 +13,11 @@ The agent proposes a claim and says how it can be checked; a verifier in the
 server runs the check with values the agent has never seen, and stores the
 result.
 
-In phase 1 the result is recorded and shown: to the agent in the tool result,
-to the planner in the overview and `list_findings`, and to the operator on the
-finding page. In phase 2 the planner, goal completion, the report writer and
-notifications read that result instead of the agent's assertion.
+The result is recorded and shown: to the agent in the tool result, to the
+planner in the overview and `list_findings`, and to the operator on the finding
+page. In a task that enforces proof, the planner's count, goal completion, the
+report writer, notifications, exports and retests read that result instead of
+the agent's assertion.
 
 Non-goals: durable access state across intents (shells, sessions, pivots),
 source-aware testing, network-level scope enforcement. Each is a separate piece
@@ -27,11 +29,16 @@ of work.
 | --- | --- |
 | Oracles, claim parsing, request mutation. No server dependencies. | `verify/` |
 | Claims, verification jobs, proof state of a finding. | `db/finding_proofs.go`, `db/schema.sql` |
+| The proof policy of a task, the rule for "established", report holds. | `db/task_proof.go` |
 | Runner: scope gate, pacing, traffic and callback adapters, evidence. | `server/finding_verify.go` |
+| Headless browser for `browser_exec` and the proxy that keeps it on the target. | `server/finding_verify_browser.go`, `server/finding_verify_browser.js` |
+| What an enforcing task holds back and how it is released; the per-task options API. | `server/finding_proof_gates.go` |
+| The retest agent's oracle run. | `server/finding_retests.go` |
 | HTTP API and the one-time tool schema upgrade. | `server/finding_proof_api.go` |
-| `claim` on `report_finding`, the `submit_proof` tool, agent guidance. | `agent/finding_proof.go`, `agent/tools.go` |
+| `claim` on `report_finding`, the `submit_proof` tool, agent guidance, the goal gates. | `agent/finding_proof.go`, `agent/tools.go` |
 | Storing an exchange the server sent itself as evidence. | `evidence.Store.BindDirect` |
-| Proof panel, badge and the settings switch. | `web/src/components/finding-proof-panel.tsx` |
+| Proof line, notices and the appendix of refuted candidates in exports. | `report/findings.go`, `report/report.go` |
+| Proof panel, badge, list filter, the settings switches and the task's policy card. | `web/src/components/finding-proof-panel.tsx` and the settings, findings and task pages |
 
 It reuses what was already there: recorded exchanges with stable IDs
 (`traffic.ReadEvidence`), evidence snapshots with a `verification` role, the
@@ -56,7 +63,7 @@ one, it cannot define one.
 | --- | --- | --- |
 | 0 | asserted | The agent said so. No claim, or the claim was never decided. |
 | 1 | evidence-bound | The recorded exchange named in the claim exists and already satisfies the oracle's predicate. |
-| 2 | replayed | The verifier reproduced the behaviour with fresh values. |
+| 2 | replayed | The verifier reproduced the behaviour with fresh values: a replay, a page load in its own browser, or a login it made itself. |
 | 3 | out-of-band | Confirmed through a channel the target cannot produce by echoing input: a callback to a token the verifier minted. |
 
 **Proof state** of a finding (`findings.proof_state`):
@@ -74,7 +81,14 @@ target is safe.
 
 The proof state is separate from the triage status an operator sets
 (`pending`, `confirmed`, `false_positive` and so on) and from the state of the
-exploration node, which stays `confirmed` in phase 1.
+exploration node, which stays `confirmed` in every mode.
+
+**Established.** What a task that enforces proof counts (`db.ProofEstablished`).
+A finding is established when it is `proven` at the level the task requires, or
+when the operator set its status to `confirmed`, `resolved` or `risk_accepted`.
+It is never established while its status is `false_positive`, `ignored` or
+`duplicate`. `fixed` accepts nothing, because a retest verdict from an agent
+writes it too.
 
 ## 4. Rule the verifier follows
 
@@ -132,6 +146,14 @@ now"). A re-run that cannot decide does not undo an earlier decision on the
 same claim: a proven finding whose session has since expired stays proven. A
 re-run that does decide replaces it.
 
+In a task that enforces proof the same flow has three more effects. The tool
+result says whether the finding counts (`proof.counts`). The planner is woken
+with the verdict next to the finding, and again with a `proof` trigger when a
+verdict arrives outside the reporting call: a run that finished in the
+background, a corrected claim, an operator's re-run or triage decision. And the
+report writer and the notification of the new finding wait for the verdict
+(section 9).
+
 ## 6. The claim
 
 ### 6.1 Schema
@@ -168,6 +190,8 @@ fingerprint dedup. The schema is defined once, in `verify.Schema`.
   | `${DELAY}` | 0, 3 or 6 (seconds) | `timing_differential` |
   | `${OAST_URL}` `${OAST_HOST}` | a callback the verifier minted for this trial | `oast_callback` |
   | `${REDIRECT_URL}` `${REDIRECT_HOST}` | `https://<12 random characters>.example.org/` and its host | `redirect_target` |
+  | `${XSS_FN}` | a function name of 18 characters, new for every run | `browser_exec` |
+  | `${NONCE}` | 12 random characters | `browser_exec` |
 
   The primes stop at 46337 so that their product fits signed 32-bit
   arithmetic; several expression languages evaluate integers that way and
@@ -178,6 +202,13 @@ fingerprint dedup. The schema is defined once, in `verify.Schema`.
   ignored. A claim sent as a JSON string that holds the object is accepted.
 - `replay_safe` must be true for any method other than GET, HEAD or OPTIONS.
   See section 8.
+- `browser_exec` adds `view_traffic_id` (stored injection: the GET request of
+  the page that shows the payload) and `fragment` (a payload that sits in the
+  URL fragment, which no recorded request carries).
+- `auth_check` uses `service`, `target` (`host` or `host:port`), `username`,
+  `password` and, for PostgreSQL, `database`; or `service: "http_basic"` with
+  the `proof_traffic_id` of the request that carries the credentials. A field
+  that belongs to another oracle is rejected.
 
 What changes on a replay, besides the substitution: `Content-Length` is
 recomputed; hop-by-hop headers and `Proxy-Authorization` are dropped;
@@ -197,12 +228,12 @@ request target is sent byte for byte as recorded. Redirects are never followed.
 | `path_traversal`, `lfi`, `file_read` | `content_match` |
 | `open_redirect` | `redirect_target` |
 | `bola`, `idor`, `broken_access_control` | `identity_diff` |
-| `xss_reflected`, `xss_stored`, `xss_dom` | `browser_exec` (phase 2) |
-| `default_credentials`, `weak_credentials`, `credential_reuse` | `auth_check` (phase 2) |
+| `xss_reflected`, `xss_stored`, `xss_dom` | `browser_exec` |
+| `default_credentials`, `weak_credentials`, `credential_reuse` | `auth_check` |
 
-A class whose only oracle is not built yet ends `unverifiable` with reason
-`oracle_not_implemented`. A finding of any other kind is reported without a
-claim.
+A finding of any other kind is reported without a claim. A class is
+"callback-capable" when `oast_callback` is among its oracles
+(`verify.CallbackCapable`); the per-task option in section 10 uses that.
 
 ### 6.3 Oracles
 
@@ -284,17 +315,53 @@ two assumptions for the reviewer: the two sessions belong to different users
 or `Refresh` header points at exactly the host the verifier rendered.
 Backslashes are read as slashes, as browsers do.
 
-**`browser_exec`** (level 3, phase 2). The payload template calls a function
-named with a nonce. A pinned script drives the bundled Chromium under
-`toolguard.Run`, exposes that function, and reports whether it was called and
-from which origin. Proven when the call came from a document in the target's
-origin.
+**`browser_exec`** (level 2). The payload template calls `${XSS_FN}`, a name
+the verifier makes up for the run, for example `<img src=x
+onerror=${XSS_FN}()>`. The server loads the page in headless Chromium with a
+function of that name exposed to every frame, and records which frames called
+it. Proven when a call came from a frame whose origin is the origin of the
+page under test. A call from another origin only (a sandboxed or third-party
+frame) is `refuted` with reason `script_ran_in_other_origin`; no call is
+`refuted` with `script_not_executed`.
 
-**`auth_check`** (level 2, phase 2). Fields: protocol, host, and a reference
-to a stored credential. The verifier builds a fixed argument vector for the
-installed client, makes one attempt, and parses the result in code. A second
-attempt uses a random username. Proven when the real attempt succeeds and the
-random one fails; the control catches guest and null-session mapping.
+- `xss_reflected`: one page load of the recorded request with the payload
+  rendered.
+- `xss_stored`: the verifier's own sender repeats the request that stores the
+  payload (so it needs `replay_safe` like any write), then the browser loads
+  `view_traffic_id`, which must be a GET.
+- `xss_dom`: the payload may sit in `fragment` instead of, or as well as, the
+  request.
+
+The browser sends the recorded method, headers and body for the page itself
+and carries the recorded cookies and `Authorization` header on what the page
+loads. Only a payload that runs on load is checked: one that needs a click, a
+hover or a later navigation stays `refuted` and is the operator's to accept.
+The page is driven by a script embedded in the server
+(`finding_verify_browser.js`) with the image's Playwright and Chromium, under
+`toolguard.Run`, in a work directory that is deleted afterwards. Where node,
+Playwright or Chromium is missing the verdict is `unverifiable` with reason
+`browser_unavailable`. How the visit is kept on the target is in section 8.
+
+**`auth_check`** (level 2). The server logs in itself, in Go, without an
+installed client. Services: `ssh` (password and keyboard-interactive),
+`ftp`, `postgres`, `redis`, and `http_basic` for a recorded request that
+carries `Authorization: Basic`. Three steps: the claimed login, the same
+account with a random password, the claimed login again. Proven when both
+claimed logins are accepted and the random password is rejected. The control
+catches a service that lets anyone in (`accepts_any_password`: anonymous FTP,
+Redis without `requirepass`, `trust` authentication), which is a different
+finding. A rejected login is `refuted` with `credentials_rejected`.
+
+For PostgreSQL an answer that the database does not exist counts as an
+accepted login, since the server only says so after authentication, and a
+server that demands TLS gets a second attempt over TLS without certificate
+checks. For `http_basic` the control is the recorded request with the password
+replaced.
+
+The verdict carries the assumption that one login with a wrong password was
+sent. An agent is told to leave the claim out where a single failed login
+locks the account. Form logins, SMB, MySQL, RDP and other services have no
+oracle and stay `asserted`.
 
 ## 7. Storage
 
@@ -317,13 +384,27 @@ the outcome.
 Existing findings keep `proof_state = 'asserted'`, level 0. They are neither
 hidden nor promoted.
 
+Phase 2 adds:
+
+| Where | What |
+| --- | --- |
+| `task_proof_options` | One row per task: `mode` (`annotate` or `enforce`), `replay_delete`, `require_oob`. Written in the transaction that creates the task, from the global setting at that moment or from `proof_mode` in the request. A task without a row (created before the table existed, or restored from an archive) is `annotate`. |
+| `findings.report_held` | Which report agents were not started for this finding: bit 1 for those triggered by the `report_finding` call, bit 2 for those triggered by a new finding. |
+| `notification_events.held` | The announcement of a new finding is waiting for its verdict. Held events are not fanned out. |
+| `finding_verifications.spec`, `.retest_id` | A retest run: the claim it used when the retest agent replaced a recorded request, and the retest it belongs to. |
+
+An `auth_check` claim stores the password it names in `finding_claims.spec`.
+The credential is the finding and is in its evidence as well; trials never
+record it.
+
 The claim row and its pending job are inserted inside `RecordFindingTx`, so a
 claim never exists without a job that will decide it. At start
 `RecoverFindingVerifications` puts `running` jobs back to `pending`, and the
 server then drains the queue. Retests take the other route:
 `RecoverFindingRetests` marks an interrupted retest stopped, because an LLM
-session cannot be picked up again. An oracle run keeps no state between
-requests and can start over. A recovered job only sends requests while its
+session cannot be picked up again, and the oracle runs of a retest are closed
+with reason `retest_interrupted` for the same reason. Any other oracle run
+keeps no state between requests and can start over. A recovered job only sends requests while its
 task is neither paused nor finished; otherwise it ends `unverifiable` with
 reason `task_not_running` and the operator can run it by hand.
 
@@ -333,9 +414,9 @@ are what the verdict rests on and must outlive the traffic store. The
 exchanges of a run that did not prove anything stay in the traffic store only;
 its trials are kept on the job.
 
-A task archive carries the three finding columns. It does not carry claims or
-verification history; a restored finding that was `candidate` comes back as
-`asserted`.
+A task archive carries the three finding columns. It does not carry claims,
+verification history or the task's proof policy; a restored finding that was
+`candidate` comes back as `asserted`, and a restored task is `annotate`.
 
 ## 8. Safety of replays
 
@@ -344,7 +425,8 @@ these checks before it leaves:
 
 1. **Method.** GET, HEAD and OPTIONS replay freely. Any other method needs
    `replay_safe: true` in the claim and gets the smaller trial count. DELETE is
-   never replayed in phase 1.
+   replayed only when the task's `replay_delete` option is on and the claim
+   declares it safe; without the option the reason is `delete_not_replayed`.
 2. **Scope.** The host and URL go through `EvaluateAssetGate` with the global
    block rules and the task's block and allow rules. A request outside them is
    not sent and the verdict is `unverifiable` with reason `out_of_scope`. If
@@ -369,6 +451,29 @@ these checks before it leaves:
 Certificates are not verified on a replay, as they are not for the agents'
 own traffic through the recording proxy.
 
+The two oracles that do not send plain HTTP requests are held to the same
+checks by other means:
+
+- **`browser_exec`.** A page decides what the browser requests, so nothing in
+  the browser is relied on. Chromium is started with one proxy, a listener the
+  server opens on loopback for that visit, and with loopback bypass turned off.
+  The proxy admits a request or a tunnel only when its host is the host of the
+  page under test, no block rule of the task names it, the task is still
+  running and the visit has sent fewer than 80 requests; everything else is
+  answered with a refusal and counted. The page under test itself passes the
+  full scope check first; what it then loads from its own host is held to the
+  block rules and not to the allow list, which names what may be tested. An
+  admitted connection leaves through the recording proxy, the configured
+  upstream proxy or the guarded dialer, as a replay does. Images, scripts,
+  frames and redirects to other hosts are therefore never fetched, and a page
+  that redirects off the target ends `unverifiable` with `out_of_scope`.
+  Service workers are blocked, downloads refused and dialogs dismissed. The
+  visit has 75 s.
+- **`auth_check`.** The address goes through the same scope gate and address
+  guard as a URL would, the three logins are paced with the task's other
+  verifier requests, and the connection uses the same egress. One step is one
+  connection.
+
 ## 9. Consumers
 
 Built in phase 1:
@@ -383,32 +488,50 @@ Built in phase 1:
 | HTTP API | `GET /api/exploration/findings/{id}/proof`, `POST /api/exploration/findings/{id}/proof/verify`; `proof_state`, `proof_level`, `proof_reason` on every finding. |
 | Console | A proof badge and a panel on the finding page with the claim, the verdict, its assumptions and every step; "Verify now"; a switch in the settings. |
 
-Phase 2, not built:
+Built in phase 2. Everything in this table applies only to a task that
+enforces proof, except the last four rows:
 
-| Consumer | Change |
+| Consumer | What it does |
 | --- | --- |
-| Finding write | Node state `candidate` instead of `confirmed` in `enforce` mode. |
-| Overview | `findings_total` counts proven only; candidates are listed separately with state and reason. |
-| `prove_goal` | A finding used as evidence must be `proven`. |
-| Planner triggers | New kinds for a candidate and for a verdict that arrives in the background. |
-| Report writer | Fires on the first `proven` or `unverifiable` verdict; a report for an unverifiable finding opens with a notice; refuted candidates go to an appendix. |
-| Notifications | A `finding_proven` event; `finding_created` carries the proof state. |
-| Retest | The retest agent re-establishes a session and an oracle gives the verdict. |
-| Console | A proof filter on the findings list; the mode and the minimum level in the settings. |
+| `report_finding`, `submit_proof` | The result carries `proof.counts`, and says what would make the finding count. |
+| Overview | `findings_total` counts established findings; `findings_not_counted` is the rest; `proof_policy` explains the rule; each entry of `finding_list` has `counts`. |
+| `list_findings` | Adds `counts`. |
+| `prove_goal` | Refuses a finding that is not established, with the reason and the way forward. For a goal that names a `vulnclass` it also refuses a fact as evidence. |
+| `goal_met` | Refused while a goal that names a `vulnclass` is not met. |
+| Planner triggers | The `finding` trigger carries the verdict. A new kind, `proof`, wakes the planner when a verdict arrives outside the reporting call or the operator accepts or dismisses a finding. |
+| Report writer | Not started for a finding that is a candidate or refuted. Started by the verdict `proven` or `unverifiable`, or by the operator's acceptance, with a message of the same shape as the scheduler's. Agents triggered by the `report_finding` call and by a new finding are held and released separately. |
+| Notifications | The announcement of a finding with a claim waits for the verdict and is sent with it ("(proven)" or "(not verified)" in the title, `proof_state` in the webhook body). A refuted finding is not announced until someone accepts it. A finding without a claim is announced at once as not verified. |
+| Exports | Markdown and the ZIP carry a `Proof` line; a finding that is not established opens with a notice written by code; refuted findings leave the body and the counts and are listed in an appendix. CSV gains `Proof state`, `Proof level` and `Proof gate`. The task report lists confirmed findings, candidates and refuted candidates apart. |
+| Operator triage | Setting the status to `confirmed`, `resolved` or `risk_accepted` establishes a finding and releases what was held; `false_positive`, `ignored` or `duplicate` takes it out of the count. The planner hears of both. |
+| HTTP API | `GET` and `PUT /api/tasks/{id}/proof-options`; `proof_mode` on task creation; `enforced`, `gate` and `required_level` in the proof of a finding; `proof` as a filter on every findings list, export and bulk action. |
+| Retest (any mode) | `get_finding_retest_context` says whether the finding has a claim the server can check. `run_finding_oracle` replays it, optionally with freshly recorded requests in place of the stored ones. A replacement has to be the same request sent again, to the same origin with the same method; what is injected and how it is judged cannot be changed. The run decides for the retest only and never changes the finding. `record_finding_retest_result` then accepts `fixed` only after a run that did not reproduce, and only `reproduced` after a run that did. |
+| Console (any mode) | A proof filter on the findings list; "Enforce proof in new tasks" in the settings; a proof policy card on the task overview; on the finding page, whether the finding counts and what level it needs. |
+| Switching off | Setting a task back to `annotate`, or the platform to `off`, releases every held report and announcement. |
 
 ## 10. Modes and rollout
 
-One setting, `finding_proof_mode`:
+The global setting `finding_proof_mode` has three values:
 
 - `off`: claims are ignored, `submit_proof` and the `claim` parameter are not
-  offered to agents, nothing is verified. Stored verdicts stay as they are.
+  offered to agents, nothing is verified and no task enforces anything. Stored
+  verdicts stay as they are.
 - `annotate`: claims are verified and shown; nothing is gated. The default.
-- `enforce`: phase 2. The API refuses the value until it exists.
+- `enforce`: as `annotate`, and every task created from now on enforces proof.
+
+`annotate` and `enforce` are the mode a new task starts with. Each task keeps
+its own policy, so changing the setting never changes the rules of a task that
+is already running; the task's overview page changes them, at once.
+
+| Option of a task | Effect |
+| --- | --- |
+| `mode` | `enforce`: only an established finding counts (section 3). |
+| `require_oob` | A critical finding in a callback-capable class needs level 3. A replay is then not enough for, say, a critical command injection: it needs a callback. Off by default; the required level is otherwise 2. |
+| `replay_delete` | The verifier may replay a DELETE whose claim declares it safe. Off by default. Works in either mode. |
 
 | Phase | Contents | Done when |
 | --- | --- | --- |
 | 1 (built) | `verify/` with seven oracles; schema; verification inside the tool call; `submit_proof`; `annotate` mode; API and the panel. | Each oracle passes its true-positive test and every false-positive test in section 11. |
-| 2 | `enforce` mode and its gates; `browser_exec`; `auth_check`; deterministic retest; a per-task setting for DELETE. | A task whose only finding is refuted cannot complete a goal that requires a finding. |
+| 2 (built) | `enforce` mode and its gates; `browser_exec`; `auth_check`; oracle-backed retest; per-task options for DELETE and out-of-band proof. | A task whose only finding is refuted cannot complete a goal that requires a finding (`agent.TestEnforcedTaskCannotCloseAGoalWithARefutedFinding`). |
 | 3 | Scheduled re-verification; an evaluation runner that scores a task by proven findings against an expected list. | The runner reports proven, refuted and unverifiable counts and tokens per proven finding for a lab target. |
 
 ## 11. Tests
@@ -425,6 +548,8 @@ not (`verify/oracles_test.go`). The second group is the point:
 | `identity_diff` | A public object; B receiving its own, different object; B being denied; one session with an unrelated cookie changed; identical credentials; a request without credentials; two empty responses; two different endpoints. |
 | `oast_callback` | No callback; a callback the platform made itself; a callback for another token; a URL fetcher reported as command injection; no listener. |
 | `redirect_target` | A redirect to a fixed host; a same-site redirect that carries the address in its query; a page that only links to it; the address as user info or as a subdomain label of the site's own host. |
+| `browser_exec` | A page that returns the payload as text; a call from a frame in another origin or from a sandboxed frame; a stored payload shown as text; a store request not declared safe to repeat; a view that is not a GET; a page out of scope or one that leads off the target; no browser. |
+| `auth_check` | A wrong password, for each service; a service that accepts any password; Redis without a password; an address outside scope; a service that is down; an HTTP page that never checks the header; a request without Basic credentials. |
 
 Also covered: `inject.find` with zero matches, two matches, a match in a
 header and in a multipart body; a substitution that tries to reach the `Host`
@@ -436,6 +561,25 @@ end against a local target, including the task allow list, the local-address
 guard, evidence binding, the claim limit, a task paused in the middle of a
 run, a paused task after a restart and the tool schema upgrade
 (`server/finding_verify_test.go`).
+
+Phase 2. `auth_check` runs against in-process SSH, FTP, Redis and PostgreSQL
+servers, and `browser_exec` against a stand-in browser
+(`verify/oracles_service_test.go`). The gates on goals, the planner's counts
+and the trigger text are in `agent/finding_proof_test.go`; the policy at task
+creation, the rule for "established", report holds per trigger kind, held
+announcements and retest runs in `db/task_proof_test.go`; hold and release
+through a verdict, the operator's triage and a change of mode, the options
+API, the retest verdict rule and the proxy that keeps a visit on its target in
+`server/finding_proof_gates_test.go`; the export notices and the appendix in
+`report/proof_test.go`. The gates file also covers the block rules on what a
+page loads, and a retest that offers a recording of another endpoint in place
+of the claim's request.
+
+`server/finding_verify_browser_test.go` drives real Chromium: payloads in the
+query, a POST body, behind a session cookie and in the fragment; an escaped
+payload; requests to another host; a frame from another origin; a paused task;
+and one claim end to end. It needs node, the Playwright module and Chromium,
+so it runs only with `ARTEX_TEST_BROWSER=1` and is skipped otherwise.
 
 ## 12. Known limits
 
@@ -463,15 +607,64 @@ run, a paused task after a restart and the tool schema upgrade
 - **Scope.** The verifier checks scope in code for its own requests. Worker
   traffic is still bounded by the prompt, the approval rules and filtering
   outside the container.
-- **Archives** do not carry claims or verification history.
+- **Archives** do not carry claims, verification history or the task's proof
+  policy.
+- **A goal without a `vulnclass`** can still be closed with a fact, and
+  `goal_met` is only refused while a goal with a `vulnclass` is open. A task
+  whose goals are free text ("find an injection") is gated through the
+  planner's count and `prove_goal` on findings, not on its goals.
+- **`browser_exec` checks payloads that run on load.** No click, hover or
+  second navigation. It needs the browser in the image; a bare binary reports
+  `browser_unavailable`.
+- **The verifier's Chromium runs without its sandbox,** as the agents' own
+  browser in the image does, because the container runs as root. It loads
+  pages of the target, so the container boundary is what contains a page that
+  attacks the renderer. Its profile and cache live in a directory that is
+  deleted after the visit.
+- **Block rules on a path, over HTTPS.** The proxy in front of the verifier's
+  browser reads the URL of a plain HTTP request and only the host and port of
+  a TLS tunnel. A block rule that names a path therefore stops the page under
+  test and any replay, and stops what a page loads over HTTP, but not a
+  script or image the page loads from that path of its own host over HTTPS. A
+  rule on the host or address holds in both cases.
+- **`auth_check` sends one login with a wrong password,** and covers SSH, FTP,
+  PostgreSQL, Redis and HTTP Basic only. SSH host keys are not checked.
+- **A refuted finding in an enforcing task is not announced** and gets no
+  report until someone accepts it or a corrected claim is proven. It is on the
+  findings page with its state the whole time.
+- **Holds read the task's policy when the finding is reported.** A finding
+  reported while its task was `annotate` is not held when the task is switched
+  to `enforce` later; the planner's count and the goal gates apply at once.
 
 ## 13. Decisions taken
 
-1. **Default mode.** `annotate`. `enforce` follows in phase 2, for new tasks
-   first.
+1. **Default mode.** `annotate`. `enforce` applies to tasks created after it is
+   switched on; a running task changes only when its own policy is changed.
 2. **Non-idempotent replays.** `replay_safe` is required in the claim. DELETE
-   is never replayed until a per-task setting exists.
-3. **Refuted candidates in exports.** Phase 2: excluded from the report body
-   and listed in an appendix, so the reviewer sees what was tried.
-4. **Required level.** 2 globally. A per-task option to require 3 for critical
-   classes where a callback is possible is left for phase 2.
+   also needs the task's `replay_delete` option.
+3. **Refuted candidates in exports.** Excluded from the report body and the
+   counts and listed in an appendix, so the reviewer sees what was tried.
+4. **Required level.** 2. A task can require 3 for critical findings in
+   callback-capable classes (`require_oob`).
+
+Where the build differs from the first draft:
+
+- **Node state is not used as the gate.** The draft wrote the exploration node
+  as `candidate` in `enforce` mode. Every gate reads the finding's proof state
+  and triage status instead, so the node, the graph and the agents that read
+  it behave the same in both modes.
+- **The operator's acceptance counts.** The draft counted `proven` only. Most
+  classes have no oracle, and a task that enforces proof would otherwise have
+  no way to credit a finding the operator checked by hand.
+- **No `finding_proven` event.** The announcement of the new finding is held
+  and sent once with its verdict, instead of two events per finding.
+- **The policy is per task,** in its own table, not a single global mode.
+- **`browser_exec` is level 2,** not 3. The browser is the verifier's own and
+  the function name is fresh, which is a replay with fresh values; level 3 is
+  kept for a callback that reaches the listener from the target's side.
+- **`auth_check` logs in from Go,** not through an installed client, and its
+  control is a wrong password for the same account, not a random user. The
+  claim carries the credential itself, not a reference to a stored one.
+- **Retest.** The oracle does not replace the retest agent. The agent still
+  re-establishes the session and records the verdict; the oracle's run binds
+  which verdict it may record.

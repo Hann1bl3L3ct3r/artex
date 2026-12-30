@@ -53,6 +53,7 @@ export default function SystemSettingsPage() {
   const [activeCategory, setActiveCategory] = React.useState("system");
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(true);
   const [findingProof, setFindingProof] = React.useState(true);
+  const [findingProofEnforce, setFindingProofEnforce] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
   const [braveKeySet, setBraveKeySet] = React.useState(false);
@@ -139,6 +140,7 @@ export default function SystemSettingsPage() {
     setOpsecEnabled(!!s.opsec_enabled);
     setAgentTrafficBinding(s.agent_traffic_binding !== false);
     setFindingProof(s.finding_proof_mode !== "off");
+    setFindingProofEnforce(s.finding_proof_mode === "enforce");
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
     setBraveKeySet(!!s.brave_key_set);
@@ -399,6 +401,22 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => {
         setFindingProof(!v);
+        toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const toggleFindingProofEnforce = (v: boolean) => {
+    setFindingProofEnforce(v);
+    setSaving(true);
+    api
+      .setSettings({ finding_proof_mode: v ? "enforce" : "annotate" })
+      .then((s) => {
+        apply(s);
+        toast.success(v ? t("settings.findingProofEnforceEnabled") : t("settings.findingProofEnforceDisabled"));
+      })
+      .catch((e) => {
+        setFindingProofEnforce(!v);
         toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
       })
       .finally(() => setSaving(false));
@@ -897,6 +915,26 @@ export default function SystemSettingsPage() {
                   checked={findingProof}
                   disabled={!loaded || saving}
                   onCheckedChange={toggleFindingProof}
+                />
+              </CardContent>
+              <CardContent className="flex items-start justify-between gap-4 border-t pt-4">
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="finding-proof-enforce" className="text-sm">
+                    {t("settings.findingProofEnforce")}
+                  </Label>
+                  <p id="finding-proof-enforce-description" className="text-muted-foreground text-sm">
+                    {t("settings.findingProofEnforceHelp")}
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    {findingProofEnforce ? t("settings.findingProofEnforceOn") : t("settings.findingProofEnforceOff")}
+                  </p>
+                </div>
+                <Switch
+                  id="finding-proof-enforce"
+                  aria-describedby="finding-proof-enforce-description"
+                  checked={findingProof && findingProofEnforce}
+                  disabled={!loaded || saving || !findingProof}
+                  onCheckedChange={toggleFindingProofEnforce}
                 />
               </CardContent>
             </Card>

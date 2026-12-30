@@ -332,6 +332,10 @@ type RecordFindingInput struct {
 	// Claim, when set, is stored with the finding together with a pending
 	// verification job, in the same transaction.
 	Claim *FindingClaimInput
+	// ProofEnforced says the finding's task gates on proof. The announcement
+	// of a finding with a claim then waits for the verdict, and one without a
+	// claim is announced as not verified.
+	ProofEnforced bool
 }
 
 type RecordedFinding struct {
@@ -395,7 +399,7 @@ VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeI
 	// Record a push event in the **same transaction**: the commit guarantees that "finding persisted" and "push job exists"
 	// are atomic; there is no window where the commit succeeds yet nothing is enqueued and the message is lost forever.
 	// A failure here is isolated at the savepoint and does not affect the finding write (see the function comment), so the return value is ignored.
-	RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
+	snapshot := notify.Snapshot{
 		Kind:      notify.EventFindingCreated,
 		FindingID: out.FindingID,
 		TaskID:    in.TaskID,
@@ -404,7 +408,11 @@ VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeI
 		Severity:  in.Severity,
 		Summary:   in.Summary,
 		AssetIDs:  assets,
-	})
+	}
+	if in.ProofEnforced && in.Claim == nil {
+		snapshot.ProofState = ProofAsserted
+	}
+	recordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, snapshot, in.ProofEnforced && in.Claim != nil)
 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
 		return nil, err
 	}
@@ -495,7 +503,7 @@ func (s *ExplorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	if len(args) == 0 {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),f.proof_state,f.proof_level,f.proof_reason FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),f.proof_state,f.proof_level,f.proof_reason,COALESCE((SELECT c.class FROM finding_claims c WHERE c.finding_id=f.id AND NOT c.superseded),''),COALESCE(f.status,'pending'),f.severity FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
 		return err
 	}
@@ -503,14 +511,15 @@ func (s *ExplorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	for rows.Next() {
 		var findingID, nodeID int64
 		var count int
-		var proofState, proofReason string
+		var proofState, proofReason, proofClass, status, severity string
 		var proofLevel int
-		if err := rows.Scan(&findingID, &nodeID, &count, &proofState, &proofLevel, &proofReason); err != nil {
+		if err := rows.Scan(&findingID, &nodeID, &count, &proofState, &proofLevel, &proofReason, &proofClass, &status, &severity); err != nil {
 			return err
 		}
 		n := byID[nodeID]
 		n.FindingID, n.FindingNodeID, n.TrafficCount = findingID, nodeID, count
 		n.ProofState, n.ProofLevel, n.ProofReason = proofState, proofLevel, proofReason
+		n.ProofClass, n.FindingStatus, n.FindingSev = proofClass, status, severity
 	}
 	return rows.Err()
 }

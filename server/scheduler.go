@@ -174,6 +174,11 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
+		// In a task that enforces proof the agents wait until the finding has
+		// a verdict; the release starts them (see startHeldReport).
+		if sc.s.holdReportForNode(e.TaskID, e.NodeID) {
+			continue
+		}
 		msgCtx := fmt.Sprintf("\n\n[This run was triggered by a task reporting a finding]\nFinding: [%s/%s] %s",
 			e.VulnClass, e.Severity, e.Summary)
 		for _, tr := range want {
@@ -309,6 +314,11 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 		if e.ToolIsErr && e.Tool == "report_finding" {
 			continue
 		}
+		// In a task that enforces proof no report is written for a finding
+		// that is still a candidate or was refuted; the verdict or the
+		// operator's acceptance starts the writer (see startHeldReport).
+		// Triggers on other tools of the same call are not affected.
+		heldReport := e.Tool == "report_finding" && sc.s.holdReportForToolCall(e.TaskID, e.ToolOutput)
 		errTag := ""
 		if e.ToolIsErr {
 			errTag = "[error] "
@@ -316,7 +326,7 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 		msgCtx := fmt.Sprintf("\n\n[This run was triggered by a tool call]\nTool: %s\nInput: %s\nOutput: %s%s",
 			e.Tool, trunc(e.ToolInput, 1500), errTag, trunc(e.ToolOutput, 1500))
 		for _, tr := range want {
-			if !containsFold(tr.ToolNames, e.Tool) {
+			if !containsFold(tr.ToolNames, e.Tool) || heldReport {
 				continue
 			}
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Tool trigger · %s · task#%d", e.Tool, e.TaskID), tr.ToolCallMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
