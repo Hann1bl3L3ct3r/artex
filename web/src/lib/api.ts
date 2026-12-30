@@ -45,6 +45,7 @@ import type {
   FindingCaseReviewRun,
   FindingDeepenResponse,
   FindingGroupsPage,
+  FindingProof,
   FindingQuery,
   FindingRetest,
   FindingStats,
@@ -1069,6 +1070,15 @@ export const api = {
     }
     return del<{ deleted: number }>("/exploration/findings", body);
   },
+  findingProof: (id: string, contextTask?: string) =>
+    get<FindingProof>(
+      `/exploration/findings/${encodeURIComponent(id)}/proof${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
+    ),
+  verifyFindingProof: (id: string, contextTask?: string) =>
+    post<{ verification_id: string }>(
+      `/exploration/findings/${encodeURIComponent(id)}/proof/verify${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
+      {},
+    ),
   findingRetests: (id: string) =>
     get<{ retests: FindingRetest[] }>(`/exploration/findings/${encodeURIComponent(id)}/retests`).then((r) =>
       arr(r.retests),

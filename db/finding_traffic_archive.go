@@ -83,6 +83,21 @@ func normalizeArchivedFindingVersions(raw json.RawMessage) (json.RawMessage, err
 		if row["remark"] == nil {
 			row["remark"] = ""
 		}
+		// Archives written before proof columns existed carry none of them, and
+		// json_populate_recordset would insert NULL instead of the default.
+		if row["proof_level"] == nil {
+			row["proof_level"] = 0
+		}
+		if row["proof_reason"] == nil {
+			row["proof_reason"] = ""
+		}
+		// Claims and verification runs are not archived. A finding archived
+		// while its check was still open has nothing left that could close it.
+		if state, _ := row["proof_state"].(string); state == "" || state == ProofCandidate {
+			row["proof_state"] = ProofAsserted
+			row["proof_level"] = 0
+			row["proof_reason"] = ""
+		}
 	}
 	return json.Marshal(rows)
 }

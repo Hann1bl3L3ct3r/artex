@@ -302,6 +302,15 @@ func normalizeQuery(raw string) string {
 	return values.Encode()
 }
 
+// CanonicalBody returns the body in the form Compare hashes: JSON is
+// re-marshalled with volatile fields removed, anything else is returned as is.
+// Callers that fingerprint responses themselves use it so that their notion of
+// "the same body" matches Compare's.
+func CanonicalBody(contentType string, body []byte) []byte {
+	_, canonical := canonicalBody(contentType, body)
+	return canonical
+}
+
 func canonicalBody(contentType string, body []byte) (kind string, canonical []byte) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return "empty", nil

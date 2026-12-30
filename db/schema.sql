@@ -1241,6 +1241,56 @@ CREATE TRIGGER trg_conversation_retest_delete BEFORE DELETE ON conversations
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS evidence_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_evidence_version BIGINT NOT NULL DEFAULT 0;
 
+-- Proof of a finding, decided in code by the verifier (package verify) and never
+-- by an agent. proof_state: asserted (no claim; every finding written before
+-- this existed) / candidate (a claim is waiting to be checked) / proven /
+-- refuted / unverifiable. proof_level: 0 asserted, 1 evidence-bound, 2 replayed,
+-- 3 out-of-band. proof_reason is the reason code of the deciding verification.
+-- It is separate from status, which is the operator's triage decision.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_state TEXT NOT NULL DEFAULT 'asserted';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_level SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_reason TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_findings_proof_state ON findings(proof_state, created_at DESC);
+
+-- What an agent says can be checked: class, oracle and the oracle's inputs.
+-- A finding has at most one claim that is not superseded.
+CREATE TABLE IF NOT EXISTS finding_claims (
+    id          BIGSERIAL PRIMARY KEY,
+    finding_id  BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    class       TEXT NOT NULL DEFAULT '',
+    oracle      TEXT NOT NULL DEFAULT '',
+    spec        JSONB NOT NULL,
+    origin      TEXT NOT NULL DEFAULT 'report',
+    superseded  BOOLEAN NOT NULL DEFAULT false,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_finding_claims_history ON finding_claims(finding_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_claims_current ON finding_claims(finding_id) WHERE NOT superseded;
+
+-- One run of an oracle against a claim. A row is written as pending in the same
+-- transaction as its claim, so a crash between commit and verification leaves a
+-- job to pick up. origin: report | submit_proof | manual | schedule | retest.
+CREATE TABLE IF NOT EXISTS finding_verifications (
+    id          BIGSERIAL PRIMARY KEY,
+    finding_id  BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    claim_id    BIGINT REFERENCES finding_claims(id) ON DELETE SET NULL,
+    origin      TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','running','completed','failed')),
+    verdict     TEXT NOT NULL DEFAULT ''
+                CHECK (verdict IN ('','proven','refuted','unverifiable')),
+    level       SMALLINT NOT NULL DEFAULT 0,
+    reason      TEXT NOT NULL DEFAULT '',
+    detail      TEXT NOT NULL DEFAULT '',
+    assumptions JSONB NOT NULL DEFAULT '[]',
+    trials      JSONB NOT NULL DEFAULT '[]',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at  TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_history ON finding_verifications(finding_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_open ON finding_verifications(id) WHERE status IN ('pending','running');
+
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
     source_traffic_id TEXT NOT NULL,

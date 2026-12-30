@@ -329,12 +329,18 @@ type RecordFindingInput struct {
 	TaskID, ExplorationID, IntentID                      int64
 	VulnClass, Name, Severity, Summary, Evidence, Worker string
 	AssetIDs                                             []int64
+	// Claim, when set, is stored with the finding together with a pending
+	// verification job, in the same transaction.
+	Claim *FindingClaimInput
 }
 
 type RecordedFinding struct {
 	FindingID int64           `json:"finding_id,string"`
 	NodeID    int64           `json:"finding_node_id,string"`
 	Traffic   *FindingTraffic `json:"traffic"`
+	// VerificationID is the pending verification job, 0 when the finding was
+	// recorded without a claim.
+	VerificationID int64 `json:"-"`
 }
 
 // ctx is the context of this transaction, passed in by the caller (rather than taking context.Background internally):
@@ -401,6 +407,12 @@ VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeI
 	})
 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
 		return nil, err
+	}
+	if in.Claim != nil {
+		var err error
+		if _, out.VerificationID, err = AddFindingClaimTx(tx, out.FindingID, *in.Claim); err != nil {
+			return nil, err
+		}
 	}
 	var err error
 	out.Traffic, err = FindingTrafficTx(tx, out.FindingID)
@@ -483,7 +495,7 @@ func (s *ExplorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	if len(args) == 0 {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id) FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),f.proof_state,f.proof_level,f.proof_reason FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
 		return err
 	}
@@ -491,11 +503,14 @@ func (s *ExplorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	for rows.Next() {
 		var findingID, nodeID int64
 		var count int
-		if err := rows.Scan(&findingID, &nodeID, &count); err != nil {
+		var proofState, proofReason string
+		var proofLevel int
+		if err := rows.Scan(&findingID, &nodeID, &count, &proofState, &proofLevel, &proofReason); err != nil {
 			return err
 		}
 		n := byID[nodeID]
 		n.FindingID, n.FindingNodeID, n.TrafficCount = findingID, nodeID, count
+		n.ProofState, n.ProofLevel, n.ProofReason = proofState, proofLevel, proofReason
 	}
 	return rows.Err()
 }

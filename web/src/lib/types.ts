@@ -547,6 +547,10 @@ export interface Finding {
   evidence_version?: number;
   report_evidence_version?: number;
   report_stale?: boolean;
+  /** What the server's verifier decided; separate from status, which is the operator's triage. */
+  proof_state?: FindingProofState;
+  proof_level?: number;
+  proof_reason?: string;
   id: string;
   finding_id?: string; // row id in the standalone findings table; handle for status updates (older in-task nodes may lack it)
   vulnclass: string;
@@ -815,6 +819,64 @@ export interface ActiveFindingRetest {
   status: "pending" | "running";
 }
 
+/** asserted: no claim. candidate: a claim is waiting. The other three are verdicts of the verifier. */
+export type FindingProofState = "asserted" | "candidate" | "proven" | "refuted" | "unverifiable";
+
+/** One step of a verification run: a request the verifier sent, or a note about something it observed. */
+export interface FindingProofTrial {
+  seq: number;
+  role: string;
+  method?: string;
+  url?: string;
+  values?: Record<string, string>;
+  status?: number;
+  latency_ms?: number;
+  body_bytes?: number;
+  body_sha256?: string;
+  outcome: "pass" | "fail" | "info" | "error";
+  note?: string;
+}
+
+export interface FindingProofClaim {
+  id: string;
+  finding_id: string;
+  class: string;
+  oracle: string;
+  spec: Record<string, unknown>;
+  origin: string;
+  superseded: boolean;
+  created_at: string;
+}
+
+export interface FindingVerification {
+  id: string;
+  finding_id: string;
+  claim_id: string;
+  origin: "report" | "submit_proof" | "manual";
+  status: "pending" | "running" | "completed" | "failed";
+  verdict: "" | "proven" | "refuted" | "unverifiable";
+  level: number;
+  reason: string;
+  detail: string;
+  assumptions: string[] | null;
+  trials: FindingProofTrial[] | null;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface FindingProof {
+  mode: "off" | "annotate";
+  state: FindingProofState;
+  level: number;
+  reason: string;
+  claim: FindingProofClaim | null;
+  claims_used: number;
+  claims_max: number;
+  running: boolean;
+  verifications: FindingVerification[];
+}
+
 export interface FindingRetest {
   id: number;
   finding_id: number;
@@ -1017,6 +1079,7 @@ export interface Settings {
   task_auto_title_enabled: boolean; // auto-generate the task name when an Agent creates a task
   chat_auto_title_enabled: boolean; // auto-generate the conversation title after the first chat message
   agent_traffic_binding: boolean; // Agents bind traffic evidence automatically, on by default; does not affect manual binding
+  finding_proof_mode: "off" | "annotate"; // the server verifies claims and shows the verdict; nothing is gated on it
   llm_record: boolean; // LLM recording toggle (off by default); when off, no LLM calls are recorded
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored
   // (the values are never returned). On PUT, send the corresponding field to set/clear.

@@ -54,6 +54,10 @@ type Server struct {
 	jwtKey    []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
 	basicAuth basicAuthGate
 
+	// proofs is the finding verifier, created on first use (see findingProofs).
+	proofOnce sync.Once
+	proofs    *findingVerifier
+
 	// mcpStoreOverride replaces the PostgreSQL-backed MCP server store in tests.
 	mcpStoreOverride mcpStore
 	// mcpCreateMu serializes MCP task creation so a token's quota check and the
@@ -274,6 +278,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireTools(m.pg, domainReg) // built-in tools table: filter by agent + override description/schema + inject defaults
 		seedPrompts(m.pg)          // seed built-in agents' default prompt bodies into agent_prompts (only when empty)
 		s.seedOrchestrationTools() // seed the P2 cross-task orchestration tools into the tools table (bindable per agent)
+		// Finding verification: give report_finding its claim parameter on databases
+		// seeded before it existed, hand the agents the verifier, and finish the
+		// jobs an earlier process left behind.
+		s.seedFindingProofTools()
+		agent.FindingProof = s.findingProofs()
+		go s.findingProofs().drain(s.ctx)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -969,6 +979,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exploration/findings/stats", s.findingStats)
 	mux.HandleFunc("GET /api/exploration/findings/export", s.findingsExport)
 	s.registerFindingTraffic(mux)
+	s.registerFindingProof(mux)
 	s.registerRepeater(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}", s.getFinding)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/lineage", s.findingLineage)
@@ -3979,6 +3990,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"browser_screenshot_timestamp_enabled": s.m.pg.GetBool(settingScreenshotTimestamp, defaultScreenshotTimestamp),
 		"opsec_enabled":                        s.m.pg.GetBool(settingOpsecEnabled, false),
 		"agent_traffic_binding":                s.m.pg.GetBool(settingAgentTrafficBinding, defaultAgentTrafficBinding),
+		settingFindingProofMode:                findingProofMode(s.m.pg),
 		"task_intelligence_enabled":            s.m.pg.GetBool(db.SettingTaskIntelligence, db.DefaultTaskIntelligence),
 		db.SettingTaskAutoTitle:                s.m.pg.GetBool(db.SettingTaskAutoTitle, false),
 		db.SettingChatAutoTitle:                s.m.pg.GetBool(db.SettingChatAutoTitle, false),
@@ -4090,6 +4102,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		CredentialAgent     *bool `json:"credential_agent_enabled"`
 		CredentialTraffic   *bool `json:"credential_traffic_binding"`
 		LLMRecord           *bool `json:"llm_record"` // LLM recording switch (off by default); takes effect immediately, no agent rebuild needed
+		// Finding verification: "off" or "annotate" (see findingProofMode).
+		FindingProofMode *string `json:"finding_proof_mode"`
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled       *bool         `json:"web_search_enabled"`
@@ -4296,6 +4310,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AgentTrafficBinding != nil {
 		if err := s.m.pg.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.FindingProofMode != nil {
+		mode := strings.TrimSpace(*req.FindingProofMode)
+		if mode != findingProofOff && mode != findingProofAnnotate {
+			writeErr(w, 400, "finding_proof_mode must be off or annotate")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingFindingProofMode, mode); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

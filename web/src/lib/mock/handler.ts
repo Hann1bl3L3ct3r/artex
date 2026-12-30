@@ -2284,6 +2284,20 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         })),
     };
   }
+  if (seg[0] === "exploration" && seg[1] === "findings" && seg[3] === "proof" && m === "GET") {
+    // The demo data carries no claims: every finding reads as asserted.
+    return {
+      mode: "annotate",
+      state: "asserted",
+      level: 0,
+      reason: "",
+      claim: null,
+      claims_used: 0,
+      claims_max: 3,
+      running: false,
+      verifications: [],
+    };
+  }
   if (seg[0] === "exploration" && seg[1] === "findings" && seg[3] === "retests") {
     const finding = mockFindings.find((item) => item.id === seg[2]);
     if (!finding) throw new Error("Finding not found");

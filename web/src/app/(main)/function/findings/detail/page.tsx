@@ -18,6 +18,7 @@ import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { FindingAutoChat } from "@/components/finding-auto-chat";
+import { FindingProofBadge, FindingProofPanel } from "@/components/finding-proof-panel";
 import { FindingReproductionPanel } from "@/components/finding-reproduction-panel";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
@@ -287,6 +288,7 @@ function FindingDetailInner() {
                 {ui("findingDetail.editButton")}
               </Button>
             ) : null}
+            {finding.finding_id ? <FindingProofBadge state={finding.proof_state} /> : null}
             {finding.inherited && finding.source_task_id && (
               <Badge variant="outline">
                 {ui("screen.88b75b1fbea969")}
@@ -602,6 +604,15 @@ function FindingDetailInner() {
                     )}
                   </CardContent>
                 </Card>
+                {finding.finding_id ? (
+                  <FindingProofPanel
+                    key={`proof:${finding.finding_id}`}
+                    findingId={finding.finding_id}
+                    contextTask={contextTaskId || undefined}
+                    readOnly={finding.inherited}
+                    onChanged={load}
+                  />
+                ) : null}
                 <FindingRetestPanel
                   key={`retest:${id}`}
                   findingId={id}

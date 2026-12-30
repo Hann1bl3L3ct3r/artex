@@ -1,0 +1,517 @@
+// Package verify decides in code whether a reported finding reproduces.
+//
+// An agent attaches a claim to a finding: the vulnerability class, the recorded
+// request that showed it, where the payload sits in that request, and which
+// oracle can check it. Run then replays the request with values the agent has
+// never seen and judges the responses with a fixed predicate.
+//
+// The package trusts two things only: values it generated, and bytes it
+// received itself. It has no server dependencies; callers inject the traffic
+// store, the sender and the callback listener through Deps.
+package verify
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Oracle names. The set is closed: an agent picks one, it cannot define one.
+const (
+	OracleComputedMarker      = "computed_marker"
+	OracleOASTCallback        = "oast_callback"
+	OracleBooleanDifferential = "boolean_differential"
+	OracleTimingDifferential  = "timing_differential"
+	OracleContentMatch        = "content_match"
+	OracleIdentityDiff        = "identity_diff"
+	OracleRedirectTarget      = "redirect_target"
+
+	// Named in the class policy but not built yet.
+	OracleBrowserExec = "browser_exec"
+	OracleAuthCheck   = "auth_check"
+)
+
+// Reason codes shared by more than one oracle. Oracle-specific codes live next
+// to the oracle that returns them.
+const (
+	ReasonInvalidClaim      = "invalid_claim"
+	ReasonNoOracleForClass  = "no_oracle_for_class"
+	ReasonOracleNotAccepted = "oracle_not_accepted_for_class"
+	ReasonOracleNotBuilt    = "oracle_not_implemented"
+	ReasonExchangeNotFound  = "exchange_not_found"
+	ReasonExchangeUnusable  = "exchange_unusable"
+	ReasonFindNotFound      = "find_not_found"
+	ReasonFindAmbiguous     = "find_ambiguous"
+	ReasonOutOfScope        = "out_of_scope"
+	ReasonNotReplaySafe     = "replay_not_declared_safe"
+	ReasonDeleteNotReplayed = "delete_not_replayed"
+	ReasonBudgetExhausted   = "request_budget_exhausted"
+	ReasonTargetUnreachable = "target_unreachable"
+	ReasonTimeout           = "verification_timeout"
+	ReasonAccessDenied      = "access_denied_on_replay"
+	ReasonVerifierError     = "verifier_error"
+	maxTemplateBytes        = 8 << 10
+	maxTrafficIDBytes       = 128
+	placeholderA            = "${A}"
+	placeholderB            = "${B}"
+	placeholderNonce        = "${NONCE}"
+	placeholderN            = "${N}"
+	placeholderM            = "${M}"
+	placeholderDelay        = "${DELAY}"
+	placeholderOASTURL      = "${OAST_URL}"
+	placeholderOASTHost     = "${OAST_HOST}"
+	placeholderRedirectURL  = "${REDIRECT_URL}"
+	placeholderRedirectHost = "${REDIRECT_HOST}"
+	redirectProbeParentZone = "example.org" // RFC 2606: never resolves to a real party
+)
+
+// Inject says where the payload sits in the recorded request and what replaces
+// it. Find is the payload exactly as it went on the wire.
+type Inject struct {
+	Find     string `json:"find"`
+	Template string `json:"template,omitempty"`
+}
+
+// Claim is the structured statement an agent attaches to a finding.
+type Claim struct {
+	Class          string  `json:"class"`
+	Oracle         string  `json:"oracle"`
+	ProofTrafficID string  `json:"proof_traffic_id,omitempty"`
+	Inject         *Inject `json:"inject,omitempty"`
+	ReplaySafe     bool    `json:"replay_safe,omitempty"`
+
+	// boolean_differential
+	TrueTemplate  string `json:"true_template,omitempty"`
+	FalseTemplate string `json:"false_template,omitempty"`
+
+	// content_match
+	Resource        string `json:"resource,omitempty"`
+	ControlTemplate string `json:"control_template,omitempty"`
+
+	// identity_diff
+	OwnerTrafficID string `json:"owner_traffic_id,omitempty"`
+	OtherTrafficID string `json:"other_traffic_id,omitempty"`
+}
+
+// ClaimError is a claim the verifier cannot act on. Code is a stable reason
+// code; Detail tells the agent what to change.
+type ClaimError struct {
+	Code   string
+	Detail string
+}
+
+func (e *ClaimError) Error() string { return e.Code + ": " + e.Detail }
+
+func claimErr(code, format string, args ...any) *ClaimError {
+	return &ClaimError{Code: code, Detail: fmt.Sprintf(format, args...)}
+}
+
+type classInfo struct {
+	cwe     string
+	oracles []string
+}
+
+// classes is the policy table: which oracles can prove which class. An agent
+// cannot pick a weak check for a serious class because the choice is made here.
+var classes = map[string]classInfo{
+	"rce":               {"CWE-94", []string{OracleComputedMarker, OracleOASTCallback}},
+	"command_injection": {"CWE-78", []string{OracleComputedMarker, OracleOASTCallback}},
+	"code_injection":    {"CWE-94", []string{OracleComputedMarker, OracleOASTCallback}},
+	"ssti":              {"CWE-1336", []string{OracleComputedMarker, OracleOASTCallback}},
+
+	"sqli":            {"CWE-89", []string{OracleComputedMarker, OracleBooleanDifferential, OracleTimingDifferential, OracleOASTCallback}},
+	"nosqli":          {"CWE-943", []string{OracleComputedMarker, OracleBooleanDifferential, OracleTimingDifferential, OracleOASTCallback}},
+	"ldap_injection":  {"CWE-90", []string{OracleComputedMarker, OracleBooleanDifferential, OracleTimingDifferential, OracleOASTCallback}},
+	"xpath_injection": {"CWE-643", []string{OracleComputedMarker, OracleBooleanDifferential, OracleTimingDifferential, OracleOASTCallback}},
+
+	"ssrf": {"CWE-918", []string{OracleOASTCallback, OracleContentMatch}},
+	"xxe":  {"CWE-611", []string{OracleOASTCallback, OracleContentMatch}},
+
+	"path_traversal": {"CWE-22", []string{OracleContentMatch}},
+	"lfi":            {"CWE-98", []string{OracleContentMatch}},
+	"file_read":      {"CWE-22", []string{OracleContentMatch}},
+
+	"xss_reflected": {"CWE-79", []string{OracleBrowserExec}},
+	"xss_stored":    {"CWE-79", []string{OracleBrowserExec}},
+	"xss_dom":       {"CWE-79", []string{OracleBrowserExec}},
+
+	"bola":                  {"CWE-639", []string{OracleIdentityDiff}},
+	"idor":                  {"CWE-639", []string{OracleIdentityDiff}},
+	"broken_access_control": {"CWE-284", []string{OracleIdentityDiff}},
+
+	"default_credentials": {"CWE-1392", []string{OracleAuthCheck}},
+	"weak_credentials":    {"CWE-1391", []string{OracleAuthCheck}},
+	"credential_reuse":    {"", []string{OracleAuthCheck}},
+
+	"open_redirect": {"CWE-601", []string{OracleRedirectTarget}},
+}
+
+// outboundOnlyClasses are proven by any callback: the claim is that the target
+// can be made to send a request. Every other class that uses oast_callback
+// claims execution, so the callback must also carry a value only execution can
+// compute (see oracleOAST).
+var outboundOnlyClasses = map[string]bool{"ssrf": true, "xxe": true}
+
+var builtOracles = map[string]bool{
+	OracleComputedMarker:      true,
+	OracleOASTCallback:        true,
+	OracleBooleanDifferential: true,
+	OracleTimingDifferential:  true,
+	OracleContentMatch:        true,
+	OracleIdentityDiff:        true,
+	OracleRedirectTarget:      true,
+}
+
+// Classes returns every class the policy knows, sorted.
+func Classes() []string {
+	out := make([]string, 0, len(classes))
+	for name := range classes {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OraclesFor returns the oracles accepted for class, or nil when the class has
+// none. The result is a copy.
+func OraclesFor(class string) []string {
+	info, ok := classes[normalizeName(class)]
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), info.oracles...)
+}
+
+// CWE returns the CWE identifier mapped to class, or "".
+func CWE(class string) string { return classes[normalizeName(class)].cwe }
+
+// Built reports whether oracle is implemented in this build.
+func Built(oracle string) bool { return builtOracles[normalizeName(oracle)] }
+
+// BuiltOracles returns the implemented oracle names, sorted.
+func BuiltOracles() []string {
+	out := make([]string, 0, len(builtOracles))
+	for name := range builtOracles {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// ParseClaim decodes a claim. Unknown fields are rejected so that a misspelt
+// field is reported instead of silently ignored. A claim passed as a JSON
+// string that itself holds the object is accepted, because models sometimes
+// double-encode nested arguments.
+func ParseClaim(raw json.RawMessage) (Claim, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return Claim{}, claimErr(ReasonInvalidClaim, "the claim is empty")
+	}
+	if raw[0] == '"' {
+		var inner string
+		if err := json.Unmarshal(raw, &inner); err != nil {
+			return Claim{}, claimErr(ReasonInvalidClaim, "the claim is not a JSON object: %v", err)
+		}
+		raw = bytes.TrimSpace([]byte(inner))
+	}
+	var c Claim
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return Claim{}, claimErr(ReasonInvalidClaim, "the claim does not match the schema: %v", err)
+	}
+	c.Class = normalizeName(c.Class)
+	c.Oracle = normalizeName(c.Oracle)
+	c.Resource = normalizeName(c.Resource)
+	c.ProofTrafficID = strings.TrimSpace(c.ProofTrafficID)
+	c.OwnerTrafficID = strings.TrimSpace(c.OwnerTrafficID)
+	c.OtherTrafficID = strings.TrimSpace(c.OtherTrafficID)
+	return c, nil
+}
+
+var placeholderPattern = regexp.MustCompile(`\$\{[A-Za-z0-9_]*\}`)
+
+// placeholdersIn returns the distinct placeholders written in s.
+func placeholdersIn(s string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range placeholderPattern.FindAllString(s, -1) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func checkPlaceholders(field, s string, allowed ...string) *ClaimError {
+	for _, p := range placeholdersIn(s) {
+		ok := false
+		for _, a := range allowed {
+			if p == a {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			if len(allowed) == 0 {
+				return claimErr(ReasonInvalidClaim, "%s must not contain placeholders, found %s", field, p)
+			}
+			return claimErr(ReasonInvalidClaim, "%s uses %s, which this oracle does not render; allowed: %s", field, p, strings.Join(allowed, " "))
+		}
+	}
+	return nil
+}
+
+func checkTemplate(field, s string) *ClaimError {
+	if s == "" {
+		return claimErr(ReasonInvalidClaim, "%s is required", field)
+	}
+	if len(s) > maxTemplateBytes {
+		return claimErr(ReasonInvalidClaim, "%s is longer than %d bytes", field, maxTemplateBytes)
+	}
+	return nil
+}
+
+func checkTrafficID(field, id string) *ClaimError {
+	if id == "" {
+		return claimErr(ReasonInvalidClaim, "%s is required: the ID of the recorded exchange, from traffic_search", field)
+	}
+	if len(id) > maxTrafficIDBytes {
+		return claimErr(ReasonInvalidClaim, "%s is not a traffic ID", field)
+	}
+	return nil
+}
+
+// Validate checks the claim's structure without touching the network. A nil
+// result means Run can attempt it. The error is always a *ClaimError.
+func (c Claim) Validate() error {
+	if c.Class == "" {
+		return claimErr(ReasonInvalidClaim, "class is required; one of: %s", strings.Join(Classes(), ", "))
+	}
+	info, known := classes[c.Class]
+	if !known {
+		return claimErr(ReasonNoOracleForClass, "class %q has no oracle; the finding stays at level 0 for operator review. Known classes: %s", c.Class, strings.Join(Classes(), ", "))
+	}
+	if c.Oracle == "" {
+		return claimErr(ReasonInvalidClaim, "oracle is required; class %s accepts: %s", c.Class, strings.Join(info.oracles, ", "))
+	}
+	accepted := false
+	for _, o := range info.oracles {
+		if o == c.Oracle {
+			accepted = true
+			break
+		}
+	}
+	if !accepted {
+		return claimErr(ReasonOracleNotAccepted, "oracle %q cannot prove class %s; accepted: %s", c.Oracle, c.Class, strings.Join(info.oracles, ", "))
+	}
+	if !builtOracles[c.Oracle] {
+		return claimErr(ReasonOracleNotBuilt, "oracle %s is not available in this build; the finding stays unverified for operator review", c.Oracle)
+	}
+
+	var err *ClaimError
+	switch c.Oracle {
+	case OracleIdentityDiff:
+		err = c.validateIdentity()
+	default:
+		err = c.validateInjected()
+	}
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c Claim) validateIdentity() *ClaimError {
+	if err := checkTrafficID("owner_traffic_id", c.OwnerTrafficID); err != nil {
+		return err
+	}
+	if err := checkTrafficID("other_traffic_id", c.OtherTrafficID); err != nil {
+		return err
+	}
+	if c.OwnerTrafficID == c.OtherTrafficID {
+		return claimErr(ReasonInvalidClaim, "owner_traffic_id and other_traffic_id must be two different recorded exchanges")
+	}
+	if c.Inject != nil || c.ProofTrafficID != "" {
+		return claimErr(ReasonInvalidClaim, "identity_diff takes owner_traffic_id and other_traffic_id only; remove inject and proof_traffic_id")
+	}
+	return nil
+}
+
+func (c Claim) validateInjected() *ClaimError {
+	if err := checkTrafficID("proof_traffic_id", c.ProofTrafficID); err != nil {
+		return err
+	}
+	if c.Inject == nil {
+		return claimErr(ReasonInvalidClaim, "inject is required: {find, template}")
+	}
+	if err := checkTemplate("inject.find", c.Inject.Find); err != nil {
+		return err
+	}
+	if len(placeholdersIn(c.Inject.Find)) > 0 {
+		// A recorded request cannot contain an unrendered placeholder unless the
+		// agent sent one literally; either way it is not a payload to replace.
+		return claimErr(ReasonInvalidClaim, "inject.find is the payload as it was sent and must not contain placeholders")
+	}
+	tmpl := c.Inject.Template
+
+	switch c.Oracle {
+	case OracleComputedMarker:
+		if err := checkTemplate("inject.template", tmpl); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("inject.template", tmpl, placeholderA, placeholderB, placeholderNonce); err != nil {
+			return err
+		}
+		if !strings.Contains(tmpl, placeholderA) || !strings.Contains(tmpl, placeholderB) {
+			return claimErr(ReasonInvalidClaim, "inject.template must multiply %s by %s so the target computes a product the verifier can look for", placeholderA, placeholderB)
+		}
+
+	case OracleOASTCallback:
+		if err := checkTemplate("inject.template", tmpl); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("inject.template", tmpl, placeholderOASTURL, placeholderOASTHost, placeholderA, placeholderB, placeholderNonce); err != nil {
+			return err
+		}
+		if !strings.Contains(tmpl, placeholderOASTURL) && !strings.Contains(tmpl, placeholderOASTHost) {
+			return claimErr(ReasonInvalidClaim, "inject.template must contain %s or %s", placeholderOASTURL, placeholderOASTHost)
+		}
+		if !outboundOnlyClasses[c.Class] && (!strings.Contains(tmpl, placeholderA) || !strings.Contains(tmpl, placeholderB)) {
+			return claimErr(ReasonInvalidClaim,
+				"class %s claims execution, so the callback must carry a computed value: make the payload append the product of %s and %s to the callback path, for example curl %s/$((%s*%s)). A bare callback only proves an outbound request",
+				c.Class, placeholderA, placeholderB, placeholderOASTURL, placeholderA, placeholderB)
+		}
+
+	case OracleBooleanDifferential:
+		if tmpl != "" {
+			return claimErr(ReasonInvalidClaim, "boolean_differential takes true_template and false_template; remove inject.template")
+		}
+		if err := checkTemplate("true_template", c.TrueTemplate); err != nil {
+			return err
+		}
+		if err := checkTemplate("false_template", c.FalseTemplate); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("true_template", c.TrueTemplate, placeholderN); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("false_template", c.FalseTemplate, placeholderN, placeholderM); err != nil {
+			return err
+		}
+		if strings.Count(c.TrueTemplate, placeholderN) < 2 {
+			return claimErr(ReasonInvalidClaim, "true_template must compare %s with itself, for example %s=%s", placeholderN, placeholderN, placeholderN)
+		}
+		if !strings.Contains(c.FalseTemplate, placeholderN) || !strings.Contains(c.FalseTemplate, placeholderM) {
+			return claimErr(ReasonInvalidClaim, "false_template must compare %s with %s, for example %s=%s", placeholderN, placeholderM, placeholderN, placeholderM)
+		}
+		if strings.ReplaceAll(c.FalseTemplate, placeholderM, placeholderN) != c.TrueTemplate {
+			// Without this an agent could offer two different record IDs as the
+			// "true" and "false" variants and get two different pages.
+			return claimErr(ReasonInvalidClaim, "true_template and false_template must be identical except that false_template writes %s where true_template writes the second %s", placeholderM, placeholderN)
+		}
+
+	case OracleTimingDifferential:
+		if err := checkTemplate("inject.template", tmpl); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("inject.template", tmpl, placeholderDelay); err != nil {
+			return err
+		}
+		if !strings.Contains(tmpl, placeholderDelay) {
+			return claimErr(ReasonInvalidClaim, "inject.template must contain %s, the number of seconds the payload waits", placeholderDelay)
+		}
+
+	case OracleContentMatch:
+		if tmpl != "" && tmpl != c.Inject.Find {
+			return claimErr(ReasonInvalidClaim, "content_match replays the recorded payload unchanged; remove inject.template")
+		}
+		if _, ok := resources[c.Resource]; !ok {
+			return claimErr(ReasonInvalidClaim, "resource must be one of: %s", strings.Join(Resources(), ", "))
+		}
+		if err := checkTemplate("control_template", c.ControlTemplate); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("control_template", c.ControlTemplate); err != nil {
+			return err
+		}
+		if c.ControlTemplate == c.Inject.Find {
+			return claimErr(ReasonInvalidClaim, "control_template must be a harmless value that differs from inject.find")
+		}
+
+	case OracleRedirectTarget:
+		if err := checkTemplate("inject.template", tmpl); err != nil {
+			return err
+		}
+		if err := checkPlaceholders("inject.template", tmpl, placeholderRedirectURL, placeholderRedirectHost); err != nil {
+			return err
+		}
+		if !strings.Contains(tmpl, placeholderRedirectURL) && !strings.Contains(tmpl, placeholderRedirectHost) {
+			return claimErr(ReasonInvalidClaim, "inject.template must contain %s or %s", placeholderRedirectURL, placeholderRedirectHost)
+		}
+	}
+
+	if c.Oracle != OracleBooleanDifferential && (c.TrueTemplate != "" || c.FalseTemplate != "") {
+		return claimErr(ReasonInvalidClaim, "true_template and false_template belong to boolean_differential only")
+	}
+	if c.Oracle != OracleContentMatch && (c.Resource != "" || c.ControlTemplate != "") {
+		return claimErr(ReasonInvalidClaim, "resource and control_template belong to content_match only")
+	}
+	if c.OwnerTrafficID != "" || c.OtherTrafficID != "" {
+		return claimErr(ReasonInvalidClaim, "owner_traffic_id and other_traffic_id belong to identity_diff only")
+	}
+	return nil
+}
+
+// Schema is the JSON Schema of a claim, shared by report_finding and
+// submit_proof so the two tools cannot drift apart.
+func Schema() map[string]any {
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	classList := make([]any, 0, len(classes))
+	for _, c := range Classes() {
+		classList = append(classList, c)
+	}
+	oracleList := make([]any, 0, len(builtOracles))
+	for _, o := range BuiltOracles() {
+		oracleList = append(oracleList, o)
+	}
+	resourceList := make([]any, 0, len(resources))
+	for _, r := range Resources() {
+		resourceList = append(resourceList, r)
+	}
+	return map[string]any{
+		"type": "object",
+		"description": "How the server can reproduce this finding without trusting you. It replays the recorded request with values you never see and decides in code. " +
+			"Without a claim the finding stays unproven.",
+		"properties": map[string]any{
+			"class":            map[string]any{"type": "string", "enum": classList, "description": "vulnerability class; it decides which oracles are accepted"},
+			"oracle":           map[string]any{"type": "string", "enum": oracleList, "description": "the check to run; must be one the class accepts"},
+			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff"),
+			"inject": map[string]any{
+				"type":        "object",
+				"description": "where the payload sits in the recorded request and what replaces it",
+				"properties": map[string]any{
+					"find": str("the payload exactly as it went on the wire, same encoding; must occur exactly once in the request target, headers and body"),
+					"template": str("replacement for find, in the same encoding, with placeholders the server fills in: " +
+						"${A} ${B} (random primes; computed_marker needs their product in the response), ${DELAY} (seconds; timing_differential), " +
+						"${OAST_URL} ${OAST_HOST} (oast_callback), ${REDIRECT_URL} ${REDIRECT_HOST} (redirect_target)"),
+				},
+				"required": []any{"find"},
+			},
+			"replay_safe":      map[string]any{"type": "boolean", "description": "set true only when repeating this request several times does no damage; required for any method other than GET, HEAD or OPTIONS. DELETE is never replayed"},
+			"true_template":    str("boolean_differential: replacement for find whose condition is true, written with ${N}=${N}"),
+			"false_template":   str("boolean_differential: the same text with the second ${N} written as ${M}"),
+			"resource":         map[string]any{"type": "string", "enum": resourceList, "description": "content_match: what the response is expected to contain"},
+			"control_template": str("content_match: a harmless value for the same parameter; its response must not contain the resource"),
+			"owner_traffic_id": str("identity_diff: recorded request where identity A reads its own object"),
+			"other_traffic_id": str("identity_diff: recorded request where identity B asks for the same object with its own credentials"),
+		},
+		"required": []any{"class", "oracle"},
+	}
+}

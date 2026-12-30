@@ -11,6 +11,7 @@ import {
   SearchIcon,
   SettingsIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -51,6 +52,7 @@ export default function SystemSettingsPage() {
   const [settingQuery, setSettingQuery] = React.useState("");
   const [activeCategory, setActiveCategory] = React.useState("system");
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(true);
+  const [findingProof, setFindingProof] = React.useState(true);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
   const [braveKeySet, setBraveKeySet] = React.useState(false);
@@ -136,6 +138,7 @@ export default function SystemSettingsPage() {
     setBrowserScreenshotTimestamp(s.browser_screenshot_timestamp_enabled !== false);
     setOpsecEnabled(!!s.opsec_enabled);
     setAgentTrafficBinding(s.agent_traffic_binding !== false);
+    setFindingProof(s.finding_proof_mode !== "off");
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
     setBraveKeySet(!!s.brave_key_set);
@@ -380,6 +383,22 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => {
         setAgentTrafficBinding(!v);
+        toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const toggleFindingProof = (v: boolean) => {
+    setFindingProof(v);
+    setSaving(true);
+    api
+      .setSettings({ finding_proof_mode: v ? "annotate" : "off" })
+      .then((s) => {
+        apply(s);
+        toast.success(v ? t("settings.findingProofEnabled") : t("settings.findingProofDisabled"));
+      })
+      .catch((e) => {
+        setFindingProof(!v);
         toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
       })
       .finally(() => setSaving(false));
@@ -849,6 +868,35 @@ export default function SystemSettingsPage() {
                   checked={agentTrafficBinding}
                   disabled={!loaded || saving}
                   onCheckedChange={toggleAgentTrafficBinding}
+                />
+              </CardContent>
+            </Card>
+
+            <Card
+              className={`${isSettingVisible("traffic", "settings.keywords.findingProof") ? "" : "hidden"} mb-4 break-inside-avoid md:mb-6`}
+            >
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ShieldCheckIcon className="size-4" />
+                  {t("settings.findingProof")}
+                </CardTitle>
+                <CardDescription id="finding-proof-description">
+                  {t("settings.findingProofHelp")}
+                  <b>{t("settings.findingProofGate")}</b>
+                  <br />
+                  {t("settings.findingProofDetails")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex items-center justify-between gap-4">
+                <Label htmlFor="finding-proof" className="text-sm font-normal text-muted-foreground">
+                  {findingProof ? t("settings.findingProofOn") : t("settings.findingProofOff")}
+                </Label>
+                <Switch
+                  id="finding-proof"
+                  aria-describedby="finding-proof-description"
+                  checked={findingProof}
+                  disabled={!loaded || saving}
+                  onCheckedChange={toggleFindingProof}
                 />
               </CardContent>
             </Card>

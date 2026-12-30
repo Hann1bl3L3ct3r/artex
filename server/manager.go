@@ -649,6 +649,14 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		pg.Close()
 		return nil, fmt.Errorf("recover finding retests: %w", err)
 	}
+	// A verification that was running when the process stopped keeps no state
+	// between requests: put it back in the queue, the server drains it once up.
+	if n, err := pg.RecoverFindingVerifications(); err != nil {
+		pg.Close()
+		return nil, fmt.Errorf("recover finding verifications: %w", err)
+	} else if n > 0 {
+		log.Printf("[verify] %d interrupted finding verification(s) queued again", n)
+	}
 	if err := pg.EnsureLLMRecordsTable(); err != nil {
 		log.Printf("[llmrec] create table: %v", err)
 	}
