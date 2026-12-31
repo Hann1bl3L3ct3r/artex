@@ -116,7 +116,134 @@ func (t *ToolSet) checkVerifierTarget(rawURL string) error {
 	if dec := db.EvaluateAssetGate(blockRules, allowRules, domains, ips, []string{rawURL}); !dec.Allowed {
 		return fmt.Errorf("target %s blocked by asset gate: %s", rawURL, dec.Reason)
 	}
-	return nil
+	return localTargetRefusal(rawURL, host, allowRules)
+}
+
+// verifierResolveTimeout bounds the one lookup localTargetRefusal makes.
+const verifierResolveTimeout = 2 * time.Second
+
+// verifierResolve looks up the addresses of a host name. It is a variable so
+// that a test does not depend on a resolver.
+var verifierResolve = func(ctx context.Context, host string) ([]net.IP, error) {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		ips = append(ips, a.IP)
+	}
+	return ips, nil
+}
+
+// cloudMetadataAddrs are instance metadata addresses outside the link-local
+// range, which localAddressClass covers already (169.254.169.254).
+var cloudMetadataAddrs = []net.IP{net.ParseIP("fd00:ec2::254"), net.ParseIP("100.100.100.200")}
+
+// localAddressClass names the kind of an address that belongs to the machine
+// ARTEX runs on or to its own link, and returns "" for any other address.
+func localAddressClass(ip net.IP) string {
+	switch {
+	case ip.IsLoopback():
+		return "a loopback address"
+	case ip.IsUnspecified():
+		return "the unspecified address"
+	case ip.IsLinkLocalUnicast():
+		return "a link-local address"
+	case ip.IsMulticast():
+		return "a multicast address"
+	}
+	for _, m := range cloudMetadataAddrs {
+		if m.Equal(ip) {
+			return "an instance metadata address"
+		}
+	}
+	return ""
+}
+
+// numericHost reports whether a host that is no IP address is written in
+// numbers all the same: "2130706433", "0x7f.1", "127.1", "0177.0.0.1". A C
+// resolver reads each of these as an IPv4 address, and no DNS name looks like
+// this, because the last label of one is never a number.
+func numericHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		digits := "0123456789"
+		if len(label) > 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X') {
+			label, digits = label[2:], "0123456789abcdefABCDEF"
+		}
+		if label == "" || strings.Trim(label, digits) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// localTargetRefusal refuses a verifier target on the machine ARTEX runs on or
+// on its link, unless an allow rule of the task names that address.
+//
+// The verifier tools send from the server process, not from the sandbox the
+// agent's shell runs in. From there, loopback is the console API, the database
+// and the recording proxy, and the link-local range holds the metadata service
+// of a cloud host. A target reaches those by giving one of its names such an
+// address, so the name being in scope is not enough: the rule has to match the
+// address. The lookup here and the one the request makes are two lookups. A
+// name that answers differently the second time is not caught; what is caught
+// is the address a name is pointed at and left at.
+func localTargetRefusal(rawURL, host string, allowRules []db.AssetInterceptRule) error {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if i := strings.IndexByte(h, '%'); i >= 0 {
+		h = h[:i] // an IPv6 zone
+	}
+	refuse := func(what string) error {
+		return fmt.Errorf("target %s not checked: %s is %s. The verifier tools send from the ARTEX host itself, so such an address is refused unless an allow rule of the task names it (an IP or CIDR rule). The request was not sent", rawURL, host, what)
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		class := localAddressClass(ip)
+		if class == "" {
+			return nil
+		}
+		if _, _, ok := db.MatchAssetInterceptRules(allowRules, nil, []string{ip.String()}, []string{rawURL}); ok {
+			return nil
+		}
+		return refuse(class)
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		if _, _, ok := db.MatchAssetInterceptRules(allowRules, []string{h}, []string{"127.0.0.1", "::1"}, []string{rawURL}); ok {
+			return nil
+		}
+		return refuse("a name of the local machine")
+	}
+	if numericHost(h) {
+		return fmt.Errorf("target %s not checked: %s is an address in a form a resolver may read as any IPv4 address; write it as four decimal numbers. The request was not sent", rawURL, host)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), verifierResolveTimeout)
+	defer cancel()
+	resolved, err := verifierResolve(ctx, h)
+	if err != nil {
+		// A name this host cannot resolve is not one of its own addresses. It may
+		// still resolve where the request leaves from, such as an upstream proxy.
+		return nil
+	}
+	var local []string
+	class := ""
+	for _, ip := range resolved {
+		if c := localAddressClass(ip); c != "" {
+			local = append(local, ip.String())
+			class = c
+		}
+	}
+	if len(local) == 0 {
+		return nil
+	}
+	// The name is in scope or it would not have come this far. Only a rule on
+	// the address itself says that the operator means this machine.
+	if _, _, ok := db.MatchAssetInterceptRules(allowRules, nil, local, nil); ok {
+		return nil
+	}
+	return refuse(fmt.Sprintf("a name that resolves to %s, %s", strings.Join(local, ", "), class))
 }
 
 // ---------------------------------------------------------------------------

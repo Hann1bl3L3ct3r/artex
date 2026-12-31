@@ -98,7 +98,10 @@ scope, rules of engagement, and applicable law.
   SAMEORIGIN` and `img-src 'self' data: blob:` CSP. Built-in asset blocklist
   defaults cover `.gov`, `.edu`, `.mil`, and `.int`, wildcard `/0` CIDRs are
   rejected, and only `allow` rules can be time-boxed (`expires_at`): a rule that
-  denies, asks or blocks stays in force until it is switched off or removed. See
+  denies, asks or blocks stays in force until it is switched off or removed. The
+  verifier tools (`verify_graphql`, `race_http`) send from the server process and
+  refuse loopback, link-local and metadata addresses unless an allow rule of the
+  task names the address itself. See
   [`audit/artex-v0.5.0-audit.md`](audit/artex-v0.5.0-audit.md).
 
 ## Supply chain
