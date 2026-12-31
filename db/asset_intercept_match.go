@@ -106,17 +106,48 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	return "", false
 }
 
+// registrySuffixes are the dot patterns that name a registry: government,
+// education, military and treaty organizations. The value says whether the
+// registry also exists under a country code (".gov.uk", ".edu.au", ".mil.kr");
+// ".int" does not.
+var registrySuffixes = map[string]bool{".gov": true, ".edu": true, ".mil": true, ".int": false}
+
+// registrySuffixMatch matches a registry pattern where a registry puts it: as
+// the last label of the name, or as the label before a two-letter country code.
+// "int", "mil", "gov" and "edu" are also ordinary words that people use as a
+// label of their own domain ("host.int.example.org" is an internal host of
+// example.org), and matching them anywhere blocked those hosts as well.
+func registrySuffixMatch(domain, pattern string, underCountry bool) bool {
+	if strings.HasSuffix(domain, pattern) {
+		return true
+	}
+	if !underCountry || len(domain) < len(pattern)+3 {
+		return false
+	}
+	cc := domain[len(domain)-3:]
+	if cc[0] != '.' || !isASCIILetter(cc[1]) || !isASCIILetter(cc[2]) {
+		return false
+	}
+	return strings.HasSuffix(domain[:len(domain)-3], pattern)
+}
+
+func isASCIILetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
 // fuzzyDomainMatch reports whether a partial-domain pattern matches a host name.
 // A pattern that starts with a dot names a domain suffix (".gov", ".gov.cn"), so
-// its match has to end where a label ends: ".int" matches "nato.int" and
-// "host.int.example.org", and it does not match "dc01.corp.internal" or
-// "api.integration.example.com". Any other pattern is a plain substring, as is
-// one that ends in a dot and so carries its own boundary.
+// its match has to end where a label ends: ".corp" matches "db.corp" and
+// "db.corp.example.com", and it does not match "db.corporate.example.com". The
+// registry patterns are narrower still (registrySuffixMatch). Any other pattern
+// is a plain substring, as is one that ends in a dot and so carries its own
+// boundary.
 func fuzzyDomainMatch(domain, pattern string) bool {
 	if !strings.HasPrefix(pattern, ".") || strings.HasSuffix(pattern, ".") {
 		return strings.Contains(domain, pattern)
 	}
 	domain = strings.TrimSuffix(domain, ".")
+	if underCountry, ok := registrySuffixes[pattern]; ok {
+		return registrySuffixMatch(domain, pattern, underCountry)
+	}
 	for from := 0; from < len(domain); {
 		i := strings.Index(domain[from:], pattern)
 		if i < 0 {
