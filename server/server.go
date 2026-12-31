@@ -1128,6 +1128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/mcp", s.pgSaveMCP)
 	mux.HandleFunc("DELETE /api/mcp/{id}", s.pgDeleteMCP)
 	mux.HandleFunc("GET /api/mcp/{id}/tools", s.pgMCPTools)
+	mux.HandleFunc("GET /api/mcp/catalog", s.mcpCatalog)
 	// MCP server (the /mcp endpoint ARTEX exposes externally): switch, access tokens, call audit
 	mux.HandleFunc("GET /api/mcp-server/settings", s.getMCPServerSettings)
 	mux.HandleFunc("PUT /api/mcp-server/settings", s.putMCPServerSettings)

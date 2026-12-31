@@ -1514,6 +1514,38 @@ export interface MCPTool {
   description: string;
 }
 
+/** An entry of the MCP catalogue: what is needed to connect the server of a program that runs next to this one. */
+export interface MCPCatalogEntry {
+  id: string;
+  /** The name the server gets here; its tools are called mcp__<name>__<tool>. */
+  name: string;
+  title: string;
+  summary: string;
+  project: string;
+  license: string;
+  reviewed: string;
+  transport: "http" | "sse";
+  port: number;
+  path: string;
+  /** The address the server would have from here. */
+  url: string;
+  headers: Record<string, string>;
+  auth: "none" | "bearer" | "host";
+  runs: string;
+  start: string;
+  /** The project speaks stdio only, so the start command puts a gateway in front of it. */
+  gateway: boolean;
+  notes: string[];
+  risk: "changes" | "acts";
+  risk_note: string;
+  /** Tools a built-in approval rule holds for the operator. */
+  act_tools: string[];
+  /** Something accepts a connection at the address now. */
+  listening: boolean;
+  /** A server of this name is configured already. */
+  added: boolean;
+}
+
 // ---- Skills ----
 // Fields align with the agentskills.io open specification.
 // description covers both "what the skill does" and "when to use it".

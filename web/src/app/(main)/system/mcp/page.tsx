@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { Agent, MCPServer, MCPTool } from "@/lib/types";
+import type { Agent, MCPCatalogEntry, MCPServer, MCPTool } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -53,6 +53,9 @@ export default function MCPPage() {
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [catalog, setCatalog] = React.useState<MCPCatalogEntry[]>([]);
+  // The catalogue entry the form for a new server was filled from.
+  const [picked, setPicked] = React.useState<MCPCatalogEntry | null>(null);
 
   const load = React.useCallback(() => {
     api
@@ -71,6 +74,13 @@ export default function MCPPage() {
         );
       })
       .catch(() => {});
+    api
+      .mcpCatalog()
+      .then(setCatalog)
+      .catch(() => {
+        // The catalogue is a convenience; a server is added by hand without it.
+        setCatalog([]);
+      });
   }, []);
   React.useEffect(() => {
     load();
@@ -101,14 +111,36 @@ export default function MCPPage() {
 
   function openAdd() {
     setEditing(null);
+    setPicked(null);
     setForm(emptyForm);
     setTools([]);
     setTab("config");
     setOpen(true);
   }
 
+  // An entry fills in the form and nothing else: the operator can change every
+  // field before saving.
+  function pickEntry(entry: MCPCatalogEntry) {
+    setPicked(entry);
+    setForm({
+      name: entry.name,
+      transport: entry.transport,
+      command: "",
+      args: "",
+      url: entry.url,
+      env: envToText(entry.headers),
+      insecure: false,
+    });
+  }
+
+  // The catalogue entry a configured server was added from, found by its name.
+  function entryOf(s: MCPServer): MCPCatalogEntry | undefined {
+    return catalog.find((entry) => entry.name.toLowerCase() === s.name.toLowerCase());
+  }
+
   function openEdit(s: MCPServer) {
     setEditing(s);
+    setPicked(null);
     setForm({
       name: s.name,
       transport: s.transport,
@@ -147,6 +179,15 @@ export default function MCPPage() {
       toast.error(ui("screen.fb19ca44a607a5"));
       return;
     }
+    // A catalogue entry that asks for a token fills in the header up to the
+    // token. Saved like that, the server would only fail when it is switched on.
+    const tokenMissing = Object.entries(parseEnv(form.env)).some(
+      ([key, value]) => key.toLowerCase() === "authorization" && value.toLowerCase() === "bearer",
+    );
+    if (form.transport !== "stdio" && tokenMissing) {
+      toast.error(ui("mcp.tokenMissing"));
+      return;
+    }
     setSaving(true);
     try {
       const base =
@@ -169,10 +210,15 @@ export default function MCPPage() {
       await api.saveMcpServer({
         ...(editing ? { id: editing.id } : {}),
         name: form.name.trim(),
-        enabled: editing ? editing.enabled : true,
+        // A server from the catalogue is not running until the operator starts
+        // it where its program is, so it is added switched off.
+        enabled: editing ? editing.enabled : !picked,
         ...base,
       });
-      toast.success(editing ? ui("screen.1bd91a7d0c53c9") : ui("screen.53b36687882f85"));
+      let done = ui("screen.53b36687882f85");
+      if (editing) done = ui("screen.1bd91a7d0c53c9");
+      else if (picked) done = ui("mcp.catalog.savedOff", { name: form.name.trim() });
+      toast.success(done);
       if (!editing) setOpen(false);
       load();
     } catch (e) {
@@ -209,12 +255,24 @@ export default function MCPPage() {
   }
 
   async function toggleEnabled(s: MCPServer) {
+    const turningOn = !s.enabled;
     try {
-      await api.saveMcpServer({ ...s, enabled: !s.enabled });
-      load();
+      await api.saveMcpServer({ ...s, enabled: turningOn });
     } catch (e) {
       toast.error(ui("screen.37cdfdb143a7a8") + (e as Error).message);
+      return;
     }
+    // A server that was added switched off has never been asked for its tools.
+    // Asking now also says at once whether it can be reached.
+    if (turningOn && !(s.tools && s.tools.length > 0)) {
+      try {
+        const found = await api.refreshMcpServer(s.id);
+        toast.success(ui("screen.536acc520167f3", { v0: found.length }));
+      } catch (e) {
+        toast.error(ui("screen.0c57a1d38e6afa") + (e as Error).message);
+      }
+    }
+    load();
   }
 
   async function toggleVisibility(serverId: number, agentId: string, agentName: string) {
@@ -231,6 +289,91 @@ export default function MCPPage() {
     } catch (e) {
       toast.error(ui("screen.37cdfdb143a7a8") + (e as Error).message);
     }
+  }
+
+  function renderCatalog() {
+    if (catalog.length === 0) return null;
+    return (
+      <div className="mt-4 grid gap-2 rounded-lg border border-dashed p-3">
+        <div className="grid gap-0.5">
+          <Label className="text-sm">{ui("mcp.catalog.title")}</Label>
+          <p className="text-muted-foreground text-xs">{ui("mcp.catalog.hint")}</p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {catalog.map((entry) => {
+            let title = ui("mcp.catalog.notListening", { url: entry.url });
+            if (entry.added) title = ui("mcp.catalog.added", { name: entry.name });
+            else if (entry.listening) title = ui("mcp.catalog.listening", { url: entry.url });
+            return (
+              <Button
+                key={entry.id}
+                type="button"
+                size="sm"
+                variant={picked?.id === entry.id ? "default" : "outline"}
+                disabled={entry.added}
+                title={title}
+                onClick={() => pickEntry(entry)}
+              >
+                {entry.title}
+                {entry.listening && <span className="size-1.5 rounded-full bg-emerald-400" />}
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // What the catalogue says about a server: where it runs, how it is started,
+  // what its tools can do. The text comes from the server as it is.
+  function renderEntry(entry: MCPCatalogEntry) {
+    return (
+      <div className="mt-4 grid gap-3 rounded-lg border bg-muted/40 p-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">{entry.title}</span>
+          <Badge variant={entry.risk === "acts" ? "destructive" : "outline"}>
+            {entry.risk === "acts" ? ui("mcp.catalog.risk.acts") : ui("mcp.catalog.risk.changes")}
+          </Badge>
+          {entry.gateway && <Badge variant="outline">{ui("mcp.catalog.gateway")}</Badge>}
+        </div>
+        <p>{entry.summary}</p>
+        <p className="text-muted-foreground text-xs">{entry.risk_note}</p>
+        <div className="grid gap-1">
+          <span className="text-muted-foreground text-xs">{ui("mcp.catalog.runs")}</span>
+          <p>{entry.runs}</p>
+        </div>
+        <div className="grid gap-1">
+          <span className="text-muted-foreground text-xs">{ui("mcp.catalog.start")}</span>
+          <code className="break-all rounded border bg-background px-2 py-1.5 font-mono text-xs">{entry.start}</code>
+          {entry.start.includes("ADDRESS") && (
+            <span className="text-muted-foreground text-xs">{ui("mcp.catalog.address")}</span>
+          )}
+        </div>
+        <div className="grid gap-1">
+          <span className="text-muted-foreground text-xs">{ui("mcp.catalog.notes")}</span>
+          <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed">
+            {entry.notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
+        {entry.act_tools.length > 0 && (
+          <div className="grid gap-1">
+            <span className="text-muted-foreground text-xs">{ui("mcp.catalog.actTools")}</span>
+            <div className="flex flex-wrap gap-1">
+              {entry.act_tools.map((tool) => (
+                <code key={tool} className="rounded border bg-background px-1.5 py-0.5 font-mono text-xs">
+                  {tool}
+                </code>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="text-muted-foreground text-xs">
+          {ui("mcp.catalog.source", { project: entry.project, commit: entry.reviewed, license: entry.license })}
+        </p>
+      </div>
+    );
   }
 
   function renderForm() {
@@ -357,6 +500,8 @@ export default function MCPPage() {
     );
   }
 
+  const editingEntry = editing ? entryOf(editing) : undefined;
+
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div>
@@ -450,6 +595,7 @@ export default function MCPPage() {
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
+                {editingEntry && renderEntry(editingEntry)}
                 {renderForm()}
                 <div className="flex gap-2 pt-2 pb-6">
                   <Button onClick={saveForm} disabled={saving}>
@@ -463,6 +609,8 @@ export default function MCPPage() {
             </Tabs>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+              {renderCatalog()}
+              {picked && renderEntry(picked)}
               {renderForm()}
               <div className="pt-2 pb-6">
                 <Button onClick={saveForm} disabled={saving}>

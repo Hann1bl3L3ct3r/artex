@@ -74,6 +74,7 @@ import type {
   LLMRetryPolicy,
   LLMTask,
   LocalRuntime,
+  MCPCatalogEntry,
   MCPServer,
   MCPTool,
   MissingSkill,
@@ -1630,6 +1631,7 @@ export const api = {
   deleteMcpServer: (id: number) => del<{ deleted: number }>(`/mcp/${id}`),
   mcpTools: (id: number) => get<{ tools: MCPTool[] }>(`/mcp/${id}/tools`).then((r) => arr(r.tools)),
   refreshMcpServer: (id: number) => post<{ tools: MCPTool[] }>(`/mcp/${id}/refresh`, {}).then((r) => arr(r.tools)),
+  mcpCatalog: () => get<{ entries: MCPCatalogEntry[] | null }>("/mcp/catalog").then((r) => arr(r.entries)),
 
   // ---- asset sync (ScopeSentry data source) ----
   ssStatus: () =>
