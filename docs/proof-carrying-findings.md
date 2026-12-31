@@ -704,6 +704,11 @@ payload; requests to another host; a frame from another origin; a paused task;
 and one claim end to end. It needs node, the Playwright module and Chromium,
 so it runs only with `ARTEX_TEST_BROWSER=1` and is skipped otherwise.
 
+The claims an agent is taught to write are checked as well: every claim shown in a
+playbook skill passes `ParseClaim` and `Validate`, every class in the table of
+section 6.2 is named by a playbook and every oracle has an example
+(`internal/skillcheck`, `docs/playbook-skills.md`).
+
 ## 12. Known limits
 
 - **An emulation of a vulnerable application** passes `computed_marker` and

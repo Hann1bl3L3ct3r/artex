@@ -42,7 +42,7 @@ used to read it were kept elsewhere and run with Python's isolated mode.
 | The 29 custom tool scripts (embedded in the installer as text, extracted for reading) | read in full |
 | Intercept rules, MCP presets, environment profiles, install wrappers | read in full |
 | The decoy and stealth skills | read in full |
-| The other skill files (595 Markdown files in all) | swept by pattern; about 8 read |
+| The other skill files (595 Markdown files in all) | swept by pattern; about 10 read; every file name listed |
 | Binary files: one PNG, three PDFs | structure checked: no scripts, no automatic actions, no embedded files, no data after the end marker. Byte sequences that look like a script marker occur only inside compressed streams |
 | Other documents and the tests | skimmed |
 
@@ -113,11 +113,16 @@ No file of the kit was copied. What is taken is written again on this tree.
 | **Offline helpers** (from `jwt_decode`, `jwt_alg_none`, `jwt_crack`, `hash_identify`, `payload_encode`, `secret_scan`) | The package `offline` and four tools: `jwt_token`, `hash_identify`, `encode_payload`, `secret_scan`. Every path is resolved to its real path and confined to the working directory or the image's word list directory, links included (A-5). A word-list search is bounded in time and in how many run at once, because it runs in the server process. `secret_scan` masks what it shows and marks a canary token, using the detector of `docs/decoy-detection.md`. |
 | **Probes** (from `cors_check`, `open_redirect_check`, `graphql_introspect`, `s3_bucket_check`, `subdomain_takeover_check`, `dns_axfr_check`, `tls_inspect`) | The package `probe` and one tool, `surface_check`, with seven checks. The kit's scripts sent their own requests, with a fixed host (`evil.example`) in the payload and the script's own reading as the result. Here a check opens no connection: the server holds each request to the task's scope rules and the local-address guard (the weakness of A-3 is not repeated: an empty allow list does not switch the guard off), paces it, sends HTTP through the recording proxy and names the exchange. Every made-up host is random and under a reserved domain. Five oracles were added to the finding verifier (`cors_grant`, `schema_introspection`, `bucket_listing`, `zone_transfer`, `tls_handshake`), so a finding of a check is proven by the server with values of its own. `subdomain_takeover` ends as a candidate and claims nothing on a third party's service. See `docs/agent-helper-tools.md`. |
 
+### Done third
+
+| Item | What was written here |
+|---|---|
+| **Playbook skills** (from the topics of `vulnerability-playbooks`, `web-exploitation`, `web-payloads-advanced`, `cve-research-fingerprint` and the storage and TLS files of `cloud-and-infra-security`) | Nine skills, `playbook-*`, one for each family of claims the finding verifier proves: code execution, query injection, request forgery and external entities, file read, access control, script injection, credentials, exposed surface, and known vulnerabilities of a fingerprinted product. The kit's files were used as a list of topics and nothing else: each playbook was written for this tree, names only programs the image holds and the tools an agent has here, and ends in the claim for its class with the rules that make the server accept it. The 281 files of the kit's largest directory became nine playbooks because the kit splits by payload (`sqli_blind`, `sqli_error`, `sqli_time`, `sqli_union`) and repeats files across directories, where a playbook here covers what one family of oracles proves. A new check, `internal/skillcheck`, fails the tests when a playbook holds a fill-in field, a character outside ASCII, a placeholder that is not the verifier's, a claim the verifier rejects, or the name of a tool this build does not have. The first two are defects section 4 found in the kit's files, held here as rules. The same change fixes a defect of this tree: a default skill an operator switched off came back at the next start. See `docs/playbook-skills.md`. |
+
 ### Planned, in this order
 
 | Item | Form |
 |---|---|
-| Skills | A curated set: de-duplicated, placeholders removed, English only, each playbook ending in a claim. |
 | MCP presets | Seven of the twelve (Ghidra, IDA, radare2, Binary Ninja, Frida, Burp, Metasploit), as catalogue entries that are off until the operator switches them on. |
 | Egress through a hop | The idea only: an authenticated forwarder used as the recording proxy's upstream, scoped by resolved address, with no remote command execution (A-1 to A-4, A-6). |
 | Command and control | Sliver only, written again: off unless the task opts in, approval on every tasking call, sessions bound to the task's assets. The other three adapters are one generic REST client whose paths could not be matched to either product's API. |
@@ -132,6 +137,9 @@ No file of the kit was copied. What is taken is written again on this tree.
 | Scanner wrappers (nmap, nuclei, ffuf, sqlmap, httpx, subfinder, dig, whois) | Agents already run these through Bash, under about thirty built-in rules that a wrapper would have to repeat. |
 | Environment and stealth profiles | Nothing to port (section 4). Per-host pacing and back-off would be worth building at the recording proxy. |
 | The redirector and relay as written | A-1 to A-4 and A-6. |
+| Skills for Active Directory, internal networks, cloud identity, mobile, AI systems, source review, reverse engineering, post-exploitation and containers (`ad-*`, `pentest-internal-network`, the rest of `cloud-and-infra-security`, `mobile-security-playbooks`, `pentest-mobile`, `ai-redteam`, `code-audit-playbooks`, `reverse-engineering-playbook`, `post-exploitation`, `container-security-playbooks`, `exploit-development`, `red-team-operations`) | The verifier has no oracle for what they find, so a playbook could not end in a claim: its findings would rest on the agent's word, which is what the curated set exists to avoid. The six `ad-*` files are the best written of the kit and are the first to take once there is an oracle for a domain login. Web flaws without an oracle (request smuggling, cache poisoning, race conditions, business logic) have no playbook for the same reason. Where the method of a playbook can itself end in a result without an oracle (a forged token that is accepted, a login form, a blind stored script), the playbook says how to report it without a claim. |
+| Methodology and recon skills (`end-to-end-pentest`, `pentest-web-methodology`, `bugbounty-hunter`, `recon-oneliners`) | Planning and recon are done here by the planner and by the `api-recon` and `nuclei-scan` skills. The two long methodology files exist in English and in Portuguese and are a checklist of the classes the playbooks cover. |
+| `c2-operations`, `redirector-operations`, `stealth-fingerprint-control`, `decoy-honeypot-detection` | They describe parts of the kit that are planned below, not taken, or already built here (`docs/decoy-detection.md`). |
 | The installer and the secrets validator | Excluded by the operator. |
 
 ## 6. Verification
@@ -159,6 +167,10 @@ from the traffic store and has the verifier prove the claim.
 Not verified for the second group: the checks against a real cloud storage provider, a real hosted
 service's page for an unclaimed name or a public name server; the alias lookup against a live
 resolver; `cve_lookup` with an API key.
+
+The third group, the playbooks, is text. `internal/skillcheck` was run on the same host: every claim the playbooks show is accepted by `verify.ParseClaim` and `Validate`, and the check was seen to fail when two playbooks were changed for one run to hold a fill-in field, a resource the verifier does not know, a script payload without the verifier's function and a tool name that does not exist; the files were then put back. For this group the names of all 595 skill files of the kit were listed and each directory's size, name and description read; two more files were read in full.
+
+Not verified for the third group: a playbook followed by a live model, and the claims against a real target (the tests check their structure; what each oracle proves is tested in `verify/`).
 
 Not verified: the trap detector against content served by a real deception product (the tests use
 files written for them), the MCP tool-name rule against the tool lists of real servers other than the

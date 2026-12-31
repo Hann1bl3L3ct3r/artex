@@ -1,0 +1,151 @@
+# Playbook skills
+
+Nine skills that tell an agent how to test for one family of flaws and how to
+end the test in a claim the server proves (`docs/proof-carrying-findings.md`).
+They are the curated set taken from the review of a third-party toolkit
+(`audit/artex-arsenal-kit-audit.md`); each was written for this tree.
+
+A skill is a directory under `skills/` with a `SKILL.md`. An agent that can
+see a skill is shown its name and description on every turn and loads the
+instructions with the `Skill` tool when the work in front of it matches.
+
+## 1. The set
+
+| Skill | Claim classes | Oracles its claims use |
+| --- | --- | --- |
+| `playbook-code-execution` | `ssti`, `command_injection`, `code_injection`, `rce` | `computed_marker`, `oast_callback` |
+| `playbook-query-injection` | `sqli`, `nosqli`, `xpath_injection`, `ldap_injection` | `computed_marker`, `boolean_differential`, `timing_differential` |
+| `playbook-ssrf-xxe` | `ssrf`, `xxe` | `oast_callback`, `content_match` |
+| `playbook-file-read` | `path_traversal`, `lfi`, `file_read` | `content_match` |
+| `playbook-access-control` | `bola`, `idor`, `broken_access_control` | `identity_diff` |
+| `playbook-xss` | `xss_reflected`, `xss_stored`, `xss_dom` | `browser_exec` |
+| `playbook-credentials` | `default_credentials`, `weak_credentials`, `credential_reuse` | `auth_check` |
+| `playbook-exposed-surface` | `cors_misconfiguration`, `open_redirect`, `graphql_introspection`, `public_bucket_listing`, `dns_zone_transfer`, `deprecated_tls` | `cors_grant`, `redirect_target`, `schema_introspection`, `bucket_listing`, `zone_transfer`, `tls_handshake` |
+| `playbook-known-cve` | the class of the flaw a CVE describes | by class |
+
+Together they name every class the verifier knows and show a claim for every
+oracle it has. A test holds that true (section 4), so a class or an oracle
+added to the verifier without a playbook that teaches it fails the build.
+
+## 2. What a playbook holds
+
+Each has the same parts, in this order:
+
+1. **Where to look**: the inputs and features where the flaw lives.
+2. **Method**: numbered steps from a baseline to proof, with the payloads and
+   the commands. Every program named is in the image
+   (`image/tool-inventory.txt`). Every step stops at proof: arithmetic, a
+   callback, one harmless read. What changes the target (writes, shells,
+   denial of service) is left to the task's constraints.
+3. **What is not this bug**: the look-alikes that produce false findings.
+4. **Proof**: the claim, as JSON an agent can copy the shape of, and the rules
+   that make the server accept it. Where a result of the method has no oracle
+   (a forged token that is accepted, a login form, a blind stored script), the
+   playbook says so and says how to report it without a claim.
+
+What the playbooks add over the general guidance an agent already has is the
+detail that decides whether a claim is proven. Some examples:
+
+- A shell variable written with braces is read by the server as a placeholder
+  and rejected, so a command injection payload uses `$IFS` without them.
+- A payload inside base64 or a binary serialization cannot carry a
+  placeholder, so that finding is reported without a claim.
+- A forged token is not a second user and must not be offered to
+  `identity_diff`, whose verdict tells the reviewer that two users were
+  compared.
+- `auth_check` sends one login with a wrong password, so the claim is left
+  out where one failure locks the account.
+- A stored script claim repeats the request that stores the payload and
+  leaves a copy behind.
+
+## 3. Who sees them
+
+The nine playbooks are visible to the **worker** and to the **pentest** agent
+in a new installation, and on an existing one from the first start after the
+upgrade. Other agents do not get them: a planner plans, and an assistant has
+no use for a test method.
+
+The listing costs each of those agents about 2.9 KB of prompt on every turn,
+the earlier `api-recon` entry included. A playbook itself is between 5 and
+7 KB and is loaded only when the agent asks for it; once loaded it stays in
+the conversation.
+
+To switch one off, open the **Skills** page of the console, select the skill
+and switch it off for the agent. The choice is kept: default
+bindings are made once for each skill and agent, recorded in the setting
+`builtin_skill_visibility_seeded`, and never made again. Before this record
+existed, a default binding that an operator removed came back at the next
+start; that is fixed with this change.
+
+A skill directory can be replaced by mounting your own over `/app/skills`
+(`docker-compose.safe.yml`). A mounted directory that lacks the playbooks
+leaves their bindings pointing at nothing, which is harmless.
+
+## 4. The rules, and the test that holds them
+
+`internal/skillcheck` reads `skills/` the way the server does and fails the
+tests when a rule is broken. For every skill:
+
+- the frontmatter parses and has a name and a one-line description;
+- the description is at most 500 bytes, the length at which the `Skill` tool
+  cuts it;
+- the directory name is one the server accepts.
+
+For a playbook (a directory named `playbook-*`), in addition:
+
+| Rule | Why |
+| --- | --- |
+| The frontmatter name is the directory name | The name an agent passes to `Skill` is the name the operator sees and binds. |
+| Printable ASCII only | The repository's English and ASCII rule for shipped text. |
+| No fill-in field such as `{target}` | The toolkit's files were prompt templates of another framework; a field nobody fills in reaches the agent as text. |
+| No placeholder but the verifier's | A claim that holds any other is rejected (`verify.Placeholders`). |
+| At least one claim, and every claim shown passes `verify.ParseClaim` and `Validate` | A playbook ends in proof, and an example the verifier rejects teaches the agent to write claims that fail. |
+| An identifier with an underscore in running text is a tool, a parameter, a class or an oracle of this build | A tool that is renamed or removed does not stay in a playbook. The set is read from the tool definitions, not listed by hand. |
+| At most 10 KB | A loaded playbook is paid for on every later turn. |
+
+Across the set:
+
+- every class of `verify.Classes()` is named and every oracle of
+  `verify.BuiltOracles()` has a claim;
+- every skill bound by default exists, every playbook is bound to the worker
+  and the pentest agent, and the default listing of an agent takes at most
+  half of what the `Skill` tool shows before it drops descriptions.
+
+`internal/toolinventory` already reads the Markdown under `skills/` and fails
+when it names a program the image does not hold.
+
+| Test | What it holds |
+| --- | --- |
+| `TestShippedSkillsFollowTheRules` | the rules above, on the files in the repository |
+| `TestPlaybooksCoverWhatTheVerifierProves` | classes and oracles are covered |
+| `TestDefaultBindingsMatchTheSkillsOnDisk` | bindings, and the listing as the `Skill` tool builds it |
+| `TestCheckPlaybook`, `TestCheckSkill` | each rule finds a file written to break it |
+| `TestBuiltinSkillsAreBoundByDefault` (`db`) | a new database has the bindings |
+| `TestASkillSwitchedOffStaysOffAcrossRestarts` (`db`) | a removed binding stays removed |
+| `TestSkillVisibilitySeedHandlesNewSkillsAndOldDatabases` (`db`) | a skill added later is bound once; a database from before the record is handled |
+
+## 5. Writing another
+
+1. Create `skills/playbook-NAME/SKILL.md` with `name: playbook-NAME` and a
+   description that says what it tests and when to use it. Avoid a colon
+   followed by a space in the description: it ends a plain YAML value, and a
+   frontmatter that does not parse loads as a skill with no description.
+2. Follow the four parts of section 2. Write tools in running text
+   (`traffic_search`), and everything else that has an underscore as code.
+3. End in a claim. If the flaw has no oracle, the playbook belongs with the
+   verifier work that adds one, not in this set.
+4. Add the directory to `builtinSkillVisibility` in `db/db.go`.
+5. Run `go test ./internal/skillcheck/... ./internal/toolinventory/...`.
+
+## 6. What is not covered
+
+- No playbook was run by a live model against a target. The tests prove the
+  claims are well formed and the tools exist; they do not prove an agent
+  follows the method well.
+- The claims in the playbooks are validated in structure. Whether an oracle
+  proves such a claim against a real target is the subject of the verifier's
+  own tests (`docs/proof-carrying-findings.md`, section 11).
+- Areas the verifier has no oracle for have no playbook: Active Directory and
+  internal networks, cloud identity, mobile applications, AI systems, source
+  review, reverse engineering and post-exploitation. The audit record lists
+  them with the reason.

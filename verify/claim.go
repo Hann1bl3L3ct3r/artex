@@ -248,6 +248,20 @@ func BuiltOracles() []string {
 	return out
 }
 
+// Placeholders returns every placeholder a claim can hold, sorted. The set is
+// closed: an oracle renders the ones it accepts and a claim that holds any
+// other is rejected, so text that teaches an agent to write claims may name
+// these and no others.
+func Placeholders() []string {
+	out := []string{
+		placeholderA, placeholderB, placeholderNonce, placeholderN, placeholderM, placeholderDelay,
+		placeholderOASTURL, placeholderOASTHost, placeholderRedirectURL, placeholderRedirectHost,
+		placeholderOriginHost, placeholderXSSFn,
+	}
+	sort.Strings(out)
+	return out
+}
+
 func normalizeName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 // ParseClaim decodes a claim. Unknown fields are rejected so that a misspelt
