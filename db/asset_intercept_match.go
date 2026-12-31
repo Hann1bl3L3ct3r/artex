@@ -75,7 +75,7 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	case "fuzzy_domain":
 		lp := strings.ToLower(p)
 		for _, d := range domains {
-			if d != "" && strings.Contains(strings.ToLower(d), lp) {
+			if d != "" && fuzzyDomainMatch(strings.ToLower(d), lp) {
 				return d, true
 			}
 		}
@@ -104,6 +104,31 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 		}
 	}
 	return "", false
+}
+
+// fuzzyDomainMatch reports whether a partial-domain pattern matches a host name.
+// A pattern that starts with a dot names a domain suffix (".gov", ".gov.cn"), so
+// its match has to end where a label ends: ".int" matches "nato.int" and
+// "host.int.example.org", and it does not match "dc01.corp.internal" or
+// "api.integration.example.com". Any other pattern is a plain substring, as is
+// one that ends in a dot and so carries its own boundary.
+func fuzzyDomainMatch(domain, pattern string) bool {
+	if !strings.HasPrefix(pattern, ".") || strings.HasSuffix(pattern, ".") {
+		return strings.Contains(domain, pattern)
+	}
+	domain = strings.TrimSuffix(domain, ".")
+	for from := 0; from < len(domain); {
+		i := strings.Index(domain[from:], pattern)
+		if i < 0 {
+			return false
+		}
+		end := from + i + len(pattern)
+		if end == len(domain) || domain[end] == '.' {
+			return true
+		}
+		from += i + 1
+	}
+	return false
 }
 
 // MatchAssetInterceptRules returns the first active rule that matches the given domain/IP/URL candidates, plus the specific value matched.
@@ -166,15 +191,28 @@ func (a *Asset) InterceptLabel() string {
 	return fmt.Sprintf("asset#%d[%s] %s", a.ID, a.Type, target)
 }
 
-// hasEnabledRule reports whether the rule set contains any currently active rule.
-func hasEnabledRule(rules []AssetInterceptRule) bool {
-	now := time.Now()
+// hasAllowList reports whether the task has an allow list at all. An allow rule
+// that has expired still counts: its entry stops matching and the list stays a
+// list, so a task whose time-boxed scope ran out allows nothing instead of
+// everything. Only a rule the operator disabled is left out.
+func hasAllowList(rules []AssetInterceptRule) bool {
 	for _, r := range rules {
-		if r.ActiveAt(now) {
+		if r.Enabled {
 			return true
 		}
 	}
 	return false
+}
+
+// allowListExpired reports whether every enabled allow rule has expired.
+func allowListExpired(rules []AssetInterceptRule) bool {
+	now := time.Now()
+	for _, r := range rules {
+		if r.ActiveAt(now) {
+			return false
+		}
+	}
+	return true
 }
 
 // AssetGateDecision is the verdict of the "block first, then allow" gate for one set of candidates.
@@ -189,13 +227,17 @@ type AssetGateDecision struct {
 //  3. Otherwise allow.
 //
 // When allowRules is empty / has no enabled entries, the allow gate is inactive (i.e. no whitelist, allow everything),
-// so that "no allow rules configured" does not block every asset.
+// so that "no allow rules configured" does not block every asset. An enabled allow rule that has expired
+// matches nothing and still keeps the gate active: see hasAllowList.
 func EvaluateAssetGate(blockRules, allowRules []AssetInterceptRule, domains, ips, urls []string) AssetGateDecision {
 	if rule, _, ok := MatchAssetInterceptRules(blockRules, domains, ips, urls); ok {
 		return AssetGateDecision{Allowed: false, Reason: rule.Reason()}
 	}
-	if hasEnabledRule(allowRules) {
+	if hasAllowList(allowRules) {
 		if _, _, ok := MatchAssetInterceptRules(allowRules, domains, ips, urls); !ok {
+			if allowListExpired(allowRules) {
+				return AssetGateDecision{Allowed: false, Reason: "every allow (whitelist) rule of the task has expired; testing is not permitted until the operator renews one"}
+			}
 			return AssetGateDecision{Allowed: false, Reason: "outside the task's allowed (whitelist) scope; testing is not permitted"}
 		}
 	}
@@ -240,7 +282,7 @@ func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInt
 		allowRules = ta
 	}
 	// Neither block rules nor enabled allow rules → nothing to decide, allow everything.
-	if len(blockRules) == 0 && !hasEnabledRule(allowRules) {
+	if len(blockRules) == 0 && !hasAllowList(allowRules) {
 		return nil, nil
 	}
 	assets, err := s.GetByIDs(ids)
