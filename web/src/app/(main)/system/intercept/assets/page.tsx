@@ -109,9 +109,29 @@ type RuleForm = {
   kind: AssetInterceptKind;
   pattern: string;
   note: string;
+  expires_at: string | null;
+  ttl_preset: string;
 };
 
-const defaultForm = (): RuleForm => ({ enabled: true, kind: "fuzzy_domain", pattern: "", note: "" });
+const defaultForm = (): RuleForm => ({
+  enabled: true,
+  kind: "fuzzy_domain",
+  pattern: "",
+  note: "",
+  expires_at: null,
+  ttl_preset: "never",
+});
+
+function formatAssetRuleExpiry(expiresAt?: string | null): { label: string; expired: boolean } | null {
+  if (!expiresAt) return null;
+  const ts = Date.parse(expiresAt);
+  if (Number.isNaN(ts)) return null;
+  const expired = ts <= Date.now();
+  return {
+    label: expired ? "Expired" : `Expires ${new Date(ts).toLocaleString()}`,
+    expired,
+  };
+}
 
 // Light frontend validation (matches the backend: only exact_ip / cidr are format-checked; the rest defers to the backend).
 function frontValidate(form: RuleForm, ui: UITranslate): string | null {
@@ -161,7 +181,14 @@ export default function AssetInterceptPage() {
 
   function openEdit(rule: AssetInterceptRule) {
     setEditing(rule);
-    setForm({ enabled: rule.enabled, kind: rule.kind, pattern: rule.pattern, note: rule.note });
+    setForm({
+      enabled: rule.enabled,
+      kind: rule.kind,
+      pattern: rule.pattern,
+      note: rule.note,
+      expires_at: rule.expires_at ?? null,
+      ttl_preset: rule.expires_at ? "keep" : "never",
+    });
     setOpen(true);
   }
 
@@ -171,7 +198,14 @@ export default function AssetInterceptPage() {
       toast.error(err);
       return;
     }
-    const payload = { ...form, pattern: form.pattern.trim() };
+    const { ttl_preset, ...rest } = form;
+    const ttlMinutes = ttl_preset === "never" || ttl_preset === "keep" ? 0 : Number(ttl_preset);
+    const payload = {
+      ...rest,
+      pattern: form.pattern.trim(),
+      expires_at: ttl_preset === "keep" ? form.expires_at : null,
+      ...(ttlMinutes > 0 ? { ttl_minutes: ttlMinutes } : {}),
+    };
     setSaving(true);
     try {
       if (editing) {
@@ -267,12 +301,24 @@ export default function AssetInterceptPage() {
                       </code>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {rule.builtin && (
                           <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
                             {ui("screen.95e35aabd9a9ff")}
                           </Badge>
                         )}
+                        {(() => {
+                          const exp = formatAssetRuleExpiry(rule.expires_at);
+                          if (!exp) return null;
+                          return (
+                            <Badge
+                              variant={exp.expired ? "destructive" : "outline"}
+                              className="shrink-0 px-1.5 py-0 text-[10px] font-normal"
+                            >
+                              {exp.label}
+                            </Badge>
+                          );
+                        })()}
                         <span className="truncate">{rule.note}</span>
                       </div>
                     </TableCell>
@@ -363,6 +409,29 @@ export default function AssetInterceptPage() {
             </Field>
 
             <Separator />
+
+            <Field
+              label="Expiration (optional)"
+              hint="Time-boxed rules stop matching immediately when expired."
+            >
+              <Select value={form.ttl_preset} onValueChange={(v) => set({ ttl_preset: v })}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="never">Never expires</SelectItem>
+                  {form.expires_at ? (
+                    <SelectItem value="keep">
+                      Keep current ({new Date(form.expires_at).toLocaleString()})
+                    </SelectItem>
+                  ) : null}
+                  <SelectItem value="15">15 minutes</SelectItem>
+                  <SelectItem value="60">1 hour</SelectItem>
+                  <SelectItem value="240">4 hours</SelectItem>
+                  <SelectItem value="1440">24 hours</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
 
             <div className="flex items-center gap-3">
               <Switch id="asset-rule-enabled" checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} />

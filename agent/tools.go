@@ -57,6 +57,7 @@ type ToolSet struct {
 	ts              *db.ExplorationStore
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	proxyAddr       string
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the
@@ -128,6 +129,9 @@ func (t *ToolSet) SetNotify(fn func()) { t.notify = fn }
 
 // SetNotifyFinding wires the finding-wake callback (see ToolSet.notifyFinding).
 func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = fn }
+
+// SetProxyAddr configures the recording proxy URL for deterministic HTTP verifier tools.
+func (t *ToolSet) SetProxyAddr(addr string) { t.proxyAddr = addr }
 
 // EnrichTrigger is the enrichment engine seen from the tool layer (see package
 // enrich). Kept as an interface here to avoid coupling agent → enrich.
@@ -563,6 +567,10 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 						}
 					} else {
 						m["pct"] = cov.Pct
+					}
+					if cc, err := t.as.TaskClassCoverage(t.taskID); err == nil && cc != nil && cc.AssetsTotal > 0 {
+						m["class_coverage"] = cc
+						m["class_coverage_note"] = "class_coverage tracks which vulnerability problem domains (auth/authz/injection/xss/ssrf/file/logic/exposure/service) have a fact or finding anchored to each in-scope asset (including negative results). Missing means not yet examined, not vulnerable; use it to dispatch targeted follow-up intents for genuine gaps."
 					}
 				}
 			}

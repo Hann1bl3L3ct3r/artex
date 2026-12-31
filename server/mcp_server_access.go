@@ -171,10 +171,16 @@ func (a mcpAccess) clientAddr(r *http.Request) (netip.Addr, bool) {
 	return client, true
 }
 
-// permits reports whether the source may call /mcp.
+// permits reports whether the source may call /mcp. When no explicit allowlist
+// is configured, /mcp defaults to loopback-only callers so enabling the
+// endpoint without entries never exposes it to the open network. Operators who
+// want remote callers add explicit IPs/CIDRs (or 0.0.0.0/0 to allow all IPv4).
 func (a mcpAccess) permits(addr netip.Addr, known bool) bool {
-	if len(a.allowed) == 0 {
-		return true
+	if !known {
+		return false
 	}
-	return known && mcpPrefixesContain(a.allowed, addr)
+	if len(a.allowed) == 0 {
+		return addr.IsLoopback()
+	}
+	return mcpPrefixesContain(a.allowed, addr)
 }

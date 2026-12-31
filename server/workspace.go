@@ -22,23 +22,140 @@ const (
 	maxWorkspaceUpload = 512 << 20 // 512 MiB per upload request
 )
 
-// wsResolve maps a user-supplied relative path to an absolute path INSIDE the work
-// dir. It returns ok=false if the path would escape the root. filepath.Clean on a
-// rooted copy collapses any ".." so nothing can climb above the root.
+// wsResolve maps a user-supplied relative path to an absolute path strictly
+// INSIDE the work dir, rejecting both lexical traversal ("..") and symlinks
+// (including dangling symlinks) whose resolved target escapes s.m.dir.
 func (s *Server) wsResolve(rel string) (string, bool) {
 	base := filepath.Clean(s.m.dir)
-	rel = strings.TrimPrefix(strings.TrimSpace(rel), "/")
-	clean := filepath.Clean("/" + rel) // e.g. "/a/../../etc" → "/etc" (still rooted at "/")
-	abs := filepath.Clean(filepath.Join(base, clean))
-	if abs != base && !strings.HasPrefix(abs, base+string(os.PathSeparator)) {
+	resolvedBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		// Fall back to the cleaned base if the directory does not exist yet.
+		resolvedBase = base
+	}
+	rel = strings.TrimSpace(rel)
+	if strings.ContainsRune(rel, 0) {
 		return "", false
 	}
-	return abs, true
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	rel = strings.TrimPrefix(rel, "/")
+	clean := filepath.Clean("/" + rel) // e.g. "/a/../../etc" → "/etc" (still rooted at "/")
+	abs := filepath.Clean(filepath.Join(base, clean))
+	if !pathWithinRoot(base, abs) {
+		return "", false
+	}
+	resolved, ok := resolveConfinedWorkspacePath(resolvedBase, base, abs)
+	if !ok {
+		return "", false
+	}
+	return resolved, true
+}
+
+func pathWithinRoot(root, candidate string) bool {
+	if candidate == root {
+		return true
+	}
+	return strings.HasPrefix(candidate, root+string(os.PathSeparator))
+}
+
+// resolveConfinedWorkspacePath resolves symlinks along abs (including dangling
+// leaf or intermediate symlinks, bounded at 40 hops) and confirms the final
+// destination stays inside resolvedBase.
+func resolveConfinedWorkspacePath(resolvedBase, rawBase, abs string) (string, bool) {
+	// Fast path: path already exists and resolves cleanly.
+	if eval, err := filepath.EvalSymlinks(abs); err == nil {
+		eval = filepath.Clean(eval)
+		if !pathWithinRoot(resolvedBase, eval) {
+			return "", false
+		}
+		return eval, true
+	}
+	// Walk path segments relative to rawBase, inspecting each component with
+	// Lstat + Readlink so dangling symlinks pointing outside resolvedBase are
+	// rejected before Write/Mkdir can follow them.
+	rel, err := filepath.Rel(rawBase, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	if rel == "." {
+		return resolvedBase, true
+	}
+	cur := resolvedBase
+	parts := strings.Split(rel, string(os.PathSeparator))
+	hops := 0
+	const maxSymlinkHops = 40
+	for len(parts) > 0 {
+		seg := parts[0]
+		parts = parts[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			cur = filepath.Dir(cur)
+			if !pathWithinRoot(resolvedBase, cur) {
+				return "", false
+			}
+			continue
+		}
+		next := filepath.Join(cur, seg)
+		info, lerr := os.Lstat(next)
+		if lerr != nil {
+			if os.IsNotExist(lerr) {
+				// Remaining tail does not exist yet; verify lexically inside root.
+				tail := append([]string{next}, parts...)
+				final := filepath.Clean(filepath.Join(tail...))
+				if !pathWithinRoot(resolvedBase, final) {
+					return "", false
+				}
+				return final, true
+			}
+			return "", false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxSymlinkHops {
+				return "", false
+			}
+			target, rerr := os.Readlink(next)
+			if rerr != nil {
+				return "", false
+			}
+			var dest string
+			if filepath.IsAbs(target) {
+				dest = filepath.Clean(target)
+			} else {
+				dest = filepath.Clean(filepath.Join(cur, target))
+			}
+			if !pathWithinRoot(resolvedBase, dest) {
+				return "", false
+			}
+			relDest, rerr := filepath.Rel(resolvedBase, dest)
+			if rerr != nil {
+				return "", false
+			}
+			cur = resolvedBase
+			if relDest != "." {
+				parts = append(strings.Split(relDest, string(os.PathSeparator)), parts...)
+			}
+			continue
+		}
+		cur = next
+		if !pathWithinRoot(resolvedBase, cur) {
+			return "", false
+		}
+	}
+	return cur, true
 }
 
 // wsRel renders an absolute path back as a workspace-relative path (forward slashes).
 func (s *Server) wsRel(abs string) string {
 	base := filepath.Clean(s.m.dir)
+	if eval, err := filepath.EvalSymlinks(base); err == nil {
+		base = eval
+	}
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == "." {
 		return ""
@@ -76,7 +193,18 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]wsEntry, 0, len(ents))
+	base := filepath.Clean(s.m.dir)
+	if eval, err := filepath.EvalSymlinks(base); err == nil {
+		base = eval
+	}
 	for _, e := range ents {
+		// Skip symlinks pointing outside the workspace root so directory listings
+		// never surface or follow external files.
+		if e.Type()&os.ModeSymlink != 0 {
+			if _, ok := resolveConfinedWorkspacePath(base, base, filepath.Join(abs, e.Name())); !ok {
+				continue
+			}
+		}
 		info, err := e.Info()
 		if err != nil {
 			continue
@@ -222,15 +350,11 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 // report can render a saved browser screenshot with a normal Markdown image URL.
 func (s *Server) wsPreview(w http.ResponseWriter, r *http.Request) {
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	abs, ok := s.wsResolve(rawPath)
 	if filepath.IsAbs(rawPath) {
-		base := filepath.Clean(s.m.dir)
-		candidate := filepath.Clean(rawPath)
-		ok = candidate == base || strings.HasPrefix(candidate, base+string(os.PathSeparator))
-		if ok {
-			abs = candidate
-		}
+		writeErr(w, 400, "invalid path")
+		return
 	}
+	abs, ok := s.wsResolve(rawPath)
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -240,7 +364,7 @@ func (s *Server) wsPreview(w http.ResponseWriter, r *http.Request) {
 	// findings/screenshots/finding-<node>-step-<n>.png, while the files live
 	// under the per-conversation session directory. Resolve that exact suffix
 	// in the newest matching session so the links stay portable across reports.
-	if (err != nil || fi.IsDir()) && !filepath.IsAbs(rawPath) {
+	if err != nil || fi.IsDir() {
 		if fallback, found := s.findSessionPreview(rawPath); found {
 			abs = fallback
 			fi, err = os.Stat(abs)
@@ -292,14 +416,22 @@ func (s *Server) findSessionPreview(rawPath string) (string, bool) {
 	}
 	var newest string
 	var newestTime int64
+	resolvedRoot := root
+	if eval, err := filepath.EvalSymlinks(root); err == nil {
+		resolvedRoot = eval
+	}
 	for _, candidate := range matches {
-		info, statErr := os.Stat(candidate)
+		resolved, ok := resolveConfinedWorkspacePath(resolvedRoot, root, candidate)
+		if !ok {
+			continue
+		}
+		info, statErr := os.Stat(resolved)
 		if statErr != nil || info.IsDir() {
 			continue
 		}
 		mtime := info.ModTime().UnixNano()
 		if newest == "" || mtime > newestTime {
-			newest, newestTime = candidate, mtime
+			newest, newestTime = resolved, mtime
 		}
 	}
 	return newest, newest != ""
