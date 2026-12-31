@@ -70,11 +70,14 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("ARTEX", password);
-      auth.setToken(token);
+      const res = await api.login("ARTEX", password, auth.getDeviceToken() ?? undefined);
+      auth.setToken(res.token);
+      if (res.device_token) auth.setDeviceToken(res.device_token);
       window.location.replace("/function/tasks");
-    } catch {
-      setError("auth.invalidCredentials");
+    } catch (err) {
+      // A throttled address is not a wrong password, and saying so sends the operator after the wrong problem.
+      const code = (err as { code?: string } | null)?.code;
+      setError(code === "too_many_requests" ? "auth.tooManyAttempts" : "auth.invalidCredentials");
     } finally {
       setLoading(false);
     }

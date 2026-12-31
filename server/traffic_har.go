@@ -75,7 +75,7 @@ func (s *Server) exportTrafficHAR(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-ARTEX-HAR-Exported", "0")
 		w.Header().Set("X-ARTEX-HAR-Total-Matched", "0")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"log":{"version":"1.2","creator":{"name":"FailSafe ARTEX","version":"v0.3.32"},"entries":[]}}`))
+		_, _ = w.Write([]byte(`{"log":{"version":"1.2","creator":{"name":"FailSafe ARTEX","version":"v0.5.0-failsafe.1"},"entries":[]}}`))
 		return
 	}
 	pageQuery := traffic.PageQuery{

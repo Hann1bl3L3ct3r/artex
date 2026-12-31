@@ -609,7 +609,9 @@ func (v *findingVerifier) bindProof(ctx context.Context, findingID, verification
 	}
 	if _, err := v.s.evidenceStore().BindDirect(ctx, findingID, items); err != nil {
 		log.Printf("[verify] finding %d: storing the proof exchanges of run %d failed: %v", findingID, verificationID, err)
+		return
 	}
+	v.s.refreshFindingVerification(ctx, findingID)
 }
 
 // pacedSender waits for the task's request slot before each send. The wait is

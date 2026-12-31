@@ -478,7 +478,7 @@ func (s *Server) stageBackupUpload(ctx context.Context, body io.Reader) (*backup
 			_ = os.RemoveAll(upload)
 		}
 	}()
-	if err := extractTarZst(body, upload, backupMaxFiles); err != nil {
+	if err := extractTarZst(body, upload, uploadExtractLimits(upload, backupMaxFiles)); err != nil {
 		return nil, "", fmt.Errorf("unpack failed: %w", err)
 	}
 	manifest, err := readBackupManifest(upload)

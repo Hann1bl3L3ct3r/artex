@@ -191,14 +191,15 @@ func completedRFC(unix int64) string {
 
 // ---- TrafficExchange (frontend "TrafficExchange") ---- ts as RFC3339.
 type TrafficExchangeDTO struct {
-	ID          string `json:"id"`
-	TS          string `json:"ts"`
-	Host        string `json:"host"`
-	Method      string `json:"method"`
-	URL         string `json:"url"`
-	Status      int    `json:"status"`
-	ContentType string `json:"content_type"`
-	RespLen     int    `json:"resp_len"`
+	ID          string                 `json:"id"`
+	TS          string                 `json:"ts"`
+	Host        string                 `json:"host"`
+	Method      string                 `json:"method"`
+	URL         string                 `json:"url"`
+	Status      int                    `json:"status"`
+	ContentType string                 `json:"content_type"`
+	RespLen     int                    `json:"resp_len"`
+	WAF         *traffic.WAFAssessment `json:"waf,omitempty"`
 }
 
 func trafficDTOs(ex []traffic.ExchangeMeta) []TrafficExchangeDTO {
@@ -213,6 +214,7 @@ func trafficDTOs(ex []traffic.ExchangeMeta) []TrafficExchangeDTO {
 			Status:      e.Status,
 			ContentType: e.ContentType,
 			RespLen:     e.RespLen,
+			WAF:         e.WAF,
 		})
 	}
 	return out
@@ -371,8 +373,12 @@ type FindingDTO struct {
 	Status               string `json:"status"`         // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | duplicate | risk_accepted
 	Summary              string `json:"summary"`
 	Evidence             string `json:"evidence"`
-	Remark               string `json:"remark,omitempty"` // manual remark
-	Report               string `json:"report,omitempty"` // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+	Remark               string   `json:"remark,omitempty"`              // manual remark
+	CWEID                string   `json:"cwe_id,omitempty"`              // canonical CWE identifier (e.g. CWE-89)
+	CVSSVector           string   `json:"cvss_vector,omitempty"`         // canonical CVSS v3.1 base vector
+	CVSSScore            *float64 `json:"cvss_score,omitempty"`          // deterministic CVSS v3.1 base score
+	VerificationStatus   string   `json:"verification_status,omitempty"` // verified | partial | unverified
+	Report               string   `json:"report,omitempty"`              // detailed report (Markdown); returned only by the detail endpoint, empty in lists
 	ReportConversationID *int64 `json:"report_conversation_id,omitempty"`
 
 	IntentID        string            `json:"intent_id,omitempty"`
@@ -514,9 +520,17 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		Summary:              f.Summary,
 		Evidence:             f.Evidence,
 		Remark:               f.Remark,
+		CWEID:                f.CWEID,
+		CVSSVector:           f.CVSSVector,
+		CVSSScore:            f.CVSSScore,
+		VerificationStatus:   f.VerificationStatus,
 		Report:               f.Report,
 		ReportConversationID: f.ReportConversationID,
 		TS:                   rfc3339(f.CreatedAt),
+	}
+	// A verdict of the proof layer outranks the stored quote check.
+	if status, _, ok := proofVerification(f); ok {
+		d.VerificationStatus = status
 	}
 	if f.ExportCaseID > 0 {
 		d.ID = "case:" + i64s(f.ExportCaseID)

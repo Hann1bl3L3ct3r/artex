@@ -69,27 +69,29 @@ func restoreFindingTrafficTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
 	return err
 }
 
+// archivedFindingDefaults holds every NOT NULL column that findings gained
+// after the table was first created, with the value a row gets when its
+// archive was written before the column existed. json_populate_recordset
+// inserts NULL for a key the archive does not have and never applies the
+// column default, so a column missing here makes every older archive that
+// holds a finding fail to restore. proof_state is not here: see below.
+var archivedFindingDefaults = map[string]any{
+	"status": FindingPending, "name": "", "report": "", "remark": "",
+	"cwe_id": "", "cvss_vector": "", "verification_status": "unverified",
+	"evidence_version": 0, "report_evidence_version": 0,
+	"proof_level": 0, "proof_reason": "", "report_held": 0,
+}
+
 func normalizeArchivedFindingVersions(raw json.RawMessage) (json.RawMessage, error) {
 	rows, err := decodeArchiveRows(raw)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		for _, key := range []string{"evidence_version", "report_evidence_version"} {
+		for key, value := range archivedFindingDefaults {
 			if row[key] == nil {
-				row[key] = 0
+				row[key] = value
 			}
-		}
-		if row["remark"] == nil {
-			row["remark"] = ""
-		}
-		// Archives written before proof columns existed carry none of them, and
-		// json_populate_recordset would insert NULL instead of the default.
-		if row["proof_level"] == nil {
-			row["proof_level"] = 0
-		}
-		if row["proof_reason"] == nil {
-			row["proof_reason"] = ""
 		}
 		// Claims and verification runs are not archived. A finding archived
 		// while its check was still open has nothing left that could close it.

@@ -73,7 +73,7 @@ func TestTaskArchivePackageFilesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	extracted := filepath.Join(dataDir, "restore")
-	if err := extractTaskArchivePackage(archivePath, checksum, extracted); err != nil {
+	if err := extractTaskArchivePackage(archivePath, checksum, extracted, original); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(extracted, filepath.FromSlash(pgdb.TaskArchiveLLMRecordsPath))); err != nil || !bytes.Equal(got, streamBody) {
@@ -92,7 +92,7 @@ func TestTaskArchivePackageFilesRoundTrip(t *testing.T) {
 			t.Fatalf("restored %s = %q, %v; want %q", path, got, err, want)
 		}
 	}
-	if err := extractTaskArchivePackage(archivePath, "deadbeef", filepath.Join(dataDir, "bad-checksum")); err == nil {
+	if err := extractTaskArchivePackage(archivePath, "deadbeef", filepath.Join(dataDir, "bad-checksum"), original); err == nil {
 		t.Fatal("checksum mismatch was accepted")
 	}
 }
@@ -119,7 +119,7 @@ func TestTaskArchivePackageSkipsSymlink(t *testing.T) {
 		t.Fatalf("archive should skip symlink, not fail: %v", err)
 	}
 	extracted := filepath.Join(dataDir, "restore")
-	if err := extractTaskArchivePackage(archivePath, checksum, extracted); err != nil {
+	if err := extractTaskArchivePackage(archivePath, checksum, extracted, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(extracted, "keep.txt")); err != nil || string(got) != "keep me" {
@@ -201,7 +201,7 @@ func TestTaskArchivePackageSkipsUnixSocket(t *testing.T) {
 	}
 
 	extracted := filepath.Join(dataDir, "restore")
-	if err := extractTaskArchivePackage(archivePath, checksum, extracted); err != nil {
+	if err := extractTaskArchivePackage(archivePath, checksum, extracted, 0); err != nil {
 		t.Fatal(err)
 	}
 	installed, err := installTaskArchiveFiles(dataDir, extracted, taskID, 2)
@@ -339,7 +339,7 @@ func TestTaskArchivePackageRejectsTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	if err := extractTaskArchivePackage(path, "", root); err == nil {
+	if err := extractTaskArchivePackage(path, "", root, 0); err == nil {
 		t.Fatal("path traversal archive was accepted")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "escape.txt")); !os.IsNotExist(err) {

@@ -172,6 +172,7 @@ func (s *Server) toolBindFindingTraffic() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			s.refreshFindingVerification(ctx, id)
 			return jsonResult(trafficSummary(list))
 		})
 }

@@ -76,6 +76,35 @@ scope, rules of engagement, and applicable law.
   signing key is generated on first boot and stored in the `artex_key` volume.
 - **Limit egress.** The agent needs network access to the targets you
   authorize. Egress filtering is recommended for production use.
+- **Hostile-target & runtime defenses (`v0.4.0`–`v0.5.0`).** Built-in rules (`v9`) hold
+  container/host-escape primitives (`/var/run/docker.sock`,
+  `/proc/1/root|ns|fd|environ`, `/proc/<any>/environ`, `nsenter`, `chroot /`,
+  `mount --bind`) for the operator, because the same strings are everyday steps
+  against an in-scope target (a file-inclusion payload, a shell on a compromised
+  container) and a rule cannot tell the two apart; an unanswered request is
+  refused. They deny ARTEX container secrets (`/app/keys/jwt.key`, `.env.safe`,
+  and `/app/config.json` as a local path); AST-based `mvdan.cc/sh` shell decoding
+  unwraps quoted/escaped commands before intercept evaluation; post-tool output
+  scanning (`guard/content.go`) marks the agent that read the output for 15
+  minutes on suspected agent-directed prompt injection, so that its shell,
+  file-write and outbound-request calls wait for operator approval, whatever an
+  allow rule says and until the 15 minutes are over; passive honeypot fingerprinting (`guard/honeypot.go`)
+  warns on deception software or corroborated lure artifacts; the workspace file
+  manager and chat attachments reject symlink escapes; password changes revoke
+  prior JWTs (`auth.password_version`); login failures are throttled per IPv4 /
+  IPv6 `/64`, and separately for a browser that has signed in before, so that
+  failures from a shared address do not lock the operator out; optional
+  `ARTEX_SETUP_TOKEN` guards first-run setup, and the setup page asks for it; `/mcp`
+  defaults to loopback-only when `allowed_ips` is empty; the container proxy
+  binds `127.0.0.1:8788`; and HTML console responses enforce `X-Frame-Options:
+  SAMEORIGIN` and `img-src 'self' data: blob:` CSP. Built-in asset blocklist
+  defaults cover `.gov`, `.edu`, `.mil`, and `.int`, wildcard `/0` CIDRs are
+  rejected, and only `allow` rules can be time-boxed (`expires_at`): a rule that
+  denies, asks or blocks stays in force until it is switched off or removed. The
+  verifier tools (`verify_graphql`, `race_http`) send from the server process and
+  refuse loopback, link-local and metadata addresses unless an allow rule of the
+  task names the address itself. See
+  [`audit/artex-v0.5.0-audit.md`](audit/artex-v0.5.0-audit.md).
 
 ## Supply chain
 

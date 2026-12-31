@@ -62,9 +62,11 @@ type Config struct {
 	// the loopback listener and are useful only for local testing.
 	PublicURL string
 	// Zone, when set, adds a host-style callback (token.zone) for payloads that
-	// need a hostname rather than a URL. It does not start a DNS listener; the
-	// operator must point the wildcard at the tunnel.
+	// need a hostname rather than a URL.
 	Zone string
+	// DNSBind, when set (ARTEX_OAST_DNS_BIND, e.g. "127.0.0.1:5353"), starts a
+	// native loopback UDP+TCP DNS callback listener alongside HTTP.
+	DNSBind string
 }
 
 // FromEnv reads the OAST configuration. ok is false unless ARTEX_OAST is truthy.
@@ -76,6 +78,7 @@ func FromEnv() (Config, bool) {
 		Bind:      strings.TrimSpace(os.Getenv("ARTEX_OAST_BIND")),
 		PublicURL: strings.TrimSpace(os.Getenv("ARTEX_OAST_PUBLIC_URL")),
 		Zone:      strings.TrimSpace(os.Getenv("ARTEX_OAST_ZONE")),
+		DNSBind:   strings.TrimSpace(os.Getenv("ARTEX_OAST_DNS_BIND")),
 	}
 	if cfg.Bind == "" {
 		cfg.Bind = "127.0.0.1:0"
@@ -100,12 +103,13 @@ type Token struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
-// OAST is a running HTTP callback listener backed by the OAST tables.
+// OAST is a running HTTP (and optional DNS) callback listener backed by the OAST tables.
 type OAST struct {
 	store   *db.DB
 	cfg     Config
 	server  *http.Server
 	ln      net.Listener
+	dns     *dnsListener
 	limiter *rateLimiter
 	now     func() time.Time
 
@@ -151,6 +155,14 @@ func Open(store *db.DB, cfg Config) (*OAST, error) {
 			log.Printf("[oast] listener stopped: %v", err)
 		}
 	}()
+	if cfg.DNSBind != "" {
+		dl, err := startDNSListener(o, cfg.DNSBind)
+		if err != nil {
+			_ = o.Close()
+			return nil, err
+		}
+		o.dns = dl
+	}
 	return o, nil
 }
 
@@ -186,6 +198,22 @@ func validateConfig(cfg *Config) error {
 		}
 		cfg.Zone = strings.TrimSuffix(strings.ToLower(cfg.Zone), ".")
 	}
+	if cfg.DNSBind != "" {
+		dhost, dport, err := net.SplitHostPort(cfg.DNSBind)
+		if err != nil {
+			return fmt.Errorf("oast: invalid ARTEX_OAST_DNS_BIND %q: %w", cfg.DNSBind, err)
+		}
+		if !isLoopbackHost(dhost) {
+			return fmt.Errorf("oast: DNS bind host %q is not loopback; expose the listener through a tunnel or port-forward instead", dhost)
+		}
+		if dport != "" {
+			p, err := strconv.Atoi(dport)
+			if err != nil || p < 0 || p > 65535 {
+				return fmt.Errorf("oast: invalid DNS bind port %q", dport)
+			}
+		}
+		cfg.DNSBind = net.JoinHostPort(dhost, dport)
+	}
 	return nil
 }
 
@@ -197,10 +225,13 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Close stops the listener. It is safe to call more than once.
+// Close stops the HTTP and optional DNS listeners. It is safe to call more than once.
 func (o *OAST) Close() error {
 	var err error
 	o.closeOnce.Do(func() {
+		if o.dns != nil {
+			_ = o.dns.Close()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		err = o.server.Shutdown(ctx)
@@ -209,8 +240,16 @@ func (o *OAST) Close() error {
 	return err
 }
 
-// Addr returns the listener address actually bound (useful when Bind used :0).
+// Addr returns the HTTP listener address actually bound (useful when Bind used :0).
 func (o *OAST) Addr() string { return o.ln.Addr().String() }
+
+// DNSAddr returns the bound DNS listener address, or "" when DNS is disabled.
+func (o *OAST) DNSAddr() string {
+	if o.dns == nil {
+		return ""
+	}
+	return o.dns.Addr()
+}
 
 // PublicURL returns the configured external base URL, or "" for loopback-only.
 func (o *OAST) PublicURL() string { return o.cfg.PublicURL }

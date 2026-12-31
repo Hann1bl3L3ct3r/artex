@@ -48,7 +48,7 @@ func inlineShellWords(w *syntax.Word, bindings map[string][]string) ([]string, b
 		}
 		return true
 	}
-	if !validParts(w.Parts, false) {
+	if !validParts(w.Parts, false) || wordBraceExpands(w) {
 		return nil, false
 	}
 	envs := [][]string{nil}

@@ -821,9 +821,20 @@ export function TrafficHistory({ taskId }: { taskId?: string }) {
                       <span className="block truncate font-mono text-xs">{e.url}</span>
                     </TableCell>
                     <TableCell>
-                      <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
-                        {e.status}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
+                          {e.status}
+                        </span>
+                        {e.waf ? (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                            title={`${e.waf.vendor_name} (${e.waf.interception}, ${Math.round(e.waf.confidence * 100)}%)`}
+                          >
+                            WAF: {e.waf.vendor_name}
+                          </Badge>
+                        ) : null}
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">{e.content_type}</TableCell>
                     <TableCell className="text-right text-xs tabular-nums">{fmtBytes(e.resp_len)}</TableCell>
@@ -859,8 +870,22 @@ export function TrafficHistory({ taskId }: { taskId?: string }) {
                   <Badge variant="secondary" className={cn("font-mono tabular-nums", statusTone(selected.status))}>
                     {selected.status}
                   </Badge>
+                  {selected.waf ? (
+                    <Badge
+                      variant="outline"
+                      className="border-amber-500/40 bg-amber-500/10 text-xs font-medium text-amber-600 dark:text-amber-400"
+                    >
+                      WAF: {selected.waf.vendor_name} ({selected.waf.interception}, {Math.round(selected.waf.confidence * 100)}%)
+                    </Badge>
+                  ) : null}
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{fmtTime(selected.ts, ui)}</span>
                 </div>
+                {selected.waf && selected.waf.signals.length > 0 ? (
+                  <div className="mt-1 rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">Passive WAF signals:</span>{" "}
+                    {selected.waf.signals.map((s) => s.evidence).join("; ")}
+                  </div>
+                ) : null}
                 <SheetTitle className="break-all font-mono">{selected.host}</SheetTitle>
                 <SheetDescription className="break-all font-mono">{selected.url}</SheetDescription>
                 <div className="flex items-center gap-1 text-xs text-muted-foreground">
