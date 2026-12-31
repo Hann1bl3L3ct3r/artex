@@ -87,10 +87,11 @@ scope, rules of engagement, and applicable law.
   unwraps quoted/escaped commands before intercept evaluation; post-tool output
   scanning (`guard/content.go`) marks the agent that read the output for 15
   minutes on suspected agent-directed prompt injection, so that its shell,
-  file-write and outbound-request calls wait for operator approval, whatever an
-  allow rule says and until the 15 minutes are over; advisory decoy detection
-  (`decoy/`, `docs/decoy-detection.md`) flags hosts that carry the defaults of
-  deception software, bait or canary tokens; the workspace file
+  file-write and outbound-request calls, and its calls of custom tools and of
+  MCP tools other than the built-in browser, wait for operator approval,
+  whatever an allow rule says and until the 15 minutes are over; advisory decoy
+  detection (`decoy/`, `docs/decoy-detection.md`) flags hosts that carry the
+  defaults of deception software, bait or canary tokens; the workspace file
   manager and chat attachments reject symlink escapes; password changes revoke
   prior JWTs (`auth.password_version`); login failures are throttled per IPv4 /
   IPv6 `/64`, and separately for a browser that has signed in before, so that

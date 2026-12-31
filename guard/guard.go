@@ -234,7 +234,7 @@ const TaintAskPrefix = "[Guard]"
 // a poisoned page asks the agent to do. A deny or an ask of a rule stands; it
 // already stops or holds the call.
 func (g *Guard) taintDecision(ctx context.Context, tool string, dec intercept.Decision, matched bool) (intercept.Decision, bool) {
-	if !isTaintEscalatedTool(tool) || (matched && dec.Action != "allow") {
+	if !g.taintEscalated(tool) || (matched && dec.Action != "allow") {
 		return dec, false
 	}
 	mark, active := g.taint.Get(taintKey(ctx))
@@ -249,6 +249,36 @@ func (g *Guard) taintDecision(ctx context.Context, tool string, dec intercept.De
 		TimeoutSeconds: taintAskTimeoutSeconds,
 		TimeoutAction:  "deny",
 	}, true
+}
+
+// taintEscalated reports whether a call of this tool by a marked agent is held.
+// Next to the built-in tools that run a command, write a file or send a request
+// (isTaintEscalatedTool), that is every custom tool and every tool of an MCP
+// server other than the built-in browser, and the tools that define one. A
+// custom tool is a script and an MCP tool acts through another program, so a
+// marked agent that is kept from Bash would otherwise reach the same ends
+// through them; a definition is code that runs later, outside the call that
+// wrote it.
+func (g *Guard) taintEscalated(tool string) bool {
+	if isTaintEscalatedTool(tool) {
+		return true
+	}
+	switch tool {
+	case "create_custom_tool", "update_custom_tool", "create_mcp", "update_mcp":
+		return true
+	}
+	return g.interceptor != nil && g.interceptor.ToolClass(tool) != ""
+}
+
+// untrustedOutput reports whether the output of a tool is scanned for text
+// aimed at the agent: the built-in list, and every custom tool, whose script
+// prints what a target answered as readily as Bash does. MCP tools are in the
+// built-in list by their prefix.
+func (g *Guard) untrustedOutput(tool string) bool {
+	if isUntrustedOutputTool(tool) {
+		return true
+	}
+	return g.interceptor != nil && g.interceptor.ToolClass(tool) == intercept.ClassCustomTools
 }
 
 // taintAskMessage is what the operator reads on the approval: what was found,
@@ -292,7 +322,12 @@ var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit
 //  2. Untrusted-content prompt-injection scan: taints the task/session when tool
 //     output contains agent-directed prompt-injection instructions.
 func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
-	if isUntrustedOutputTool(ev.ToolName) && len(ev.Result) > 0 {
+	// The output of a deferred tool comes back under the dispatcher's name. It
+	// is scanned as the output of the tool that ran, as its call was checked.
+	if name, _, ok := deferredCall(ev); ok {
+		ev.ToolName = name
+	}
+	if g.untrustedOutput(ev.ToolName) && len(ev.Result) > 0 {
 		if assessment := ScanUntrustedJSON(ev.Result); assessment.Suspicious {
 			key := taintKey(ctx)
 			g.taint.MarkOutput(key, TaintMark{Reason: assessment.Reason, Tool: ev.ToolName, Evidence: assessment.Signals[0].Evidence})

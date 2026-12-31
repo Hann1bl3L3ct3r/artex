@@ -392,6 +392,37 @@ func (i *Interceptor) toolEnabledLocked(name string) bool {
 	return i.enabledTools[ClassCustomTools] && i.customTools[name]
 }
 
+// ToolClass names the class a tool belongs to: ClassMCPTools for a tool of an
+// MCP server other than the built-in browser, ClassCustomTools for a custom
+// tool that can be called, and "" for every other tool. It says what the tool
+// is, not whether its class is in the enabled-tools list.
+func (i *Interceptor) ToolClass(name string) string {
+	if strings.HasPrefix(name, mcpToolPrefix) {
+		if isBuiltinBrowserTool(name) {
+			return ""
+		}
+		return ClassMCPTools
+	}
+	if i.db == nil {
+		return ""
+	}
+	i.mu.RLock()
+	loaded, custom := i.enabledTools != nil, i.customTools[name]
+	i.mu.RUnlock()
+	if !loaded {
+		i.mu.Lock()
+		if i.enabledTools == nil {
+			_ = i.loadLocked()
+		}
+		custom = i.customTools[name]
+		i.mu.Unlock()
+	}
+	if custom {
+		return ClassCustomTools
+	}
+	return ""
+}
+
 // isBuiltinBrowserTool reports whether name is a tool of the built-in browser
 // server: mcp__browser__<tool>. A server whose own name merely starts with
 // "browser__" yields a name with a third separator and is not exempt.
