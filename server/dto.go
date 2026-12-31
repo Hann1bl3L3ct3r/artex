@@ -366,8 +366,12 @@ type FindingDTO struct {
 	Status               string `json:"status"`         // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | duplicate | risk_accepted
 	Summary              string `json:"summary"`
 	Evidence             string `json:"evidence"`
-	Remark               string `json:"remark,omitempty"` // manual remark
-	Report               string `json:"report,omitempty"` // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+	Remark               string   `json:"remark,omitempty"`              // manual remark
+	CWEID                string   `json:"cwe_id,omitempty"`              // canonical CWE identifier (e.g. CWE-89)
+	CVSSVector           string   `json:"cvss_vector,omitempty"`         // canonical CVSS v3.1 base vector
+	CVSSScore            *float64 `json:"cvss_score,omitempty"`          // deterministic CVSS v3.1 base score
+	VerificationStatus   string   `json:"verification_status,omitempty"` // verified | partial | unverified
+	Report               string   `json:"report,omitempty"`              // detailed report (Markdown); returned only by the detail endpoint, empty in lists
 	ReportConversationID *int64 `json:"report_conversation_id,omitempty"`
 
 	IntentID        string            `json:"intent_id,omitempty"`
@@ -508,6 +512,10 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		Summary:              f.Summary,
 		Evidence:             f.Evidence,
 		Remark:               f.Remark,
+		CWEID:                f.CWEID,
+		CVSSVector:           f.CVSSVector,
+		CVSSScore:            f.CVSSScore,
+		VerificationStatus:   f.VerificationStatus,
 		Report:               f.Report,
 		ReportConversationID: f.ReportConversationID,
 		TS:                   rfc3339(f.CreatedAt),

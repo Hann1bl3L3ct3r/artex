@@ -22,8 +22,8 @@ import (
 const (
 	archiveDirMode  = 0o700
 	archiveFileMode = 0o600
-	maxArchiveFiles = 1_000_000
-	maxArchiveBytes = int64(1 << 47) // 128 TiB safety ceiling for corrupt headers.
+	maxArchiveFiles = 200_000
+	maxArchiveBytes = int64(16) << 30 // 16 GiB safety ceiling against archive bombs.
 )
 
 type archiveFileMove struct {

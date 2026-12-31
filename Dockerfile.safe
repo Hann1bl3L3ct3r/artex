@@ -77,7 +77,7 @@ RUN CGO_ENABLED=0 go build \
       -trimpath \
       -buildvcs=false \
       -tags embedui \
-      -ldflags="-buildid= -X main.version=v0.4.0-failsafe.1" \
+      -ldflags="-buildid= -X main.version=v0.5.0-failsafe.1" \
       -o /out/artex ./cmd/artex
 
 # ffuf and the ProjectDiscovery tools (the httpx probe, the nuclei scanner,
@@ -420,4 +420,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8787/api/health || exit 1
 
 ENTRYPOINT ["/app/start.sh"]
-CMD ["-addr", ":8787", "-proxy", ":8788"]
+CMD ["-addr", ":8787", "-proxy", "127.0.0.1:8788"]

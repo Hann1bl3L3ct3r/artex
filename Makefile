@@ -1,4 +1,4 @@
-IMAGE ?= failsafe-security/artex:v0.4.0-safe
+IMAGE ?= failsafe-security/artex:v0.5.0-safe
 COMPOSE_BIN ?= $(shell if docker compose version >/dev/null 2>&1; then echo "docker compose"; else echo "docker-compose"; fi)
 COMPOSE ?= $(COMPOSE_BIN) --env-file .env.safe -f docker-compose.safe.yml
 

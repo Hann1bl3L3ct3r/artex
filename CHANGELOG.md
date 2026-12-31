@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [v0.5.0-failsafe.1] - 2026-12-31
+
+### Added
+
+- **Deterministic Go protocol verifiers (`agent/verifiers.go`)**: adds four worker tools — `verify_jwt` (offline header/claim audit, `alg=none`, empty signature, risky `jwk`/`jku`/`x5u`/`kid` headers, weak HMAC secret verification), `verify_graphql` (introspection, root types, custom type count, field-suggestion leakage), `race_http` (2–20 barrier-synchronized concurrent HTTP requests grouped by status/hash/size), and `ingest_openapi_surface` (workspace-confined OpenAPI 3.x / Swagger 2.0 JSON ingestion into `AssetStore`) — all respecting asset intercept rules, recording proxy routing, and the target noise governor.
+- **FIRST CVSS v3.1 scoring, CWE metadata, verified findings & Proof-Carrying PoC Bundles (`cvss/`, `server/finding_poc_bundle.go`)**: adds a zero-dependency CVSS v3.1 base-vector parser/scorer and CWE normalizer (`cvss/`), adds `cwe_id`/`cvss_vector`/`cvss_score`/`verification_status` columns and `PATCH /api/exploration/findings/{id}` validation, deterministically evaluates finding proof strength (`verified`/`partial`/`unverified`) against bound HTTP traffic, and adds `GET /api/exploration/findings/{id}/poc-bundle` (JSON or `?format=zip` with `bundle.json`, `exchanges/*.http`, `reproduce.sh`, and `MANIFEST.sha256`) plus Finding Detail UI controls.
+- **OAST Phase 2 — Native loopback UDP+TCP DNS callback listener (`oast/dns.go`)**: setting `ARTEX_OAST=1` and `ARTEX_OAST_DNS_BIND=127.0.0.1:<port>` starts a loopback UDP+TCP DNS listener (using `github.com/miekg/dns`, zero new dependencies) that correlates `<token>.<zone>` and `<exfil>.<token>.<zone>` queries in the shared `oast_interactions` table polled by `oast_poll`.
+- **Opt-in Target Noise Governor (`internal/egress/governor.go`)**: shared per-host token bucket + jitter + concurrency caps + automatic `429`/`503` backoff (`off` default strict passthrough, `quiet`, `balanced`, `aggressive`), configurable via `ARTEX_NOISE_PROFILE` or at runtime via `GET/PUT /api/settings/noise` and **System → Settings**.
+- **Readiness probe (`GET /api/ready`)**: unauthenticated database connectivity check separated from `/api/health`.
+- **Security audit & ecosystem parity report (`audit/artex-v0.5.0-audit.md`)**: documents all eight `F1`–`F8` fixes and the adversarial comparison against `BaaRai/ARTEX v0.7.3` and `ARTEX-Ultra`.
+
+### Security
+
+- **F1 & F8 — Workspace file manager symlink confinement (`server/workspace.go`)**: `wsResolve` now resolves symlinks strictly inside `s.m.dir` (including dangling symlinks via `os.Lstat` + `os.Readlink` bounded at 40 hops), rejects `..` segments, omits external symlinks in `wsList`, and removes redundant absolute-path acceptance in `wsPreview`.
+- **F2 — Bounded archive extraction ceiling (`server/task_archive_package.go`)**: drops `maxArchiveBytes` from 128 TiB to 16 GiB and `maxArchiveFiles` from 1,000,000 to 200,000.
+- **F3 — Chat attachment path validation (`server/chatupload.go`)**: validates `a.Path` strictly under `uploads/<filename>` inside the session base directory with symlink confinement before composing agent prompts.
+- **F4 — HTTP server keep-alive & header caps (`cmd/artex/main.go`)**: sets `IdleTimeout: 120s` and `MaxHeaderBytes: 1 MiB` while preserving long-lived SSE streams.
+- **F5 — Loopback-only container recording proxy (`Dockerfile.safe`)**: changes default `CMD` from `-proxy :8788` to `-proxy 127.0.0.1:8788`.
+- **F6 — Auth hardening (`server/auth.go`, `server/env_scrub.go`)**: adds monotonic `auth.password_version` JWT revocation on password change, IPv4 `/32` + IPv6 `/64` failed-login rate limiting (20 failures / 5 min → `429`), and optional `ARTEX_SETUP_TOKEN` first-run guard (scrubbed from `os.Environ()` at startup).
+- **F7 — Loopback-default `/mcp` allowlist (`server/mcp_server_access.go`)**: empty `allowed_ips` now permits loopback callers (`127.0.0.1`, `::1`) only; remote callers require explicit IPs/CIDRs.
+- **AST shell-decoded intercept matching (`intercept/shell_decode.go`)**: decodes quoted/escaped/ANSI-C shell commands (`r'm' -rf`, `c\url | s\h`, `$'rm'`) and clustered `curl -XDELETE` flags via `mvdan.cc/sh/v3` before rule evaluation.
+- **Randomized untrusted data envelopes (`agent/data_envelope.go`)**: adds 128-bit crypto/rand nonce framing with zero-width rune stripping and case-insensitive marker neutralization.
+- **Wildcard `/0` CIDR rejection (`db/task_scope.go`)**: rejects `0.0.0.0/0` and `::/0` task scopes.
+- **Console security headers & Markdown same-origin CSP (`server/static_files.go`)**: emits `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, and `Content-Security-Policy: frame-ancestors 'self'; img-src 'self' data: blob:` on HTML console responses.
+
 ## [v0.4.0-failsafe.1] - 2026-12-31
 
 ### Added

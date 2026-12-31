@@ -348,8 +348,8 @@ export const settingsMessages = {
     "HTTP Basic Auth is currently enabled; /mcp remains reachable with an access token alone.",
   "settings.mcpServer.allowlist": "Source allowlist",
   "settings.mcpServer.allowlistHelp":
-    "Only these source addresses may call /mcp. One IP or CIDR per line (for example 203.0.113.7 or 10.0.0.0/8). Leave empty for no source restriction. The allowlist is checked before the token: a source that is not listed is rejected (403) even with a valid token.",
-  "settings.mcpServer.allowlistPlaceholder": "Empty = no source restriction",
+    "Only these source addresses may call /mcp. One IP or CIDR per line (for example 203.0.113.7 or 10.0.0.0/8). Leave empty to allow loopback only (127.0.0.1 / ::1); add explicit IPs/CIDRs for remote callers. The allowlist is checked before the token: a source that is not listed is rejected (403) even with a valid token.",
+  "settings.mcpServer.allowlistPlaceholder": "Empty = loopback only (127.0.0.1 / ::1)",
   "settings.mcpServer.trustedProxies": "Trusted proxies",
   "settings.mcpServer.trustedProxiesHelp":
     "If ARTEX runs behind a reverse proxy (nginx and the like), list the proxy addresses here, one IP or CIDR per line; requests from them use the address in X-Forwarded-For as the source. Left empty, the direct connection address is always used, so every request arriving through a proxy appears to come from the proxy itself. Never list addresses you do not control, or their owner can forge the source.",

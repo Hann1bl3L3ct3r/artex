@@ -36,6 +36,10 @@ type DBFinding struct {
 	AssetIDs             []int64
 	Status               string
 	Remark               string // manual remark
+	CWEID                string
+	CVSSVector           string
+	CVSSScore            *float64
+	VerificationStatus   string // verified | partial | unverified
 	Report               string // detailed report (Markdown); only filled by GetFinding, not included in list queries
 	ReportConversationID *int64 `json:"report_conversation_id,omitempty"`
 	CreatedAt            time.Time
@@ -112,7 +116,9 @@ func (d *DB) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary
 // findingSelectCols is the column list (with task_description join) every finding
 // list query selects, so scanFinding stays in sync across callers.
 const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.name, ''), f.severity, f.summary,
-		f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), COALESCE(f.remark, ''), f.created_at,
+		f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), COALESCE(f.remark, ''),
+		COALESCE(f.cwe_id, ''), COALESCE(f.cvss_vector, ''), f.cvss_score, COALESCE(f.verification_status, 'unverified'),
+		f.created_at,
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
 	(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id)`
 
@@ -126,9 +132,16 @@ func scanFindings(rows interface {
 	for rows.Next() {
 		f := &DBFinding{}
 		var aidsJSON string
+		var cvssScore sql.NullFloat64
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount); err != nil {
+			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark,
+			&f.CWEID, &f.CVSSVector, &cvssScore, &f.VerificationStatus,
+			&f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount); err != nil {
 			return nil, err
+		}
+		if cvssScore.Valid {
+			v := cvssScore.Float64
+			f.CVSSScore = &v
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 		out = append(out, f)
@@ -543,10 +556,16 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 	for rows.Next() {
 		f := &DBFinding{}
 		var aidsJSON string
+		var cvssScore sql.NullFloat64
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark, &f.CreatedAt,
-			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report); err != nil {
+			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark,
+			&f.CWEID, &f.CVSSVector, &cvssScore, &f.VerificationStatus,
+			&f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report); err != nil {
 			return nil, err
+		}
+		if cvssScore.Valid {
+			v := cvssScore.Float64
+			f.CVSSScore = &v
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 		out = append(out, f)
@@ -705,19 +724,25 @@ func (d *DB) FilteredFindingStats(filter FindingFilter) (*FindingStats, error) {
 func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	f := &DBFinding{}
 	var aidsJSON string
+	var cvssScore sql.NullFloat64
 	var reportConv sql.NullInt64
 	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, ''), f.report_conversation_id
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
 		WHERE f.id = $1`, id).Scan(
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark, &f.CreatedAt,
-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report, &reportConv)
+		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.Remark,
+		&f.CWEID, &f.CVSSVector, &cvssScore, &f.VerificationStatus,
+		&f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report, &reportConv)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cvssScore.Valid {
+		v := cvssScore.Float64
+		f.CVSSScore = &v
 	}
 	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 	if reportConv.Valid {
@@ -734,6 +759,34 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 func (d *DB) SetFindingReportConversationID(findingID, conversationID int64) error {
 	_, err := d.Exec(`UPDATE findings SET report_conversation_id=$2 WHERE id=$1`, findingID, conversationID)
 	return err
+}
+
+// SetFindingCWE updates the canonical CWE identifier on a finding.
+func (d *DB) SetFindingCWE(id int64, cweID string) (int64, error) {
+	res, err := d.Exec(`UPDATE findings SET cwe_id=$2 WHERE id=$1`, id, cweID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// SetFindingCVSS updates the canonical CVSS v3.1 vector and computed base score.
+func (d *DB) SetFindingCVSS(id int64, vector string, score *float64) (int64, error) {
+	res, err := d.Exec(`UPDATE findings SET cvss_vector=$2, cvss_score=$3 WHERE id=$1`, id, vector, score)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// SetFindingVerificationStatus persists a finding's proof verification status
+// ("verified", "partial", or "unverified").
+func (d *DB) SetFindingVerificationStatus(id int64, status string) (int64, error) {
+	res, err := d.Exec(`UPDATE findings SET verification_status=$2 WHERE id=$1`, id, status)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // ResolveFindingReportConversation backfills links for reports generated before

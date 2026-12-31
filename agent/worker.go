@@ -418,6 +418,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if w.proxyAddrFn != nil {
 		proxyAddr = w.proxyAddrFn()
 	}
+	tsx.SetProxyAddr(proxyAddr)
 	sysBody := workerSystem(proxyAddr, w.proxyCACert, w.workDir)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker obeys them strictly while executing

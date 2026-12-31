@@ -457,6 +457,42 @@ function FindingDetailInner() {
                       )}
                     </FieldRow>
 
+                    {/* Proof verification & CVSS/CWE */}
+                    <FieldRow label="Verification">
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                        {finding.verification_status || "unverified"}
+                      </span>
+                    </FieldRow>
+                    {finding.cwe_id || finding.cvss_score != null ? (
+                      <FieldRow label="CWE / CVSS">
+                        <div className="flex flex-wrap justify-end gap-1 font-mono text-xs">
+                          {finding.cwe_id ? <code className="rounded bg-muted px-1.5 py-0.5">{finding.cwe_id}</code> : null}
+                          {finding.cvss_score != null ? (
+                            <code
+                              className="rounded bg-muted px-1.5 py-0.5"
+                              title={finding.cvss_vector || undefined}
+                            >
+                              CVSS {finding.cvss_score.toFixed(1)}
+                            </code>
+                          ) : null}
+                        </div>
+                      </FieldRow>
+                    ) : null}
+                    <FieldRow label="PoC Bundle">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          void api
+                            .downloadFindingPoCBundle(finding.finding_id ?? finding.id, "zip")
+                            .catch((e) => toast.error((e as Error).message))
+                        }
+                      >
+                        Download ZIP
+                      </Button>
+                    </FieldRow>
+
                     {/* Affected assets */}
                     <FieldRow label={ui("screen.9747b6a94b737f")}>
                       {finding.assets && finding.assets.length > 0 ? (

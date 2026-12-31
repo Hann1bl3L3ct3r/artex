@@ -83,6 +83,7 @@ func mcpTestServer(t *testing.T) (*Server, *mcpMemoryStore) {
 
 func mcpPost(s *Server, token, body string, headers ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, mcpEndpointPath, strings.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:12345"
 	r.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -159,6 +160,7 @@ func TestMCPServerAuthentication(t *testing.T) {
 	}
 	// The token is accepted from the Authorization header only.
 	r := httptest.NewRequest(http.MethodPost, mcpEndpointPath+"?token="+mcpTestReadToken, strings.NewReader(ping))
+	r.RemoteAddr = "127.0.0.1:12345"
 	r.AddCookie(&http.Cookie{Name: "artex_token", Value: mcpTestReadToken})
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
@@ -187,6 +189,7 @@ func TestMCPServerBypassesBasicAuthGate(t *testing.T) {
 		t.Fatalf("token behind gate status=%d body=%s", w.Code, w.Body.String())
 	}
 	r := httptest.NewRequest(http.MethodPost, mcpEndpointPath, strings.NewReader(ping))
+	r.RemoteAddr = "127.0.0.1:12345"
 	r.SetBasicAuth("gate", "gate-password")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
@@ -209,6 +212,7 @@ func TestMCPServerTransportRules(t *testing.T) {
 	}
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
 		r := httptest.NewRequest(method, mcpEndpointPath, nil)
+		r.RemoteAddr = "127.0.0.1:12345"
 		r.Header.Set("Authorization", "Bearer "+mcpTestReadToken)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
@@ -248,9 +252,13 @@ func mcpPostFrom(s *Server, peer string, forwarded ...string) *httptest.Response
 
 func TestMCPServerSourceAllowlist(t *testing.T) {
 	s, store := mcpTestServer(t)
-	// No allowlist: any source.
-	if w := mcpPostFrom(s, "203.0.113.9:4000"); w.Code != http.StatusOK {
-		t.Fatalf("no allowlist status=%d", w.Code)
+	// No allowlist: defaults to loopback-only so enabling /mcp without entries
+	// never exposes it to remote callers.
+	if w := mcpPostFrom(s, "127.0.0.1:4000"); w.Code != http.StatusOK {
+		t.Fatalf("empty allowlist loopback status=%d", w.Code)
+	}
+	if w := mcpPostFrom(s, "203.0.113.9:4000"); w.Code != http.StatusForbidden {
+		t.Fatalf("empty allowlist remote status=%d, want 403", w.Code)
 	}
 
 	store.access = `{"allowed_ips":["198.51.100.7","10.1.0.0/16","2001:db8::/32"]}`

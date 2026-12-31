@@ -33,6 +33,7 @@ import { useEgressIp } from "../../_components/egress-ip-banner";
 import { BackupCard } from "./_components/backup-card";
 import { BasicAuthCard } from "./_components/basic-auth-card";
 import { McpServerCard } from "./_components/mcp-server-card";
+import { NoiseCard } from "./_components/noise-card";
 import { UpdateCard } from "./_components/update-card";
 
 export default function SystemSettingsPage() {
@@ -774,6 +775,7 @@ export default function SystemSettingsPage() {
             {isSettingVisible("system", "settings.keywords.backup") ? <BackupCard /> : null}
             {isSettingVisible("system", "settings.keywords.basicAuth") ? <BasicAuthCard /> : null}
             {isSettingVisible("system", "settings.keywords.mcpServer") ? <McpServerCard /> : null}
+            {activeCategory === "traffic" || activeCategory === "system" ? <NoiseCard /> : null}
 
             <Card
               className={`${isSettingVisible("traffic", "settings.keywords.trafficCapture") ? "" : "hidden"} mb-4 break-inside-avoid md:mb-6`}

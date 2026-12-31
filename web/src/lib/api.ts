@@ -912,6 +912,34 @@ export const api = {
   findingCaseReviewRuns: () => get<FindingCaseReviewRun[]>("/exploration/finding-case-review"),
   findingStats: (q: Omit<FindingQuery, "page" | "pageSize"> = {}) =>
     get<FindingStats>(`/exploration/findings/stats?${findingFilterParams(q).toString()}`),
+  downloadFindingPoCBundle: async (findingId: string | number, format: "zip" | "json" = "zip") => {
+    const token = getToken();
+    const res = await apiFetch(`/api/exploration/findings/${findingId}/poc-bundle?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `finding-${findingId}-poc-bundle.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  noiseSettings: () =>
+    get<{
+      profile: string;
+      spec: { name: string; requests_per_sec: number; max_in_flight_host: number; max_in_flight_total: number; jitter_max_ms: number };
+      hosts: { host: string; requests: number; rate_limited: number; in_flight: number; backoff_until?: string }[];
+    }>("/settings/noise"),
+  saveNoiseSettings: (profile: string) =>
+    put<{
+      profile: string;
+      spec: { name: string; requests_per_sec: number; max_in_flight_host: number; max_in_flight_total: number; jitter_max_ms: number };
+      hosts: { host: string; requests: number; rate_limited: number; in_flight: number; backoff_until?: string }[];
+    }>("/settings/noise", { profile }),
   // exportFindings triggers the findings-page export and downloads the file. scope=selected passes ids
   // (finding_id list); scope=filtered passes the current filters (reusing FindingQuery fields);
   // scope=all ignores filters.

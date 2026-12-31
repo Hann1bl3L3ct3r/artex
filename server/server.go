@@ -17,12 +17,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/cvss"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/egress"
 	"github.com/Autumn-27/artex/intercept/jev"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
@@ -50,9 +53,12 @@ type Server struct {
 	lastCPUUse uint64
 	lastCPUAt  time.Time
 
-	skillDir  string // root directory for skill subdirectories
-	jwtKey    []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
-	basicAuth basicAuthGate
+	skillDir     string // root directory for skill subdirectories
+	jwtKey       []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
+	authPassVer  atomic.Int64
+	setupToken   string // optional ARTEX_SETUP_TOKEN captured at startup and scrubbed from os.Environ
+	loginLimiter loginRateLimiter
+	basicAuth    basicAuthGate
 
 	// mcpStoreOverride replaces the PostgreSQL-backed MCP server store in tests.
 	mcpStoreOverride mcpStore
@@ -176,7 +182,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, jwtKey: key,
+		setupToken: strings.TrimSpace(os.Getenv("ARTEX_SETUP_TOKEN")), chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{}, proxyPoolWake: make(chan struct{}, 1), proxyPoolProbeSem: make(chan struct{}, proxyPoolMaxProbeConcurrency),
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -187,6 +194,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if m.pg != nil {
 		if err := s.basicAuth.load(m.pg); err != nil {
 			log.Fatalf("[auth] load HTTP Basic Auth: %v", err)
+		}
+		s.loadAuthPasswordVersion()
+		if prof, ok, err := m.pg.GetSetting("noise_profile"); err == nil && ok && strings.TrimSpace(prof) != "" {
+			_ = egress.Default().SetProfile(prof)
 		}
 	}
 	// The circuit-breaker threshold/cooldown are hot parameters on the failure path: push
@@ -818,8 +829,11 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/settings/basic-auth", s.getBasicAuthSettings)
 	mux.HandleFunc("PUT /api/settings/basic-auth", s.saveBasicAuthSettings)
+	mux.HandleFunc("GET /api/settings/noise", s.getNoiseSettings)
+	mux.HandleFunc("PUT /api/settings/noise", s.saveNoiseSettings)
 
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/ready", s.ready)
 	mux.HandleFunc("GET /api/version", s.version)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/system/metrics", s.systemMetrics)
@@ -971,6 +985,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerFindingTraffic(mux)
 	s.registerRepeater(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}", s.getFinding)
+	mux.HandleFunc("GET /api/exploration/findings/{id}/poc-bundle", s.findingPoCBundle)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/lineage", s.findingLineage)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/deepen", s.deepenFinding)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/generate-report", s.generateFindingReport)
@@ -1206,6 +1221,48 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// ready checks PostgreSQL connectivity separately from /api/health so container
+// orchestrators and reverse proxies can gate traffic on database readiness.
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.m == nil || s.m.PG() == nil {
+		writeJSON(w, 503, map[string]any{"ok": false, "db": "unavailable"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.m.PG().PingContext(ctx); err != nil {
+		writeJSON(w, 503, map[string]any{"ok": false, "db": "unavailable"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "db": "ok"})
+}
+
+func (s *Server) getNoiseSettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, 200, egress.Default().Snapshot())
+}
+
+func (s *Server) saveNoiseSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Profile string `json:"profile"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := egress.Default().SetProfile(req.Profile); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if pg := s.m.PG(); pg != nil {
+		if err := pg.SetSetting("noise_profile", egress.Default().Profile()); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	writeJSON(w, 200, egress.Default().Snapshot())
 }
 
 // version is protected by the normal JWT middleware and optional Basic Auth gate.
@@ -2707,22 +2764,25 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Status    *string `json:"status"`
-		Severity  *string `json:"severity"`
-		Name      *string `json:"name"`
-		VulnClass *string `json:"vulnclass"`
-		Summary   *string `json:"summary"`
-		Evidence  *string `json:"evidence"`
-		Report    *string `json:"report"`
-		Remark    *string `json:"remark"`
+		Status     *string `json:"status"`
+		Severity   *string `json:"severity"`
+		Name       *string `json:"name"`
+		VulnClass  *string `json:"vulnclass"`
+		Summary    *string `json:"summary"`
+		Evidence   *string `json:"evidence"`
+		Report     *string `json:"report"`
+		Remark     *string `json:"remark"`
+		CWEID      *string `json:"cwe_id"`
+		CVSSVector *string `json:"cvss_vector"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
 	if body.Status == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil &&
-		body.Summary == nil && body.Evidence == nil && body.Report == nil && body.Remark == nil {
-		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/summary/evidence/report/remark")
+		body.Summary == nil && body.Evidence == nil && body.Report == nil && body.Remark == nil &&
+		body.CWEID == nil && body.CVSSVector == nil {
+		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/summary/evidence/report/remark/cwe_id/cvss_vector")
 		return
 	}
 	// Validate all fields before mutating so invalid input never leaves partial writes.
@@ -2733,6 +2793,30 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	if body.Severity != nil && !db.ValidSeverity(*body.Severity) {
 		writeErr(w, 400, "bad severity: "+*body.Severity)
 		return
+	}
+	var cweNormalized string
+	if body.CWEID != nil {
+		norm, err := cvss.NormalizeCWE(*body.CWEID)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		cweNormalized = norm
+	}
+	var cvssCanonical string
+	var cvssScore *float64
+	if body.CVSSVector != nil {
+		rawVec := strings.TrimSpace(*body.CVSSVector)
+		if rawVec != "" {
+			vec, err := cvss.Parse(rawVec)
+			if err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			}
+			cvssCanonical = vec.String()
+			sc := vec.Score()
+			cvssScore = &sc
+		}
 	}
 	var remark string
 	if body.Remark != nil {
@@ -2836,6 +2920,28 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Remark != nil {
 		n, err := s.m.pg.SetFindingRemark(id, remark)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if n == 0 {
+			writeErr(w, 404, "finding not found")
+			return
+		}
+	}
+	if body.CWEID != nil {
+		n, err := s.m.pg.SetFindingCWE(id, cweNormalized)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if n == 0 {
+			writeErr(w, 404, "finding not found")
+			return
+		}
+	}
+	if body.CVSSVector != nil {
+		n, err := s.m.pg.SetFindingCVSS(id, cvssCanonical, cvssScore)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return

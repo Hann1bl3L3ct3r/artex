@@ -331,7 +331,7 @@ func (t *Traffic) ExportHAR(q PageQuery) (HARExportResult, error) {
 	doc := harDocument{
 		Log: harLog{
 			Version:      "1.2",
-			Creator:      harCreator{Name: "FailSafe ARTEX", Version: "v0.4.0-failsafe.1"},
+			Creator:      harCreator{Name: "FailSafe ARTEX", Version: "v0.5.0-failsafe.1"},
 			Entries:      make([]harEntry, 0, len(metas)),
 			TotalMatched: total,
 		},

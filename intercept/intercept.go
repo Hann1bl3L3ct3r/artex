@@ -593,6 +593,9 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 		return Decision{}, false
 	}
 	values := inputStrings(input)
+	if decoded := decodeShellInputs(toolName, input); len(decoded) > 0 {
+		values = append(values, decoded...)
+	}
 	now := time.Now()
 	for _, r := range rules {
 		if !r.ActiveAt(now) {
