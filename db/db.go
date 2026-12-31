@@ -384,16 +384,20 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // family of claims the finding verifier proves. They go to the two agents that
 // test and report; a planner or an assistant has no use for them.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon":                {"auto", "pentest", "worker"},
-	"playbook-access-control":  {"pentest", "worker"},
-	"playbook-code-execution":  {"pentest", "worker"},
-	"playbook-credentials":     {"pentest", "worker"},
-	"playbook-exposed-surface": {"pentest", "worker"},
-	"playbook-file-read":       {"pentest", "worker"},
-	"playbook-known-cve":       {"pentest", "worker"},
-	"playbook-query-injection": {"pentest", "worker"},
-	"playbook-ssrf-xxe":        {"pentest", "worker"},
-	"playbook-xss":             {"pentest", "worker"},
+	"api-recon":                        {"auto", "pentest", "worker"},
+	"playbook-access-control":          {"pentest", "worker"},
+	"playbook-ad-credential-access":    {"pentest", "worker"},
+	"playbook-ad-enumeration":          {"pentest", "worker"},
+	"playbook-ad-password-attacks":     {"pentest", "worker"},
+	"playbook-ad-privilege-escalation": {"pentest", "worker"},
+	"playbook-code-execution":          {"pentest", "worker"},
+	"playbook-credentials":             {"pentest", "worker"},
+	"playbook-exposed-surface":         {"pentest", "worker"},
+	"playbook-file-read":               {"pentest", "worker"},
+	"playbook-known-cve":               {"pentest", "worker"},
+	"playbook-query-injection":         {"pentest", "worker"},
+	"playbook-ssrf-xxe":                {"pentest", "worker"},
+	"playbook-xss":                     {"pentest", "worker"},
 }
 
 // BuiltinSkillVisibility returns a copy of the default bindings: the agent keys

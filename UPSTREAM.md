@@ -37,7 +37,13 @@ below. Because every shipped string and comment is translated, the files are
 not byte-identical to upstream; compare behaviour, not bytes. `go.mod` and
 `go.sum` are upstream `v0.3.32` after `go mod tidy`, which drops three modules
 nothing imports any more (`satori/go.uuid`, `go.uber.org/atomic`, `kr/pretty`)
-and the stale checksum lines upstream left behind.
+and the stale checksum lines upstream left behind. Two modules are added,
+`hirochachacha/go-smb2` v1.1.0 and its indirect `geoffgarside/ber` v1.1.0, for
+the finding verifier's `smb` login oracle; both are pinned in `go.sum` and
+checked by `go mod verify` like the rest. `go-smb2` indexes a server's message
+before it checks the length, so the verifier reads each message itself first
+(`verify/oracle_auth_smbguard.go`) and the library never sees one that is
+malformed.
 
 ## What changed
 

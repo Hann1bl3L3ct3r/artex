@@ -110,6 +110,8 @@ type Claim struct {
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
 	Database string `json:"database,omitempty"`
+	Domain   string `json:"domain,omitempty"`  // smb: the account's domain
+	NTHash   string `json:"nt_hash,omitempty"` // smb: prove a hash by pass-the-hash
 
 	// zone_transfer
 	Zone string `json:"zone,omitempty"`
@@ -295,6 +297,10 @@ func ParseClaim(raw json.RawMessage) (Claim, error) {
 	c.ViewTrafficID = strings.TrimSpace(c.ViewTrafficID)
 	c.Service = normalizeName(c.Service)
 	c.Target = strings.TrimSpace(c.Target)
+	// The domain is part of the NTLMv2 key, so its case is kept as the agent
+	// gave it; only the surrounding space is dropped.
+	c.Domain = strings.TrimSpace(c.Domain)
+	c.NTHash = normalizeName(c.NTHash)
 	c.Zone = strings.TrimSuffix(normalizeName(c.Zone), ".")
 	c.Protocol = normalizeName(c.Protocol)
 	return c, nil
@@ -418,8 +424,8 @@ func (c Claim) foreignFields() *ClaimError {
 	if c.ViewTrafficID != "" || c.Fragment != "" {
 		return claimErr(ReasonInvalidClaim, "view_traffic_id and fragment belong to browser_exec only")
 	}
-	if c.Service != "" || c.Username != "" || c.Password != "" || c.Database != "" {
-		return claimErr(ReasonInvalidClaim, "service, username, password and database belong to auth_check only")
+	if c.Service != "" || c.Username != "" || c.Password != "" || c.Database != "" || c.Domain != "" || c.NTHash != "" {
+		return claimErr(ReasonInvalidClaim, "service, username, password, database, domain and nt_hash belong to auth_check only")
 	}
 	if c.Target != "" && c.Oracle != OracleZoneTransfer && c.Oracle != OracleTLSHandshake {
 		return claimErr(ReasonInvalidClaim, "target belongs to auth_check, zone_transfer and tls_handshake only")
@@ -662,10 +668,12 @@ func Schema() map[string]any {
 			"view_traffic_id":  str("browser_exec, class xss_stored: the recorded GET request of the page that shows the stored payload; the server stores a fresh payload with proof_traffic_id and then loads this page in a browser"),
 			"fragment":         str("browser_exec, class xss_dom: what goes after # in the URL, with ${XSS_FN} where the call is; the fragment is not part of a recorded request, so it is given here"),
 			"service":          map[string]any{"type": "string", "enum": serviceList, "description": "auth_check: the service the credential logs in to"},
-			"target":           str("auth_check on ssh, ftp, postgres or redis: host or host:port of the service. zone_transfer: the name server. tls_handshake: the TLS service"),
-			"username":         str("auth_check on a TCP service: the account name (optional for redis)"),
-			"password":         str("auth_check on a TCP service: the password that was accepted"),
+			"target":           str("auth_check on ssh, ftp, postgres, redis, ldap or smb: host or host:port of the service. zone_transfer: the name server. tls_handshake: the TLS service"),
+			"username":         str("auth_check on a TCP service: the account name (optional for redis). For ldap a bind DN or user principal name (user@domain); for smb the sAMAccountName, with the domain in the domain field"),
+			"password":         str("auth_check on a TCP service: the password that was accepted. For smb you may prove a recovered NT hash instead by giving nt_hash and leaving this empty"),
 			"database":         str("auth_check on postgres: database to connect to; postgres when omitted"),
+			"domain":           str("auth_check on smb: the account's Active Directory domain (NetBIOS or FQDN); omit for a local account"),
+			"nt_hash":          str("auth_check on smb: the NT hash to prove by pass-the-hash instead of a password, as 32 hex digits or the LM:NT form; the server also rejects a random hash for the same account"),
 			"zone":             str("zone_transfer: the DNS zone the name server hands out, for example corp.example.com; target is the name server"),
 			"protocol":         map[string]any{"type": "string", "enum": protocolList, "description": "tls_handshake: the retired protocol version the service still accepts; target is host or host:port, 443 when omitted"},
 		},

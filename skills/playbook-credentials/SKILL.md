@@ -62,7 +62,8 @@ HTTP Basic, from the recorded request that carried the `Authorization` header:
 - The server logs in three times: your credential, the same account with a random password, your credential again. The proof stands when both of yours are accepted and the random one is rejected. That is **one failed login on the account**: leave the claim out where a single failure locks it, and say so in the finding.
 - A service that also accepts the random password is refuted with `accepts_any_password`. Report it as missing authentication instead, without a claim.
 - Pick the class by where the credential came from: `default_credentials` for a vendor default, `weak_credentials` for one you guessed or cracked, `credential_reuse` for one found elsewhere that also works here.
-- A web form, SMB, MySQL, SQL Server, RDP, SNMP and Telnet have no claim. Report without one: the command and its output in the evidence, and for a form the traffic IDs of a failed and of the successful login as traffic_refs.
+- A web form, MySQL, SQL Server, RDP, SNMP and Telnet have no claim. Report without one: the command and its output in the evidence, and for a form the traffic IDs of a failed and of the successful login as traffic_refs.
+- A Windows domain login does have a claim: `service` `ldap` for a bind the domain controller answers, or `smb` for a login over SMB (with `nt_hash` to pass a recovered hash instead of a password). The `playbook-ad-*` skills cover domain credentials end to end.
 - The password in a claim is stored with the finding so that the check can be repeated. Do not put it in the summary as well.
 
 When the result is refuted or unverifiable, read `proof.reason`, correct the claim and send it with submit_proof. Do not report the finding a second time.

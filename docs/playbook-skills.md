@@ -1,8 +1,9 @@
 # Playbook skills
 
-Nine skills that tell an agent how to test for one family of flaws and how to
-end the test in a claim the server proves (`docs/proof-carrying-findings.md`).
-They are the curated set taken from the review of a third-party toolkit
+Thirteen skills that tell an agent how to test for one family of flaws, or one
+phase of an Active Directory engagement, and how to end the test in a claim the
+server proves (`docs/proof-carrying-findings.md`). They are the curated set
+taken from the review of a third-party toolkit
 (`audit/artex-arsenal-kit-audit.md`); each was written for this tree.
 
 A skill is a directory under `skills/` with a `SKILL.md`. An agent that can
@@ -20,12 +21,23 @@ instructions with the `Skill` tool when the work in front of it matches.
 | `playbook-access-control` | `bola`, `idor`, `broken_access_control` | `identity_diff` |
 | `playbook-xss` | `xss_reflected`, `xss_stored`, `xss_dom` | `browser_exec` |
 | `playbook-credentials` | `default_credentials`, `weak_credentials`, `credential_reuse` | `auth_check` |
+| `playbook-ad-enumeration` | `default_credentials`, `weak_credentials`, `credential_reuse` | `auth_check` (`ldap`, `smb`) |
+| `playbook-ad-password-attacks` | `weak_credentials`, `credential_reuse` | `auth_check` (`ldap`, `smb`) |
+| `playbook-ad-credential-access` | `credential_reuse`, `weak_credentials` | `auth_check` (`smb` with `nt_hash`, `ldap`) |
+| `playbook-ad-privilege-escalation` | `credential_reuse`, `weak_credentials` | `auth_check` (`smb` with `nt_hash`, `ldap`) |
 | `playbook-exposed-surface` | `cors_misconfiguration`, `open_redirect`, `graphql_introspection`, `public_bucket_listing`, `dns_zone_transfer`, `deprecated_tls` | `cors_grant`, `redirect_target`, `schema_introspection`, `bucket_listing`, `zone_transfer`, `tls_handshake` |
 | `playbook-known-cve` | the class of the flaw a CVE describes | by class |
 
 Together they name every class the verifier knows and show a claim for every
 oracle it has. A test holds that true (section 4), so a class or an oracle
 added to the verifier without a playbook that teaches it fails the build.
+
+The four `playbook-ad-*` skills share the credential classes and the
+`auth_check` oracle with `playbook-credentials`; they are separate because a
+domain engagement moves through distinct phases - enumeration, password
+attacks, credential access and privilege escalation - and each ends the same
+way, an `ldap` bind to prove a recovered password and an `smb` login to prove a
+recovered NT hash by passing it.
 
 ## 2. What a playbook holds
 
@@ -60,15 +72,18 @@ detail that decides whether a claim is proven. Some examples:
 
 ## 3. Who sees them
 
-The nine playbooks are visible to the **worker** and to the **pentest** agent
-in a new installation, and on an existing one from the first start after the
-upgrade. Other agents do not get them: a planner plans, and an assistant has
-no use for a test method.
+The thirteen playbooks are visible to the **worker** and to the **pentest**
+agent in a new installation, and on an existing one from the first start after
+the upgrade. Other agents do not get them: a planner plans, and an assistant
+has no use for a test method.
 
-The listing costs each of those agents about 2.9 KB of prompt on every turn,
-the earlier `api-recon` entry included. A playbook itself is between 5 and
-7 KB and is loaded only when the agent asks for it; once loaded it stays in
-the conversation.
+The listing costs each of those agents about 3.9 KB of prompt on every turn,
+the earlier `api-recon` entry included. That is close to the ceiling the Skill
+tool sets for a default listing (half of `MaxListing`, 4 KB), which a test
+holds (section 4); adding another default skill for these agents, or widening a
+description, means trimming one first. A playbook itself is between 5 and 7 KB
+and is loaded only when the agent asks for it; once loaded it stays in the
+conversation.
 
 To switch one off, open the **Skills** page of the console, select the skill
 and switch it off for the agent. The choice is kept: default

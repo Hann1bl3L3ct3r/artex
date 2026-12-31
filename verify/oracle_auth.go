@@ -31,14 +31,23 @@ const (
 	AuthServicePostgres  = "postgres"
 	AuthServiceRedis     = "redis"
 	AuthServiceHTTPBasic = "http_basic"
+	// AuthServiceLDAP proves a domain login: an LDAP simple bind the directory
+	// accepts. AuthServiceSMB proves one over SMB, and takes an NT hash as well
+	// as a password, so a recovered hash can be shown without being cracked.
+	AuthServiceLDAP = "ldap"
+	AuthServiceSMB  = "smb"
 )
 
 const (
 	ReasonAuthAccepted    = "credentials_accepted"
 	ReasonAuthRejected    = "credentials_rejected"
 	ReasonAuthAnyPassword = "accepts_any_password"
-	ReasonAuthNoDialer    = "service_check_unavailable"
-	ReasonAuthNoBasic     = "no_basic_credentials"
+	// ReasonAuthAccountState: the service named the state of the account (locked
+	// out, disabled, expired) in place of letting the login in or turning it
+	// away for its secret.
+	ReasonAuthAccountState = "account_cannot_log_in"
+	ReasonAuthNoDialer     = "service_check_unavailable"
+	ReasonAuthNoBasic      = "no_basic_credentials"
 
 	authAttemptTimeout = 15 * time.Second
 	maxCredentialBytes = 256
@@ -51,11 +60,13 @@ var authPorts = map[string]int{
 	AuthServiceFTP:      21,
 	AuthServicePostgres: 5432,
 	AuthServiceRedis:    6379,
+	AuthServiceLDAP:     389,
+	AuthServiceSMB:      445,
 }
 
 // AuthServices returns the services auth_check supports, sorted.
 func AuthServices() []string {
-	return []string{AuthServiceFTP, AuthServiceHTTPBasic, AuthServicePostgres, AuthServiceRedis, AuthServiceSSH}
+	return []string{AuthServiceFTP, AuthServiceHTTPBasic, AuthServiceLDAP, AuthServicePostgres, AuthServiceRedis, AuthServiceSMB, AuthServiceSSH}
 }
 
 // authTarget is where a TCP login goes.
@@ -64,6 +75,9 @@ type authTarget struct {
 	host     string
 	port     int
 	database string
+	domain   string // smb: the account's domain
+	// hashLogin says the credential is an NT hash to pass, not a password.
+	hashLogin bool
 }
 
 func (t authTarget) address() string { return net.JoinHostPort(t.host, strconv.Itoa(t.port)) }
@@ -130,13 +144,13 @@ func (c Claim) validateAuth() *ClaimError {
 		if err := checkTrafficID("proof_traffic_id", c.ProofTrafficID); err != nil {
 			return err
 		}
-		if c.Target != "" || c.Username != "" || c.Password != "" || c.Database != "" {
-			return claimErr(ReasonInvalidClaim, "http_basic reads the credentials from the Authorization header of the recorded request; remove target, username, password and database")
+		if c.Target != "" || c.Username != "" || c.Password != "" || c.Database != "" || c.Domain != "" || c.NTHash != "" {
+			return claimErr(ReasonInvalidClaim, "http_basic reads the credentials from the Authorization header of the recorded request; remove target, username, password, database, domain and nt_hash")
 		}
 		return nil
 	}
 	if _, ok := authPorts[c.Service]; !ok {
-		return claimErr(ReasonInvalidClaim, "service must be one of: %s. A login this oracle cannot speak (a web form, SMB, a database not listed) is reported without a claim", strings.Join(AuthServices(), ", "))
+		return claimErr(ReasonInvalidClaim, "service must be one of: %s. A login this oracle cannot speak (a web form, a database not listed, Kerberos) is reported without a claim", strings.Join(AuthServices(), ", "))
 	}
 	if c.ProofTrafficID != "" {
 		return claimErr(ReasonInvalidClaim, "proof_traffic_id belongs to service http_basic; service %s takes target, username and password", c.Service)
@@ -144,32 +158,82 @@ func (c Claim) validateAuth() *ClaimError {
 	if _, _, err := parseAuthTarget(c.Service, c.Target); err != nil {
 		return err
 	}
-	// Redis before version 6 has one password and no account names.
+	if c.Database != "" && c.Service != AuthServicePostgres {
+		return claimErr(ReasonInvalidClaim, "database belongs to service postgres only")
+	}
+	if (c.Domain != "" || c.NTHash != "") && c.Service != AuthServiceSMB {
+		return claimErr(ReasonInvalidClaim, "domain and nt_hash belong to service smb only")
+	}
+	// Redis before version 6 has one password and no account names; every other
+	// service names the account.
 	if err := checkCredentialField("username", c.Username, c.Service != AuthServiceRedis); err != nil {
 		return err
+	}
+	if c.Service == AuthServiceSMB {
+		return c.validateSMBCredential()
 	}
 	if err := checkCredentialField("password", c.Password, true); err != nil {
 		return err
 	}
-	if c.Database != "" && c.Service != AuthServicePostgres {
-		return claimErr(ReasonInvalidClaim, "database belongs to service postgres only")
-	}
 	return checkCredentialField("database", c.Database, false)
+}
+
+// validateSMBCredential checks the smb login: a password or an NT hash, one of
+// the two, and an optional domain, which the user name may carry instead.
+func (c Claim) validateSMBCredential() *ClaimError {
+	if err := checkCredentialField("domain", c.Domain, false); err != nil {
+		return err
+	}
+	if domain, user, ok := splitSMBAccount(c.Username); ok {
+		if domain == "" || user == "" || strings.ContainsAny(user, `\/`) {
+			return claimErr(ReasonInvalidClaim, `username %q is not an account name: give the name alone and the domain in domain, or write DOMAIN\user`, c.Username)
+		}
+		if c.Domain != "" && !strings.EqualFold(c.Domain, domain) {
+			return claimErr(ReasonInvalidClaim, "username names the domain %q and domain says %q; give the domain once", domain, c.Domain)
+		}
+	}
+	if c.Password != "" && c.NTHash != "" {
+		return claimErr(ReasonInvalidClaim, "smb takes either password or nt_hash, not both")
+	}
+	if c.NTHash != "" {
+		if _, err := parseNTHash(c.NTHash); err != nil {
+			return err
+		}
+		return nil
+	}
+	return checkCredentialField("password", c.Password, true)
 }
 
 // authDial opens one connection to the service under test.
 type authDial func(ctx context.Context) (net.Conn, error)
 
 // authenticator performs one login. ok says whether the service let the
-// credential in; note is what the service said. err is set only when the
-// exchange could not be completed, which decides nothing.
+// credential in; note is what the service said. err is set only when the step
+// decides nothing: the exchange could not be completed, or the service answered
+// with the state of the account (an *authAccountState).
 type authenticator func(ctx context.Context, dial authDial, t authTarget, username, password string) (ok bool, note string, err error)
+
+// authAccountState is the answer of a service that names the state of the
+// account (locked out, disabled, expired) in place of judging the secret. The
+// login was neither let in nor turned away for its secret. Read as a rejection
+// it would refute a credential that may well be right: a lockout is answered
+// whatever the secret is, and a directory says "disabled" or "expired" only to
+// the right one.
+type authAccountState struct {
+	said string // what the service said, in a few words
+}
+
+func (e *authAccountState) Error() string {
+	return "the service answered with the state of the account: " + e.said
+}
 
 var authenticators = map[string]authenticator{
 	AuthServiceSSH:      sshLogin,
 	AuthServiceFTP:      ftpLogin,
 	AuthServicePostgres: postgresLogin,
 	AuthServiceRedis:    redisLogin,
+	AuthServiceLDAP:     ldapLogin,
+	AuthServiceSMB:      smbLogin,
 }
 
 func (r *run) oracleAuth(ctx context.Context) Result {
@@ -183,10 +247,23 @@ func (r *run) oracleAuth(ctx context.Context) Result {
 	if cerr != nil {
 		return r.unverifiable(cerr.Code, "%s", cerr.Detail)
 	}
-	t := authTarget{service: r.claim.Service, host: host, port: port, database: r.claim.Database}
+	hashLogin := r.claim.Service == AuthServiceSMB && r.claim.NTHash != ""
+	username, domain := r.claim.Username, r.claim.Domain
+	if r.claim.Service == AuthServiceSMB {
+		username, domain = smbAccount(username, domain)
+	}
+	t := authTarget{service: r.claim.Service, host: host, port: port, database: r.claim.Database, domain: domain, hashLogin: hashLogin}
 	login := authenticators[t.service]
 
-	// The claimed credential, a made-up password for the same account, then the
+	// The secret the claim offers, and the label, name and control of the same
+	// kind: a random NT hash is the control for a hash login, a random password
+	// for every other.
+	credential, credKind, secretWord, control := r.claim.Password, "password", "password", r.rng.nonce(20)
+	if hashLogin {
+		credential, credKind, secretWord, control = r.claim.NTHash, "nt_hash", "NT hash", r.rng.hexToken(16)
+	}
+
+	// The claimed credential, a made-up secret for the same account, then the
 	// claimed credential again: the last step shows the control did not lock
 	// the account or trip a ban that would also explain a first success.
 	steps := []struct {
@@ -194,17 +271,20 @@ func (r *run) oracleAuth(ctx context.Context) Result {
 		password string
 		want     bool
 	}{
-		{"login", r.claim.Password, true},
-		{"control", r.rng.nonce(20), false},
-		{"login", r.claim.Password, true},
+		{"login", credential, true},
+		{"control", control, false},
+		{"login", credential, true},
 	}
 	for i, step := range steps {
 		shown := "as claimed"
 		if !step.want {
 			shown = "random, generated for this run"
 		}
-		trial := &Trial{Seq: len(r.trials) + 1, Role: step.role, URL: t.label(), Outcome: TrialInfo,
-			Values: map[string]string{"username": r.claim.Username, "password": shown}}
+		values := map[string]string{"username": username, credKind: shown}
+		if domain != "" {
+			values["domain"] = domain
+		}
+		trial := &Trial{Seq: len(r.trials) + 1, Role: step.role, URL: t.label(), Outcome: TrialInfo, Values: values}
 		r.trials = append(r.trials, trial)
 		if r.deps.GateAddr != nil {
 			if err := r.deps.GateAddr(ctx, t.host, t.port); err != nil {
@@ -214,9 +294,19 @@ func (r *run) oracleAuth(ctx context.Context) Result {
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, authAttemptTimeout)
 		started := r.deps.Now()
-		ok, note, err := login(attemptCtx, func(c context.Context) (net.Conn, error) { return r.deps.Dial(c, t.address()) }, t, r.claim.Username, step.password)
+		ok, note, err := login(attemptCtx, func(c context.Context) (net.Conn, error) { return r.deps.Dial(c, t.address()) }, t, username, step.password)
 		cancel()
 		trial.LatencyMS = r.deps.Now().Sub(started).Milliseconds()
+		var state *authAccountState
+		if errors.As(err, &state) {
+			trial.Note = "no decision: " + clip(state.said, 200)
+			if i == 0 {
+				return r.unverifiable(ReasonAuthAccountState, "the %s service at %s opened no session for %q and answered with the state of the account (%s). The claimed credential is neither proven nor refuted",
+					t.service, t.address(), r.claim.Username, clip(state.said, 160))
+			}
+			return r.unverifiable(ReasonAuthAccountState, "the %s service at %s accepted the claimed credential once and then answered with the state of the account (%s). The login with a wrong %s may have changed it; look at the account before another attempt",
+				t.service, t.address(), clip(state.said, 160), secretWord)
+		}
 		if err != nil {
 			trial.Outcome, trial.Note = TrialError, "no decision: "+clip(err.Error(), 200)
 			if ctx.Err() != nil {
@@ -243,13 +333,13 @@ func (r *run) oracleAuth(ctx context.Context) Result {
 			if i == 0 {
 				return r.refuted(ReasonAuthRejected, "the %s service at %s rejected the claimed credential for %q%s", t.service, t.address(), r.claim.Username, noteSuffix(note))
 			}
-			return r.unverifiable(ReasonAuthRejected, "the %s service at %s accepted the claimed credential once and rejected it after one login with a wrong password; the account may be locked or the address throttled", t.service, t.address())
+			return r.unverifiable(ReasonAuthRejected, "the %s service at %s accepted the claimed credential once and rejected it after one login with a wrong %s; the account may be locked or the address throttled", t.service, t.address(), secretWord)
 		}
 		return r.refuted(ReasonAuthAnyPassword,
-			"the %s service at %s also accepted a random password for %q, so the claimed password proves nothing. If the service needs no authentication at all, report that instead", t.service, t.address(), r.claim.Username)
+			"the %s service at %s also accepted a random %s for %q%s, so the claimed %s proves nothing. If the service needs no authentication at all, report that instead", t.service, t.address(), secretWord, r.claim.Username, noteSuffix(note), secretWord)
 	}
-	out := r.proven(LevelReplayed, ReasonAuthAccepted, "the %s service at %s accepted the claimed credential for %q twice and rejected a random password for the same account in between", t.service, t.address(), r.claim.Username)
-	out.Assumptions = []string{fmt.Sprintf("one login with a wrong password was sent for %q; an account policy may count it", r.claim.Username)}
+	out := r.proven(LevelReplayed, ReasonAuthAccepted, "the %s service at %s accepted the claimed credential for %q twice and rejected a random %s for the same account in between", t.service, t.address(), r.claim.Username, secretWord)
+	out.Assumptions = []string{fmt.Sprintf("one login with a wrong %s was sent for %q; an account policy may count it", secretWord, r.claim.Username)}
 	return out
 }
 

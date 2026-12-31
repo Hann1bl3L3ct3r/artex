@@ -3,6 +3,7 @@ package verify
 import (
 	crand "crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"strconv"
 	"strings"
@@ -93,6 +94,14 @@ func (s randSource) nonce(length int) string {
 		b.WriteByte(nonceAlphabet[s.intn(len(nonceAlphabet))])
 	}
 	return b.String()
+}
+
+// hexToken returns nbytes random bytes as lowercase hex, for a control value
+// that must have the shape of a hash.
+func (s randSource) hexToken(nbytes int) string {
+	buf := make([]byte, nbytes)
+	s.read(buf)
+	return hex.EncodeToString(buf)
 }
 
 // shuffled returns the values in random order.

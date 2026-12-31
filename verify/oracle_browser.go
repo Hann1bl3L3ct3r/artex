@@ -133,8 +133,8 @@ func (c Claim) validateBrowser() *ClaimError {
 			"the payload must call %s: write it where your own call (alert, print, fetch) was, for example <img src=x onerror=%s()>. The server names the function and looks for a call from the target's origin",
 			placeholderXSSFn, placeholderXSSFn)
 	}
-	if c.Service != "" || c.Target != "" || c.Username != "" || c.Password != "" || c.Database != "" {
-		return claimErr(ReasonInvalidClaim, "service, target, username, password and database belong to auth_check only")
+	if c.Service != "" || c.Target != "" || c.Username != "" || c.Password != "" || c.Database != "" || c.Domain != "" || c.NTHash != "" {
+		return claimErr(ReasonInvalidClaim, "service, target, username, password, database, domain and nt_hash belong to auth_check only")
 	}
 	return nil
 }

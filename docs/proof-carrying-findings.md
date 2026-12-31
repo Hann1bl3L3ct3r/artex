@@ -226,9 +226,10 @@ fingerprint dedup. The schema is defined once, in `verify.Schema`.
   the page that shows the payload) and `fragment` (a payload that sits in the
   URL fragment, which no recorded request carries).
 - `auth_check` uses `service`, `target` (`host` or `host:port`), `username`,
-  `password` and, for PostgreSQL, `database`; or `service: "http_basic"` with
-  the `proof_traffic_id` of the request that carries the credentials. A field
-  that belongs to another oracle is rejected.
+  `password` and, for PostgreSQL, `database`; for a domain login, `domain` and,
+  in place of `password`, `nt_hash` to pass a recovered hash; or
+  `service: "http_basic"` with the `proof_traffic_id` of the request that
+  carries the credentials. A field that belongs to another oracle is rejected.
 - `zone_transfer` uses `zone` and `target`, the name server (`host` or
   `host:port`, port 53 when none is given). `tls_handshake` uses `target`
   (`host` or `host:port`, port 443 when none is given) and `protocol`,
@@ -377,13 +378,17 @@ Playwright or Chromium is missing the verdict is `unverifiable` with reason
 
 **`auth_check`** (level 2). The server logs in itself, in Go, without an
 installed client. Services: `ssh` (password and keyboard-interactive),
-`ftp`, `postgres`, `redis`, and `http_basic` for a recorded request that
-carries `Authorization: Basic`. Three steps: the claimed login, the same
+`ftp`, `postgres`, `redis`, `http_basic` for a recorded request that
+carries `Authorization: Basic`, and `ldap` and `smb` for a Windows domain
+login. Three steps: the claimed login, the same
 account with a random password, the claimed login again. Proven when both
 claimed logins are accepted and the random password is rejected. The control
 catches a service that lets anyone in (`accepts_any_password`: anonymous FTP,
 Redis without `requirepass`, `trust` authentication), which is a different
-finding. A rejected login is `refuted` with `credentials_rejected`.
+finding. A rejected login is `refuted` with `credentials_rejected`. A service
+that answers with the state of the account instead (locked out, disabled,
+expired) has decided nothing: the verdict is `unverifiable` with
+`account_cannot_log_in`.
 
 For PostgreSQL an answer that the database does not exist counts as an
 accepted login, since the server only says so after authentication, and a
@@ -391,9 +396,28 @@ server that demands TLS gets a second attempt over TLS without certificate
 checks. For `http_basic` the control is the recorded request with the password
 replaced.
 
+For `ldap` the server sends a simple bind to the domain controller (port 389,
+or 636 for LDAPS), hand-rolled in BER so no client is installed; `username` is
+a user principal name or a bind DN. For `smb` it runs an NTLM session setup and
+stops there, so it authenticates and connects no share; the claim gives the
+account's `domain`, or writes the user name as `DOMAIN\user`, and `nt_hash` in
+place of `password` proves a recovered hash by passing it, so a dump need not
+be cracked. The control of a hash login is a random hash. An account that is
+disabled, locked or expired answers with a status, or over LDAP with an Active
+Directory sub-code, that is read as no decision and not as a wrong password: a
+lockout is answered whatever the secret is. A transport error leaves the trial
+`unverifiable` in the same way.
+
+The SMB library is not given the server's bytes as they come. It indexes a
+message before it checks its length, in a goroutine whose panic would end the
+server, so a guard (`verify/oracle_auth_smbguard.go`) reads each message first
+and hands on only a negotiate or session-setup answer whose framing it has
+checked, and nothing after the answer that ends the session setup. The verdict
+is the status in the header of that answer.
+
 The verdict carries the assumption that one login with a wrong password was
 sent. An agent is told to leave the claim out where a single failed login
-locks the account. Form logins, SMB, MySQL, RDP and other services have no
+locks the account. Form logins, MySQL, RDP and other services have no
 oracle and stay `asserted`.
 
 The five oracles below prove what the first-look checks of `surface_check`
@@ -685,8 +709,8 @@ the real verifier, and `server/probe_test.go` sends a check through a
 listening recording proxy, reads the exchange back from the traffic store and
 has the verifier prove the claim.
 
-Phase 2. `auth_check` runs against in-process SSH, FTP, Redis and PostgreSQL
-servers, and `browser_exec` against a stand-in browser
+Phase 2. `auth_check` runs against in-process SSH, FTP, Redis, PostgreSQL, LDAP
+and SMB servers, and `browser_exec` against a stand-in browser
 (`verify/oracles_service_test.go`). The gates on goals, the planner's counts
 and the trigger text are in `agent/finding_proof_test.go`; the policy at task
 creation, the rule for "established", report holds per trigger kind, held
@@ -760,7 +784,9 @@ section 6.2 is named by a playbook and every oracle has an example
   script or image the page loads from that path of its own host over HTTPS. A
   rule on the host or address holds in both cases.
 - **`auth_check` sends one login with a wrong password,** and covers SSH, FTP,
-  PostgreSQL, Redis and HTTP Basic only. SSH host keys are not checked.
+  PostgreSQL, Redis, HTTP Basic, an LDAP simple bind and an SMB session setup
+  with NTLM only. SSH host keys and LDAPS certificates are not checked, LDAPS
+  is spoken on port 636 only, and Kerberos has no oracle.
 - **`cors_grant` proves the grant, not the damage.** It shows that a foreign
   page may read the response with the user's credentials. What that response
   holds, and whether the session cookie's `SameSite` attribute lets a browser
