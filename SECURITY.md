@@ -76,11 +76,14 @@ scope, rules of engagement, and applicable law.
   signing key is generated on first boot and stored in the `artex_key` volume.
 - **Limit egress.** The agent needs network access to the targets you
   authorize. Egress filtering is recommended for production use.
-- **Hostile-target & runtime defenses (`v0.4.0`–`v0.5.0`).** Built-in rules (`v9`) deny
-  obvious container/host-escape primitives (`/var/run/docker.sock`,
-  `/proc/1/root|ns|fd|environ`, `/proc/*/environ`, `nsenter`, `chroot /`,
-  `mount --bind`) and ARTEX container secrets (`/app/keys/jwt.key`,
-  `/app/config.json`, `.env.safe`); AST-based `mvdan.cc/sh` shell decoding
+- **Hostile-target & runtime defenses (`v0.4.0`–`v0.5.0`).** Built-in rules (`v9`) hold
+  container/host-escape primitives (`/var/run/docker.sock`,
+  `/proc/1/root|ns|fd|environ`, `/proc/<any>/environ`, `nsenter`, `chroot /`,
+  `mount --bind`) for the operator, because the same strings are everyday steps
+  against an in-scope target (a file-inclusion payload, a shell on a compromised
+  container) and a rule cannot tell the two apart; an unanswered request is
+  refused. They deny ARTEX container secrets (`/app/keys/jwt.key`, `.env.safe`,
+  and `/app/config.json` as a local path); AST-based `mvdan.cc/sh` shell decoding
   unwraps quoted/escaped commands before intercept evaluation; post-tool output
   scanning (`guard/content.go`) taints a task for 15 minutes on suspected
   agent-directed prompt injection so subsequent risky shell or file-write calls
