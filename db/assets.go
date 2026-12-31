@@ -1524,3 +1524,21 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	}
 	return out, rows.Err()
 }
+
+// SetExtraKey merges a single top-level key into assets.extra JSONB without
+// clobbering sibling metadata fields.
+func (s *AssetStore) SetExtraKey(assetID int64, key string, val any) error {
+	if s == nil || s.db == nil || assetID <= 0 || strings.TrimSpace(key) == "" {
+		return nil
+	}
+	patch, err := json.Marshal(map[string]any{key: val})
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(
+		`UPDATE assets SET extra = COALESCE(extra, '{}'::jsonb) || $2::jsonb WHERE id = $1`,
+		assetID, string(patch),
+	)
+	return err
+}
+

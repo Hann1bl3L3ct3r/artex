@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -11,11 +12,13 @@ import (
 // action=block intercepts (testing forbidden), action=allow permits (allowlist). For the enforcement decision see db.EvaluateAssetGate.
 
 type taskInterceptRuleReq struct {
-	Enabled bool   `json:"enabled"`
-	Action  string `json:"action"` // block | allow
-	Kind    string `json:"kind"`
-	Pattern string `json:"pattern"`
-	Note    string `json:"note"`
+	Enabled    bool       `json:"enabled"`
+	Action     string     `json:"action"` // block | allow
+	Kind       string     `json:"kind"`
+	Pattern    string     `json:"pattern"`
+	Note       string     `json:"note"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	TTLMinutes int        `json:"ttl_minutes,omitempty"`
 }
 
 // validateTaskInterceptRuleReq normalizes and validates; it reuses the global rules' kind/pattern validator.
@@ -46,11 +49,12 @@ func buildTaskInterceptRules(reqs []taskInterceptRuleReq) ([]db.TaskInterceptRul
 			return nil, err
 		}
 		out = append(out, db.TaskInterceptRuleInput{
-			Enabled: rq.Enabled,
-			Action:  rq.Action,
-			Kind:    rq.Kind,
-			Pattern: rq.Pattern,
-			Note:    rq.Note,
+			Enabled:   rq.Enabled,
+			Action:    rq.Action,
+			Kind:      rq.Kind,
+			Pattern:   rq.Pattern,
+			Note:      rq.Note,
+			ExpiresAt: resolveRuleExpiry(rq.ExpiresAt, rq.TTLMinutes),
 		})
 	}
 	return out, nil
@@ -96,7 +100,7 @@ func (s *Server) taskInterceptCreateRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.Assets().CreateTaskInterceptRule(taskID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled)
+	rule, err := pg.Assets().CreateTaskInterceptRule(taskID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled, resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -128,7 +132,7 @@ func (s *Server) taskInterceptUpdateRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.Assets().UpdateTaskInterceptRule(taskID, ruleID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled)
+	rule, err := pg.Assets().UpdateTaskInterceptRule(taskID, ruleID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled, resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

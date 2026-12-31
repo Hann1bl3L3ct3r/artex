@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -28,6 +29,23 @@ CREATE TABLE IF NOT EXISTS exchange_waf (
   assessment  TEXT NOT NULL
 );
 `
+
+// addWAFVendorColumn brings a store up to wafSchema when its exchange_waf
+// table came from a build that kept the classification without the vendor
+// column. CREATE TABLE IF NOT EXISTS leaves such a table as it is, and every
+// later insert would name a column it does not have. The rows already there
+// stay readable: the vendor is also inside the stored classification.
+func addWAFVendorColumn(ctx context.Context, conn *sql.Conn) error {
+	var has int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('exchange_waf') WHERE name='vendor'`).Scan(&has); err != nil {
+		return err
+	}
+	if has > 0 {
+		return nil
+	}
+	_, err := conn.ExecContext(ctx, `ALTER TABLE exchange_waf ADD COLUMN vendor TEXT NOT NULL DEFAULT ''`)
+	return err
+}
 
 // metaColumns is the select list of every query that returns ExchangeMeta,
 // read by scanMeta. The classification is a scalar subquery and not a join:

@@ -64,6 +64,12 @@ func WithTaskContext(ctx context.Context, taskID, agentName string, emit func(db
 	return ctx
 }
 
+// TaskIDFromContext returns the task ID injected via WithTaskContext ("" if absent).
+func TaskIDFromContext(ctx context.Context) string {
+	info, _ := ctx.Value(taskInfoCtxKey).(taskCtxInfo)
+	return info.taskID
+}
+
 func taskInfoFromCtx(ctx context.Context) (taskID, agentName string) {
 	if v, ok := ctx.Value(taskInfoCtxKey).(taskCtxInfo); ok {
 		return v.taskID, v.agentName
@@ -587,7 +593,14 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 		return Decision{}, false
 	}
 	values := inputStrings(input)
+	if decoded := decodeShellInputs(toolName, input); len(decoded) > 0 {
+		values = append(values, decoded...)
+	}
+	now := time.Now()
 	for _, r := range rules {
+		if !r.ActiveAt(now) {
+			continue
+		}
 		if ruleMatches(r, toolName, input, values) {
 			msg := r.Message
 			if msg == "" {

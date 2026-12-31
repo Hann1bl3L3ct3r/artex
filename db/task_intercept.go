@@ -3,23 +3,25 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
 // Action: 'block'=intercept 'allow'=allow (whitelist); empty is treated as 'block'.
 type TaskInterceptRuleInput struct {
-	Enabled bool   `json:"enabled"`
-	Action  string `json:"action"`
-	Kind    string `json:"kind"`
-	Pattern string `json:"pattern"`
-	Note    string `json:"note"`
+	Enabled   bool       `json:"enabled"`
+	Action    string     `json:"action"`
+	Kind      string     `json:"kind"`
+	Pattern   string     `json:"pattern"`
+	Note      string     `json:"note"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-const taskInterceptRuleCols = `id, enabled, action, kind, pattern, note, created_at, updated_at`
+const taskInterceptRuleCols = `id, enabled, action, kind, pattern, note, expires_at, created_at, updated_at`
 
 func scanTaskInterceptRule(row interface{ Scan(...any) error }) (AssetInterceptRule, error) {
 	var r AssetInterceptRule
-	err := row.Scan(&r.ID, &r.Enabled, &r.Action, &r.Kind, &r.Pattern, &r.Note, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.Enabled, &r.Action, &r.Kind, &r.Pattern, &r.Note, &r.ExpiresAt, &r.CreatedAt, &r.UpdatedAt)
 	return r, err
 }
 
@@ -71,24 +73,24 @@ func normalizeRuleAction(action string) string {
 }
 
 // CreateTaskInterceptRule inserts a rule under a task.
-func (s *AssetStore) CreateTaskInterceptRule(taskID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error) {
+func (s *AssetStore) CreateTaskInterceptRule(taskID int64, action, kind, pattern, note string, enabled bool, expiresAt ...*time.Time) (AssetInterceptRule, error) {
 	row := s.db.QueryRow(`
-INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note)
-VALUES ($1,$2,$3,$4,$5,$6)
+INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
 RETURNING `+taskInterceptRuleCols,
-		taskID, enabled, normalizeRuleAction(action), kind, pattern, note)
+		taskID, enabled, normalizeRuleAction(action), kind, pattern, note, firstTimePtr(expiresAt))
 	return scanTaskInterceptRule(row)
 }
 
 // UpdateTaskInterceptRule replaces the editable fields of a task's rule (scoped
 // by task_id so a rule can only be edited through its owning task).
-func (s *AssetStore) UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error) {
+func (s *AssetStore) UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool, expiresAt ...*time.Time) (AssetInterceptRule, error) {
 	row := s.db.QueryRow(`
 UPDATE task_intercept_rules
-   SET enabled=$3, action=$4, kind=$5, pattern=$6, note=$7
+   SET enabled=$3, action=$4, kind=$5, pattern=$6, note=$7, expires_at=$8
 WHERE id=$1 AND task_id=$2
 RETURNING `+taskInterceptRuleCols,
-		ruleID, taskID, enabled, normalizeRuleAction(action), kind, pattern, note)
+		ruleID, taskID, enabled, normalizeRuleAction(action), kind, pattern, note, firstTimePtr(expiresAt))
 	return scanTaskInterceptRule(row)
 }
 

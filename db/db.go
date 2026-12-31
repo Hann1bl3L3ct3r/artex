@@ -326,8 +326,14 @@ WHERE name='browser' AND command='npx'
 	if err := d.seedDefaultInterceptRulesV8(); err != nil {
 		return fmt.Errorf("seed intercept rules v8: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV9(); err != nil {
+		return fmt.Errorf("seed intercept rules v9: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
+	}
+	if err := d.seedDefaultAssetInterceptRulesV2(); err != nil {
+		return fmt.Errorf("seed asset intercept rules v2: %w", err)
 	}
 	return nil
 }
@@ -362,6 +368,33 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 		}
 	}
 	return d.SetSetting("asset_intercept_default_rules_v1", "done")
+}
+
+var defaultAssetInterceptRulesV2 = []struct {
+	kind    string
+	pattern string
+	note    string
+}{
+	{"fuzzy_domain", ".mil", "[Built-in] Military sites (.mil)"},
+	{"fuzzy_domain", ".int", "[Built-in] International organizations (.int)"},
+}
+
+// seedDefaultAssetInterceptRulesV2 adds military and international-organization
+// defaults once on new and upgraded databases; operators can edit or disable
+// any row.
+func (d *DB) seedDefaultAssetInterceptRulesV2() error {
+	if v, _, _ := d.GetSetting("asset_intercept_default_rules_v2"); v == "done" {
+		return nil
+	}
+	for _, r := range defaultAssetInterceptRulesV2 {
+		if _, err := d.Exec(`
+INSERT INTO asset_intercept_rules(enabled, kind, pattern, note, builtin)
+VALUES (true, $1, $2, $3, true)
+ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
+			return fmt.Errorf("asset rule %q: %w", r.pattern, err)
+		}
+	}
+	return d.SetSetting("asset_intercept_default_rules_v2", "done")
 }
 
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in

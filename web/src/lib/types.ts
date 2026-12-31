@@ -560,6 +560,10 @@ export interface Finding {
   summary: string;
   evidence: string;
   remark?: string; // manual notes
+  cwe_id?: string;
+  cvss_vector?: string;
+  cvss_score?: number;
+  verification_status?: "verified" | "partial" | "unverified" | string;
   report?: string; // detailed report (Markdown); returned only by the detail API, empty in lists
   report_conversation_id?: number;
   intent_id?: string;
@@ -1605,6 +1609,7 @@ export interface InterceptRule {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1629,6 +1634,7 @@ export interface AssetInterceptRuleInput {
   pattern: string;
   note: string;
   enabled: boolean;
+  expires_at?: string | null;
 }
 
 export interface AssetInterceptRule {
@@ -1639,6 +1645,7 @@ export interface AssetInterceptRule {
   pattern: string;
   note: string;
   builtin: boolean;
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }
