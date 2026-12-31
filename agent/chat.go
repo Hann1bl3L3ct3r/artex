@@ -150,7 +150,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		BraveSearchAPIKey:  ws.BraveKey,
 		TavilySearchAPIKey: ws.TavilyKey,
 		WebSearchProxy:     ws.Proxy,
-		BashEnv:            append(proxyEnv(proxyAddr, c.proxyCACert), toolguard.TempEnvForDir(tmpDir)...), // Bash subcommands use the proxy, trust its CA, and stay in this session's .tmp dir
+		BashEnv:            append(bashEnv(proxyAddr, c.proxyCACert, sessionWorkDir), toolguard.TempEnvForDir(tmpDir)...), // Bash subcommands use the proxy, trust its CA, and stay in this session's .tmp dir
 		WorkingDir:         sessionWorkDir,
 		MaxTurns:           maxTurns,
 		MaxDuration:        maxDuration,

@@ -1,0 +1,69 @@
+# Limits the image puts in front of a tool's arguments.
+#
+# Each of these tools is fast enough at its own default to lock accounts or
+# take a service down: hydra opens 16 connections per target, ffuf runs 40
+# threads with no rate limit, httpx sends 150 requests per second. A rule can
+# deny a flag that is too high, but it cannot see a flag that was left out, so
+# the default itself is set here.
+#
+# /usr/local/bin/NAME is a link to artex-tool-wrapper, which runs
+#
+#     BINARY FLAGS... <the caller's arguments>
+#
+# with any NAME=value words that come before the first flag set in the tool's
+# environment. Every tool here takes the last occurrence of a flag, so a value
+# the caller passes replaces the default. The built-in "Rate limit" intercept rules
+# (db/intercept_tool_rules.go) deny a value above their ceiling; a default here
+# must stay at or below it, and a Go test checks that.
+#
+# Three things read this file: the wrapper on every run, artex-verify-tools at
+# the end of the image build and from `make verify`, and the server, which
+# tells agents these defaults in the Bash tool description.
+#
+# To change a limit for one engagement, mount an edited copy over
+# /app/tool-defaults.txt; no rebuild is needed.
+#
+#   NAME   BINARY               [NAME=value...] FLAGS
+#   when   NAME TRIGGER FLAGS   add FLAGS when the caller passes TRIGGER
+#
+# @resolvers among the flags stands for the name servers in /etc/resolv.conf,
+# comma separated; the wrapper fills it in on every run.
+
+# -t: parallel connections per target.
+hydra  /usr/bin/hydra       -t 4
+
+# -t: threads. -rate: requests per second.
+ffuf   /opt/tools/bin/ffuf  -t 10 -rate 50
+
+# -t: threads. -rl: requests per second. -duc: do not ask the vendor's update
+# service for a newer version on every run.
+httpx  /opt/tools/bin/httpx -duc -t 10 -rl 50
+
+# nuclei runs only the templates baked into the image. The variables point it
+# at them, stop it downloading a set of its own, and give it a configuration
+# directory that does not depend on HOME. That directory holds the template
+# set's ignore list, which keeps templates tagged dos, fuzz and bruteforce out
+# of a scan that does not ask for them; without it nuclei runs them all.
+# -duc: no update check for the engine or the templates.
+# -ni: no out-of-band (interactsh) templates; by default their callbacks go to
+#      the vendor's public servers, which would then see the target calling.
+# -rl: requests per second. -c: templates in parallel. -bs: hosts in parallel
+#      per template.
+nuclei /opt/tools/bin/nuclei NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates NUCLEI_CONFIG_DIR=/opt/tools/nuclei/config DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true -duc -ni -rl 50 -c 10 -bs 10
+
+# Headless templates use the image's Chromium (-sc). Without it nuclei
+# downloads a browser of its own on first use. nuclei rejects -sc on a run that
+# is not headless, so it cannot be a default above.
+when nuclei -headless -sc
+
+# dnsx sends its queries to eight public resolvers unless it is told otherwise,
+# so every name it is asked about, found or guessed, would go to them. -r gives
+# it this container's resolver; a -r the caller passes replaces it.
+# -t: threads. -rl: queries per second; dnsx has no limit of its own.
+dnsx   /opt/tools/bin/dnsx  -duc -t 10 -rl 50 -r @resolvers
+
+# subfinder asks third-party services about a domain; a built-in rule holds a
+# run for the operator. -r is used only with -nW / -active, which resolves what
+# was found: without it those names go to public resolvers too. A -r the caller
+# passes is used as well as this one, not instead of it.
+subfinder /opt/tools/bin/subfinder -duc -r @resolvers

@@ -429,8 +429,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		BraveSearchAPIKey:  p.webSearch.BraveKey,
 		TavilySearchAPIKey: p.webSearch.TavilyKey,
 		WebSearchProxy:     p.webSearch.Proxy,
-		BashEnv:            append(proxyEnv(proxyAddr, p.proxyCACert), toolguard.TempEnvForDir(tmpDir)...), // Bash subcommands use the proxy, trust its CA, and stay in this task's .tmp dir
-		WorkingDir:         taskDir,                                                                        // this task's working directory <workDir>/tasks/<taskID>
+		BashEnv:            append(bashEnv(proxyAddr, p.proxyCACert, taskDir), toolguard.TempEnvForDir(tmpDir)...), // Bash subcommands use the proxy, trust its CA, and stay in this task's .tmp dir
+		WorkingDir:         taskDir,                                                                                // this task's working directory <workDir>/tasks/<taskID>
 		ToolOutputDir:      cmdOutDir(taskDir),
 		MaxTurns:           p.maxTurns, // 0 = unlimited (configurable in agent management)
 		MaxDuration:        maxDur,     // 0 = unlimited; with a deadline = time left until the deadline

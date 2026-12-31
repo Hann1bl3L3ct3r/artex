@@ -61,9 +61,10 @@ and the stale checksum lines upstream left behind.
 6. **Runtime capability parity** — `Dockerfile.safe` installs the same browser
    stack as the upstream Dockerfile: Node 22, `@playwright/mcp`,
    `@playwright/cli`, Playwright, and Chromium. It runs as root like upstream so
-   nmap raw scans and runtime tool installation work. The deployment differences
-   are loopback-only console binding, an unpublished proxy, and
-   `no-new-privileges`.
+   nmap raw scans work. The deployment differences are loopback-only console
+   binding, an unpublished proxy, and `no-new-privileges`. The assessment tools
+   the image adds on top of upstream's set are listed under
+   "Runtime tools and wordlists" below.
 7. **`db/db.go`** — the seeded browser MCP launches the pinned `playwright-mcp`
    binary with `["--headless","--no-sandbox"]` instead of
    `npx @playwright/mcp`. This avoids a registry lookup, an accidental
@@ -139,8 +140,18 @@ and the stale checksum lines upstream left behind.
     The reasons are in [`audit/artex-v0.3.32-audit.md`](audit/artex-v0.3.32-audit.md)
     and the user-facing list is in `CHANGELOG.md`.
 
-The online-update and API-recon changes below are additional deliberate
-differences.
+12. **Runtime tools and wordlists** — the image installs the assessment tools
+    and wordlists that the prompts, the approval policy and the built-in rules
+    name. Upstream's text names `sqlmap`, `hydra` with `rockyou.txt`, `mysql`,
+    `psql` and interactive `ssh`, and its image holds none of them. The set,
+    the pins and the checks are under "Runtime tools and wordlists" below.
+    Text that named tools this image does not carry was reworded: `medusa`
+    and `ncrack` are gone from the approval policy (`intercept/prompt.go`, A3)
+    and `msfconsole` from the interactive-shell note on the Bash tool
+    (`server/assembly.go`).
+
+The online-update, API-recon and runtime tool sections below are additional
+deliberate differences.
 
 ## Verification of the `v0.3.32` import
 
@@ -181,6 +192,28 @@ corrected here, as was done for the `v0.3.15` tests:
 `server/TestSeedFindingCaseToolsRetiresSuggestToolAndPendingSuggestions` and
 `server/TestSideTaskContextModelUnavailableIsDistinct`.
 
+## Verification of the runtime tool set
+
+Run on 2026-12-09 on Linux amd64 with Go 1.27.1, PostgreSQL 18 and Docker 28
+with BuildKit, on the tool set as it sits on top of `v0.3.32-failsafe.3`. The
+image was built from an empty build cache.
+
+| Check | Result |
+|---|---|
+| `go vet ./...` | clean |
+| `python3 ci/go-tests-isolated.py` | 1202 passed, 0 failed, 3 skipped (the same three as in the import run above) |
+| `go test ./internal/englishguard/ ./internal/toolinventory/` | pass |
+| `python3 -m unittest discover -s tests`, `sh tests/verify.sh` | pass |
+| `docker build -f Dockerfile.safe`, empty cache | builds; `artex-verify-tools` passes as the build's last tool step |
+| `make verify` | pass, with no network in the container |
+| `python3 ci/runtime_smoke.py` | pass: embedded UI, PostgreSQL, auth, updater, browsers, raw scan, seeded rules, tool defaults, shutdown |
+| The parser of `ingest_scan_output` on output of the image's tools | `nmap -oX`, `nuclei -jsonl`, `httpx -json` and `ffuf -of json`, written in the image against a page on loopback, are each detected and parsed |
+| Image size | 3,603,163,157 bytes |
+
+Not repeated in this run: the console checks (`npx tsc`, `node --test`,
+`ci/e2e_binary.py`), since the tool set does not touch `web/`. The GitHub
+Actions workflow is not part of this run.
+
 ## The incident this fork responds to
 
 On 2026-11-03/04, public analysis found that prebuilt Docker images published
@@ -210,7 +243,9 @@ See:
 2. Rebuild with `make build`, then run `make verify` to check the known
    implant indicators and record the new binary hash.
 3. Update the audit report and the pinned base-image digests in
-   `Dockerfile.safe` deliberately.
+   `Dockerfile.safe` deliberately. The Debian snapshot, tool versions, Python
+   lockfiles and wordlist hashes are pins too; "Runtime tools and wordlists"
+   below says how to move each.
 4. Never add a `docker-compose.yml` that references `tomicdd/artex`,
    `congdonglinux/artex`, or any other prebuilt ARTEX image.
 
@@ -227,3 +262,411 @@ Online release checks and downloads are disabled by `selfupdate.Enabled = false`
 ## Local API recon supply chain hardening
 
 The API-recon runtime lockfile, module loader, and dependency setup instructions deliberately differ from upstream. Puppeteer is pinned to 25.17.0, fetched from the official npm registry with integrity checks and lifecycle scripts disabled, and preinstalled at image build time. The image uses an absolute module path; missing image dependencies fail without a runtime install. General skill translations are excluded. The previous skills-tree and image hashes remain historical and must be replaced with results from the final release build before promotion.
+
+## Runtime tools and wordlists
+
+Upstream's prompts, approval policy and built-in rules name tools its image
+does not hold, so an agent that follows them gets "command not found" and then
+installs the tool at run time from whatever source it can reach. This image
+installs that set at build time. Nothing is fetched by `curl | sh`, from a
+`latest` tag or from an unpinned branch.
+
+Every pin of the image build is in the two tables below. The first is what
+the build starts from, the second what it installs. Each is an `ARG` at the
+top of `Dockerfile.safe` or a file the build reads; nothing else decides what
+goes into the image.
+
+| Build input | Pin | Where |
+|---|---|---|
+| Go image: builds the server and the five Go tools | `golang:1.26.10`, `sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551` | `GO_IMAGE` |
+| Node image: builds the console; its Node v22.23.2 and npm 10.9.8 are copied into the runtime | `node:22-slim`, `sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5` | `NODE_IMAGE` |
+| Runtime base: Debian bookworm with Python 3.12.16 | `python:3.12-slim-bookworm`, `sha256:e697c81897302a4c4333bade000d98038fbb21eb064f8ee1fd42d02ebcd9d337` | `PYTHON_IMAGE` |
+| Debian archive, for every apt package in every stage | `snapshot.debian.org` at `20261027T000000Z` | `DEBIAN_SNAPSHOT` |
+| Go modules of the server | `go.sum`; the build runs `go mod verify` | `go.mod`, `go.sum` |
+| npm packages of the console | lockfile with integrity values, `npm ci --ignore-scripts` | `web/package-lock.json` |
+| `@playwright/mcp`, `@playwright/cli`, `playwright` | 0.0.85, 0.1.24, 1.65.0 | `PLAYWRIGHT_MCP_VERSION`, `PLAYWRIGHT_CLI_VERSION`, `PLAYWRIGHT_VERSION` |
+| Chromium | Chrome for Testing 158.0.8127.18, Playwright's build 1254 | follows the three Playwright versions, which all name that build |
+| `puppeteer-core` for the `api-recon` skill | 25.17.0 | `skills/api-recon/scripts/package-lock.json`, with integrity values |
+
+| What | Version | Source and check |
+|---|---|---|
+| The recon set the image had before the tools below: `nmap`, `dig` and `nslookup`, `whois`, `nc`, `telnet`, `ping`, `curl`, `wget`, `git`, `jq`, `rg`, `unzip`, `strings`, `openssl` | Nmap 7.93, BIND 9.18.49, whois 5.5.17, netcat-openbsd 1.219, curl 7.88.1, wget 1.21.3, git 2.39.5, jq 1.6, ripgrep 13.0.0, binutils 2.40, OpenSSL 3.0.22 | Debian bookworm from `snapshot.debian.org` at `DEBIAN_SNAPSHOT` (`20261027T000000Z`); packages are signed by the Debian archive keys in the base image |
+| `openssh-client`, `sshpass`, `default-mysql-client`, `postgresql-client`, `hydra` | OpenSSH 9.2p1, sshpass 1.09, MariaDB client 10.11.19, psql 15.19, Hydra 9.4 | Debian snapshot, as the first row |
+| `ffuf` | `v2.3.0` | `go install` at the tag inside the pinned Go image; every module is checked against sum.golang.org |
+| `httpx` (ProjectDiscovery probe) | `v1.12.0` | as `ffuf` |
+| `nuclei` | `v3.11.1` | as `ffuf` |
+| nuclei templates in `/opt/nuclei-templates` | nuclei-templates v10.5.3, commit `06e2a782a9a17331248f1d5b970e155b825213df` | source archive of the commit; one SHA-256 over the unpacked tree in `image/nuclei/templates.sha256`, checked at build and in the image |
+| `sqlmap` | 1.10.11 | PyPI wheel by SHA-256 (`image/python/sqlmap.txt`), in its own virtual environment at `/opt/tools/sqlmap` |
+| `requests` and its four dependencies | 2.34.2 | PyPI wheels by SHA-256 (`image/python/base.txt`, 25 packages with `impacket` and its dependencies), in the default interpreter |
+| `smbclient` (with `rpcclient`), `ldap-utils`, `snmp` | Samba 4.17.12, OpenLDAP 2.5.13, net-snmp 5.9.3 | Debian snapshot, as the first row |
+| `impacket` | 0.13.1 | PyPI wheel by SHA-256 (`image/python/base.txt`), in the default interpreter |
+| `certipy-ad` | 5.1.0 | 35 PyPI wheels by SHA-256 (`image/python/certipy.txt`), in its own virtual environment at `/opt/tools/certipy` |
+| NetExec | 1.5.1, commit `c7dc286ba65daf10402cdc470e531b84e6d3d911` | its own virtual environment at `/opt/tools/netexec`: 82 PyPI wheels by SHA-256, five sdists by SHA-256, and five source trees at the commits NetExec's `poetry.lock` names, by tree digest (`image/python/netexec*.txt`); see "Internal-network tools" |
+| NetExec's four dependencies from git | certipy-ad fork `017dab8ff4d4447976b2a0c2b2203fd61b888681`, impacket `caba5facdd3a01b5d0decc6daf5871839f22f792`, oscrypto `1547f535001ba568b239b8797465536759c742a3`, pynfsclient `9b61e0a6385743923ccffa6a80f8dbbf0714121d` | source archive of each commit, by tree digest (`image/python/netexec-sources.txt`, `NETEXEC_*_COMMIT`) |
+| Build tools for the NetExec wheels (`setuptools`, `wheel`, `poetry-core`, `poetry-dynamic-versioning`) | as locked | nine PyPI wheels by SHA-256 (`image/python/netexec-build.txt`); builder stage only, not in the runtime image |
+| `testssl.sh` (as `testssl` and `testssl.sh`), `sslscan` | testssl.sh 3.0.8, sslscan 2.0.7 | Debian snapshot, as the first row |
+| `dnsx` | `v1.3.1` | as `ffuf` |
+| `subfinder` | `v2.17.0` | as `ffuf` |
+| Ten wordlists in `/usr/share/wordlists`, including `rockyou.txt` | SecLists commit `9da935688c0f18a57964f436962aab9e106b1855` | SHA-256 of each download in `Dockerfile.safe`; SHA-256 of each installed file in `image/wordlists/SHA256SUMS` |
+
+Pinned by version, with no hash in this repository:
+
+- **The Dockerfile frontend**, `# syntax=docker/dockerfile:1.7`. It is a tag
+  on Docker Hub, and BuildKit pulls whatever it names at build time.
+- **The three Playwright packages.** `npm install -g` takes each at its exact
+  version from registry.npmjs.org, with lifecycle scripts off. npm checks the
+  integrity value the registry serves; no lockfile here records it. Each
+  package names its own dependencies by exact version (`@playwright/mcp` and
+  `@playwright/cli` each bring a `1.66.0-alpha` build of Playwright), so the
+  set does not float, but a republished version would not be noticed.
+- **Chromium.** `playwright install` downloads the build the Playwright
+  version names from Playwright's own CDN. Nothing here records its hash.
+- **The Go tools.** `go install module@version` checks the module and every
+  dependency against sum.golang.org, which fixes the content of a version the
+  first time anyone fetches it. The repository records the version, not the
+  hash; `go version -m /opt/tools/bin/NAME` prints both.
+- **GitHub Actions** in `.github/workflows/build.yml`, by major-version tag
+  (`actions/checkout@v4` and the like). They build and test; they do not
+  publish an image.
+
+The source archives GitHub generates for the nuclei templates, NetExec and
+its four git dependencies carry no checksum either, because GitHub does not
+promise the same bytes twice; the digest of the unpacked tree is what is
+checked.
+
+What this changes beyond the added tools:
+
+- **Every apt package now comes from the snapshot**, including the ones the
+  image already installed and the libraries Playwright's `--with-deps` pulls
+  in for Chromium. Before, they came from the live mirror, so two builds of the
+  same commit could differ. The snapshot is the one the Python base image was
+  built from, and the build fails if a new base image names another. The cost:
+  a Debian security update published after the snapshot date is not in the
+  image until the snapshot is moved.
+- apt inside the running container still points at the snapshot. A package an
+  agent installs at run time is that snapshot's version.
+- `ffuf -V` prints the pinned version because the build sets it, as ffuf's own
+  release build does. `go version -m /opt/tools/bin/ffuf` shows the module
+  version and hash.
+- Debian builds `hydra` with every protocol module, so it brings 71 packages
+  (FreeRDP with its media codecs, Firebird, MongoDB and Subversion client
+  libraries), 148 MB. `rockyou.txt` is another 134 MB.
+
+Size. The image is 3.60 GB, against 2.43 GB before the tool set: about
+500 MB for the first set (clients, `hydra`, `sqlmap`, `ffuf`, `httpx`,
+wordlists), 190 MB for `nuclei` and its templates, 410 MB for the
+internal-network tools and 64 MB for the external-surface tools. By layer, as
+`docker history` reports the image built from this tree:
+
+| Layer | Size |
+|---|---|
+| Base image (Debian bookworm, Python 3.12) | about 125 MB |
+| Debian packages: recon set, clients, `hydra`, SMB/LDAP/SNMP, TLS scanners | 521 MB |
+| Node 22 and npm | 137 MB |
+| Playwright packages, Chromium and the libraries Chromium needs | 1.06 GB |
+| A second copy of the browser files, made by the `chmod -R` on `/ms-playwright` in the step after | 732 MB |
+| `api-recon` runtime | 27 MB |
+| `requests`, `impacket`, `sqlmap` | 105 MB |
+| `certipy-ad` environment | 83 MB |
+| NetExec environment | 234 MB |
+| `ffuf`, `httpx`, `nuclei`, `dnsx`, `subfinder` | 267 MB |
+| Wordlists | 141 MB |
+| nuclei templates | 47 MB (85 MB on disk: 14,178 small files) |
+| Server binary, and a second copy made by the `chmod +x` after it | 58 MB twice |
+
+A first build with an empty cache took 12.5 GB of disk on the test host: the
+image, the three base images and BuildKit's cache of the builder stages.
+`docker builder prune` returns all but the image.
+
+Checks:
+
+- `image/tool-inventory.txt` states what the image holds and what it
+  deliberately does not. `artex-verify-tools` asserts it inside the image: at
+  the end of the build, and from `make verify` with no network. It also checks
+  the wordlist hashes and starts each added tool once.
+- `go test ./internal/toolinventory/` fails when a prompt, tool description,
+  approval rule or skill names a known tool that has no line in the inventory.
+  It works from a vocabulary of tool names in that package, so it does not see
+  a tool the vocabulary lacks.
+
+Runtime installation:
+
+- Four `[Built-in]` intercept rules (`db/intercept_install_rules.go`, seeded
+  once under `intercept_default_rules_v4`) hold an install for the operator:
+  `apt` / `apt-get` / `aptitude` / `dpkg -i`; `pip` / `pipx`; `npm install -g`,
+  `npm exec`, `npm init <name>`, `npx`, `go install`, `gem install`,
+  `cargo install`; and a download piped into a shell or interpreter. They ask,
+  wait 300 seconds, then refuse. Upstream has no rule for any of these.
+- The Bash tool description of every agent ends with the image's inventory and
+  the rule on installing, built at startup from `/app/tool-inventory.txt`
+  (`ARTEX_TOOL_INVENTORY` overrides the path). No file, no note.
+- Not covered by a rule: a local `npm install`, and a download that is saved
+  and then run as separate commands. `npx` asks unless its first argument
+  starts with `--no`.
+
+nuclei:
+
+- **Engine.** `nuclei` v3.11.1, built from source like `ffuf` and `httpx`
+  (`NUCLEI_VERSION`). It builds with the pinned Go 1.26.10 image.
+- **Templates.** One commit of `projectdiscovery/nuclei-templates`, the one its
+  release tag v10.5.3 names: `06e2a782a9a17331248f1d5b970e155b825213df`
+  (`NUCLEI_TEMPLATES_COMMIT`). The build downloads that commit's source
+  archive, removes `.github/` and `code/`, fails on anything that is not a
+  regular file or a directory, and compares one SHA-256 over the tree
+  (`artex-tree-digest`) with `image/nuclei/templates.sha256`. The result is
+  `/opt/nuclei-templates`: 14,178 templates, 85 MB. `artex-verify-tools`
+  takes the digest again in the image.
+- **No second supply chain at run time.** Left alone, nuclei downloads its
+  templates on first use and checks for a newer engine and templates on every
+  run. `NUCLEI_TEMPLATES_DIR` and `DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD`
+  are set in the image and again by the wrapper for every run, and the
+  wrapper's defaults are `-duc -ni -rl 50 -c 10 -bs 10`: no update check, no
+  out-of-band templates (their callbacks go to the vendor's public interactsh
+  servers by default), and a third of its default rate. A run with `-headless`
+  also gets `-sc`, the image's Chromium; without it nuclei downloads a browser
+  on first use. nuclei refuses `-sc` on a run that is not headless, so it is a
+  `when` line in `image/tool-defaults.txt` and not a default.
+- **Ignore list.** nuclei reads `.nuclei-ignore` from its configuration
+  directory and nowhere else. If the file is not there it logs an error and
+  runs everything, including the templates the list holds back: those tagged
+  `dos`, `fuzz`, `bruteforce`, `local` and `txt-service`, and a few named
+  files. The image copies the pinned template set's list to
+  `/opt/tools/nuclei/config` and sets `NUCLEI_CONFIG_DIR` to that directory,
+  in the image and in the wrapper, so it does not depend on `HOME`.
+  `artex-verify-tools` checks the effect: `-itags dos` must list more
+  templates than a plain run.
+- **Self-test.** `artex-verify-tools` serves a page on loopback and runs two
+  templates from `image/nuclei/` against it with no network: one over HTTP,
+  one with `-headless` that matches only if the image's Chromium ran the
+  page's script.
+- **Rules.** Eight `[Built-in]` denials (`db/intercept_nuclei_rules.go`,
+  seeded once under `intercept_default_rules_v6`): `-rl` above 150, `-c` or
+  `-bs` above 25; `-code`; `-up`, `-ut`, `-ud`, `-reset`; `-turl`, `-wurl`,
+  `-ai`; `-pd`, `-pdu`, `-cup`, `-tid`, `-sid`, `-auth`; `-uc`, `-uq`, `-ue`;
+  `-duc=false`, `-ni=false`, `-sc=false`; and the `dos` tag through `-tags`
+  or `-itags`. Flag names were read from `nuclei -h` of the pinned version;
+  check them again when it moves.
+- **Not covered.** A template the agent writes or saves and runs with `-t`.
+  Without `-code` a template sends requests, reads files and drives the
+  browser, which the agent can do from Bash already, and a pattern cannot
+  tell a path relative to the baked templates from one in the working
+  directory. Limits and switches set in a file (`-config`, `-tp`) are not seen
+  either; headless mode switched on that way does not get `-sc`. The `dos`
+  rule covers the tag. `-itags fuzz` or `-itags bruteforce`, and a held-back
+  template named with `-t`, still run: an assessment can need them.
+- **Moving the pin.** Take the commit a newer release tag names, set
+  `NUCLEI_TEMPLATES_COMMIT`, build once to read the new digest from the
+  failure message, review what changed between the two commits
+  (`git diff --stat old new` in a clone), then record the digest. Treat it
+  like an upstream source bump: templates are code for the scanner.
+
+Internal-network tools:
+
+- **impacket** 0.13.1 is in the default interpreter (`image/python/base.txt`),
+  because agents write scripts against it. Its 70 example scripts land in
+  `/usr/local/bin` under their own names (`secretsdump.py`); the build links
+  each a second time under the name Kali uses (`impacket-secretsdump`), from
+  the package's own record of what it installed.
+- **certipy-ad** 5.1.0 has its own environment at `/opt/tools/certipy`
+  (`image/python/certipy.txt`), linked as `certipy` and `certipy-ad`. It pins
+  `cryptography` 42 and depends on the Python `httpx` library, whose command
+  would shadow the probe; that command stays inside the environment.
+- **NetExec** 1.5.1 has its own environment at `/opt/tools/netexec`, linked as
+  `nxc` and `netexec`. It is not on PyPI, and its `pyproject.toml` names four
+  dependencies by git URL with no revision, so the image installs what
+  NetExec's own `poetry.lock` resolved at the pinned commit:
+  - 82 packages as PyPI wheels by SHA-256 (`image/python/netexec.txt`);
+  - 5 packages PyPI has no wheel for on this Python (`arc4`, a C extension,
+    and `asn1tools`, `dsinternals`, `pyperclip`, `python-libnmap`), built from
+    their source archives by SHA-256 (`image/python/netexec-sdist.txt`);
+  - NetExec itself and the four git dependencies (a certipy fork, a
+    development build of impacket, `oscrypto`, `pynfsclient`), each built from
+    one commit's source archive and checked against a tree digest
+    (`image/python/netexec-sources.txt`).
+
+  The two requirement files are generated from the lock by
+  `image/python/netexec-lock.py`, and the build runs it again with `--check`
+  against the lock of the commit it fetched, so they cannot drift from it.
+  The wheels are built in the `netexec-builder` stage with build tools pinned
+  by hash (`image/python/netexec-build.txt`), without build isolation, so pip
+  cannot fetch a build tool of its own. Only the wheels reach the runtime
+  image; `pip check` in the environment then proves the set is complete.
+  These are the exceptions to "wheels only": ten wheels are built from source
+  in the builder stage, and that runs each package's build code there.
+- **State.** NetExec keeps a database of hosts and credentials and its logs
+  under `~/.nxc`. The server sets `NXC_PATH` to `.nxc` in the run directory
+  for every agent's shell (`agent/worker.go`), so one task does not read what
+  another found. certipy writes its output to the working directory, which is
+  already the run directory.
+- **Rules.** Four `[Built-in]` asks (`db/intercept_ad_rules.go`, seeded once
+  under `intercept_default_rules_v7`), each held 300 seconds and then refused:
+  - relay: `ntlmrelayx.py` / `impacket-ntlmrelayx` and `certipy relay`;
+  - NetExec with a list of users and a list of passwords or hashes, where a
+    list is a file (a value with a slash or a `.txt`, `.lst`, `.list`, `.dic`
+    or `.csv` extension) or two values in a row;
+  - `certipy template -write-configuration` / `-write-default-configuration`,
+    `certipy shadow add|remove|clear|auto`,
+    `certipy account create|update|delete`;
+  - impacket `addcomputer`, `changepasswd`, and `-action` write, remove,
+    flush, restore, add, delete or modify on `rbcd`, `dacledit`, `owneredit`
+    and `badsuccessor`.
+- **Relay does not work as deployed.** Nothing is published but the console
+  on loopback, so no target can connect in to `ntlmrelayx` or `certipy relay`.
+  The rule asks and the Bash tool description says an empty relay is not a
+  negative result.
+- **Not covered.** One password against a list of users, which is one attempt
+  per account and is not held; an agent that repeats it with a new password
+  each time does a spray one command at a time. A list file in the working
+  directory with no extension (`-u users`). `--no-bruteforce` does not exempt
+  a command: an allow rule above the ask would exempt the whole command from
+  every other rule and from the approval model. NetExec modules (`-M`) and
+  its own execution flags (`-x`, `-X`), impacket's remote execution scripts
+  and `certipy ca` are left to the approval model. Poisoning tools
+  (Responder, mitm6) are not in the image: they act on a segment the
+  container is not on.
+- **Moving a pin.** impacket and certipy-ad: regenerate `base.txt` or
+  `certipy.txt` as for any Python package. NetExec: see the header of
+  `image/python/netexec-sources.txt`. Read `nxc smb -h`, `certipy <sub> -h`
+  and the `-action` choices of the impacket scripts of the new versions
+  against `db/intercept_ad_rules.go`.
+
+External-surface tools:
+
+- **testssl.sh** 3.0.8 and **sslscan** 2.0.7 are Debian's packages, both
+  built against Debian's OpenSSL 3.0. The plan asked for one of the two; both
+  are in, since they add 3 MB together and agents reach for either.
+  testssl.sh finds protocol and vulnerability problems through its own
+  sockets, so the OpenSSL build does not limit what it can detect; sslscan is
+  the quick cipher listing. Debian installs the command as `testssl`; the
+  build links `testssl.sh` as well. Neither has an update channel or contacts
+  anything but the target and the resolver. testssl.sh asks CRL and OCSP
+  servers only with `--phone-out`, which is not a default.
+- **dnsx** v1.3.1 and **subfinder** v2.17.0 are built from source like the
+  other ProjectDiscovery tools (`DNSX_VERSION`, `SUBFINDER_VERSION`); both
+  build with the pinned Go 1.26.10 image. The server already links dnsx
+  v1.2.3 as a library (`go.mod`); the command is a separate build at its own
+  version.
+- **dnsx and public resolvers.** With no `-r`, dnsx sends every query to
+  eight public resolvers (Cloudflare, Google, Quad9, OpenDNS) and never to
+  the system's. The wrapper runs it as `dnsx -duc -t 10 -rl 50 -r
+  @resolvers`, where the wrapper replaces `@resolvers` with the name servers
+  of the container's `/etc/resolv.conf` on every run. dnsx takes the last
+  `-r`, so one the agent passes replaces it. dnsx's own defaults are 100
+  threads and no rate limit.
+- **subfinder** cannot work without telling third-party services which
+  domain it is looking at, so a `[Built-in]` rule holds a run for the
+  operator (below). It runs as `subfinder -duc -r @resolvers`; the resolver
+  matters only with `-nW` / `-active`, and subfinder adds a `-r` the agent
+  passes to the list instead of replacing it. It needs no API keys for its
+  free sources; to add keys, mount a `provider-config.yaml` at
+  `/root/.config/subfinder/`. The image ships none.
+- **A piped run gets the defaults.** Until this change the wrapper ran a tool
+  with no flags at all when it was called with no arguments, so that it
+  printed its usage. `cat hosts.txt | httpx` and `cat hosts.txt | dnsx` are
+  runs with no arguments. The wrapper now leaves the flags out only when
+  there are no arguments and standard input is a terminal.
+  `ARTEX_TOOL_SHOW=1 dnsx` prints the command line the wrapper would run.
+- **Rules.** Three `[Built-in]` rules (`db/intercept_surface_rules.go`,
+  seeded once under `intercept_default_rules_v8`). Denied: `dnsx -t` above
+  100, `-rl` above 500, and `-rl 0` or a negative `-rl`, which remove the
+  limit; `-up` / `-update` on `dnsx` and `subfinder`. Held for the operator,
+  300 seconds, then refused: a `subfinder` run, which is one given a domain
+  with `-d` or `-dL` or on standard input. `subfinder -ls`, `-version` and
+  `-h` are not held.
+- **Checks.** `artex-verify-tools` runs both TLS scanners against an
+  `openssl s_server` on loopback, runs dnsx against a resolver on loopback,
+  starts subfinder and lists its sources, and compares what the wrapper hands
+  each tool that names `@resolvers` with `/etc/resolv.conf`.
+- **Not covered.** A resolver the agent names (`dnsx -r 8.8.8.8`,
+  `dig @8.8.8.8`) is not held: an internal test has to ask the target's own
+  DNS server, and a pattern cannot tell that server from a public one.
+  `-duc=false` on dnsx or subfinder brings the update check back and is not
+  matched. Which sources subfinder asks is not restricted once the operator
+  approves a run. The server's own enrichment of imported assets
+  (`enrich/enrich.go`) still resolves through dnsx's public resolvers, as
+  upstream does; this change does not touch it.
+- **Moving a pin.** Change `DNSX_VERSION` or `SUBFINDER_VERSION`. Read `-h`
+  of the new version against `db/intercept_surface_rules.go`, and check that
+  dnsx still takes the last `-r` (the verify script's loopback run fails if
+  the default resolver wins).
+
+Limits on the assessment tools:
+
+- **Defaults.** Six tools on `PATH` are links to `artex-tool-wrapper`, which
+  puts the flags in `image/tool-defaults.txt` (`/app/tool-defaults.txt` in
+  the image) before the caller's arguments: `hydra`, `ffuf`, `httpx`, and
+  `nuclei`, `dnsx` and `subfinder`, whose lines are described in their own
+  sections above. For the first three: `hydra -t 4`, `ffuf -t 10 -rate 50`,
+  `httpx -duc -t 10 -rl 50`. The tools' own defaults are 16 tasks, 40 threads
+  with no rate limit, and 50 threads at 150 requests per second. All three
+  take the last occurrence of a flag, so a value the agent passes replaces
+  the default. `-duc` stops `httpx` asking its vendor's update service for a
+  newer version on every run. The real binaries are `/usr/bin/hydra` and
+  `/opt/tools/bin/{ffuf,httpx,nuclei,dnsx,subfinder}`. If the file or a
+  tool's line is missing the wrapper refuses to run the tool. The flags are
+  left out only for a call with no arguments on a terminal, so that the bare
+  command prints its usage; a piped run gets them. To change a limit for one
+  engagement, mount an edited file over `/app/tool-defaults.txt`.
+- **Ceilings.** Eleven `[Built-in]` intercept rules
+  (`db/intercept_tool_rules.go`, seeded once under
+  `intercept_default_rules_v5`). Denied: `hydra -t` above 16 or `-T` above 64;
+  `ffuf -t` above 40, `-rate` above 200 or `-rate 0`; `httpx -t` above 50 or
+  `-rl` above 150; `nmap -T5` or `--min-rate` above 1000; `masscan --rate`
+  above 1000 (it is not in the image; the rule covers an approved install);
+  `sqlmap` `--os-*`, `--file-write`, `--file-dest`, `--priv-esc`,
+  `--udf-inject`, `--shared-lib`, `--reg-add`, `--reg-del`; `sqlmap --eval`
+  and `--update`; `sqlmap -g`; `httpx -up`. Held for the operator, 300 seconds,
+  then refused: `sqlmap --sql-query` / `--sql-shell` / `--sql-file`, and
+  `--risk 3`. The numbers are constants at the top of that file. Upstream has
+  none of these rules.
+- `sqlmap` accepts any unambiguous prefix of a long option, so the patterns
+  match from the shortest unique prefix, read from `sqlmap -hh` of the pinned
+  version. Check them again when `sqlmap` moves.
+- The Bash tool description states the defaults, read from
+  `/app/tool-defaults.txt` (`ARTEX_TOOL_DEFAULTS` overrides the path for the
+  server, not for the wrapper), and the `sqlmap` rules.
+- Not covered: a limit set in a tool's own configuration file (`ffuf -config`,
+  `httpx -config`, `sqlmap -c`); a tool run by its real path with no flag,
+  which gets the tool's default; `sqlmap --tamper`, `--preprocess`,
+  `--postprocess` and `--alert`, which also run local code; `nmap` scripts.
+  The rules are patterns over the command text and can be edited, disabled or
+  deleted like any other rule.
+
+Moving a pin:
+
+- **Debian packages** — change `PYTHON_IMAGE` and `DEBIAN_SNAPSHOT` together.
+  The snapshot a base image was built from is in the comments of its
+  `/etc/apt/sources.list.d/debian.sources`. Every package version in the pin
+  table moves with it: read them again from the new image
+  (`dpkg-query -W`) and correct the table.
+- **Go image** — change `GO_IMAGE`, tag and digest together. It builds the
+  server and the five Go tools, so all six binaries change; `go.mod` of each
+  tool states the Go version it needs.
+- **Node image and Playwright** — change `NODE_IMAGE`, or the three
+  `PLAYWRIGHT_*_VERSION` arguments together: `@playwright/mcp` and
+  `@playwright/cli` each carry their own copy of Playwright, and the build
+  installs a Chromium for each copy. The seeded browser MCP arguments
+  (`db/db.go`) and `make verify` start that Chromium; run both.
+- **`nuclei`** — change `NUCLEI_VERSION`; for its templates see "nuclei" above.
+  Read `nuclei -h` of the new version against `db/intercept_nuclei_rules.go`:
+  a new flag that fetches, uploads or updates needs a rule before it ships.
+- **`ffuf`, `httpx`** — change `FFUF_VERSION` or `HTTPX_VERSION`. Read the
+  release notes first; `httpx` in particular adds outbound features between
+  releases. Check that the flags in `image/tool-defaults.txt` and in the rate
+  rules still mean the same thing.
+- **`dnsx`, `subfinder`, impacket, certipy-ad, NetExec** — see "Moving a pin"
+  under "External-surface tools" and "Internal-network tools" above.
+- **Python packages** — regenerate the lockfile in the pinned base image and
+  review the diff:
+  `docker run --rm -v "$PWD/image/python:/lock" -w /lock "$PYTHON_IMAGE" sh -c 'pip install pip-tools && pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o sqlmap.txt sqlmap.in'`
+  (the same with `base.txt base.in`, `certipy.txt certipy.in` and
+  `netexec-build.txt netexec-build.in`). `netexec.txt` and
+  `netexec-sdist.txt` are not compiled this way; see "Internal-network tools".
+- **Wordlists** — change `SECLISTS_COMMIT`, the `--checksum` of each `ADD`
+  line and `image/wordlists/SHA256SUMS`.
+- **A new tool** — install it in `Dockerfile.safe` from one of the sources
+  above, add its line to `image/tool-inventory.txt`, a banner check to
+  `image/verify-tools.sh`, and its name to the vocabulary in
+  `internal/toolinventory` if it is not there. If it can flood a service or
+  write to a target, give it a line in `image/tool-defaults.txt` and rules in a
+  new seed beside `db/intercept_tool_rules.go` in the same change.

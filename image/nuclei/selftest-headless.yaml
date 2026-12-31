@@ -1,0 +1,30 @@
+id: artex-selftest-headless
+
+info:
+  name: ARTEX image self-test (headless)
+  author: artex
+  severity: info
+  description: |
+    Loads the page artex-verify-tools serves on loopback in a browser and
+    matches a string that page's script writes, so it matches only if a browser
+    ran. It is not part of any scan.
+
+headless:
+  - steps:
+      - action: navigate
+        args:
+          url: "{{BaseURL}}"
+
+      - action: waitload
+
+      - action: script
+        name: marker
+        args:
+          code: |
+            () => document.body.getAttribute('data-selftest') || ''
+
+    matchers:
+      - type: word
+        part: marker
+        words:
+          - "artex-nuclei-browser-ran"

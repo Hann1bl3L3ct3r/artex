@@ -1,9 +1,41 @@
 package agent
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// NetExec's state goes under the run directory, by absolute path, whether or
+// not a proxy is configured; with no run directory nothing is added.
+func TestBashEnvPointsNetExecAtTheRunDirectory(t *testing.T) {
+	if env := bashEnv("", "", ""); env != nil {
+		t.Fatalf("bashEnv with no proxy and no run directory = %v, want nil", env)
+	}
+	runDir := filepath.Join("data", "tasks", "7", "i3")
+	abs, err := filepath.Abs(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "NXC_PATH=" + filepath.Join(abs, ".nxc")
+
+	env := bashEnv("", "", runDir)
+	if len(env) != 1 || env[0] != want {
+		t.Errorf("no proxy: env = %v, want [%s]", env, want)
+	}
+	env = bashEnv("http://127.0.0.1:8788", "/data/ca.pem", runDir)
+	if env[len(env)-1] != want {
+		t.Errorf("with proxy: last entry = %q, want %q", env[len(env)-1], want)
+	}
+	if !strings.HasPrefix(env[0], "HTTP_PROXY=") {
+		t.Errorf("with proxy: the proxy settings are gone: %v", env)
+	}
+	// Two runs of one task do not share a directory.
+	other := bashEnv("", "", filepath.Join("data", "tasks", "7", "i4"))
+	if other[0] == want {
+		t.Errorf("two run directories gave the same NXC_PATH %q", want)
+	}
+}
 
 func TestProxyEnvEmptyIsNil(t *testing.T) {
 	if env := proxyEnv("", ""); env != nil {

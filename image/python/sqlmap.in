@@ -1,0 +1,5 @@
+# sqlmap, installed into /opt/tools/sqlmap and linked onto PATH.
+#
+# Regenerate sqlmap.txt in the pinned base image:
+#   pip-compile --generate-hashes --no-header --strip-extras --allow-unsafe -o sqlmap.txt sqlmap.in
+sqlmap

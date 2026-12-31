@@ -138,7 +138,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Verify implant indicators and runtime user
+      - name: Verify implant indicators, runtime user and tool inventory
         run: make verify IMAGE=failsafe-security/artex:ci
 
       - name: Verify api-recon preinstalled runtime

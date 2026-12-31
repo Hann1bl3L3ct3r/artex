@@ -39,7 +39,34 @@ scope, rules of engagement, and applicable law.
   servers execute arbitrary code by design. A stolen admin session is code
   execution.
 - **Expect root inside the container.** The image runs as root, matching
-  upstream, so nmap raw scans and runtime tool installation work. Keep
+  upstream, so nmap raw scans work. Root also means an agent can install
+  software at run time. The image ships the tools its prompts name so that it
+  does not need to (`image/tool-inventory.txt`), and built-in intercept rules
+  hold `apt`, `pip`, `npm -g`, `npx`, `go install` and `curl | sh` for your
+  approval. Those rules are patterns, not a boundary: disable one and the
+  install runs, and a download saved to a file and run later is not matched.
+  The same holds for the limits on the assessment tools: `hydra`, `ffuf` and
+  `httpx` start at lowered defaults (`image/tool-defaults.txt`), and built-in
+  rules deny thread and rate values above a ceiling and `sqlmap` options that
+  write to or run commands on the target. Set those numbers for the estate
+  you are testing; they are a starting point, not a guarantee that a fragile
+  service survives. `nuclei` runs one pinned template set from the image and
+  is denied updating it, loading templates from a URL, and the `dos` tag; a
+  template an agent writes itself still runs, and the `fuzz` and `bruteforce`
+  templates run when a scan asks for them by tag or path. The image also
+  holds `impacket`, NetExec and `certipy-ad`: with domain credentials an agent
+  can execute on hosts and read secrets, under the approval model as with any
+  other command. Built-in rules hold relay, NetExec with a user list and a
+  password list, and changes to directory objects for your approval; agree the
+  lockout policy and what may be written to the directory with the client
+  before you approve one, and note that a single password tried across a user
+  list is not held. For the external surface the image holds `testssl.sh`,
+  `sslscan`, `dnsx` and `subfinder`. `dnsx` asks the container's own resolver
+  and not its built-in list of public ones, so the names it tries go where
+  your host's DNS goes; an agent can still point it at another server with
+  `-r`. `subfinder` works by sending the client's domain to third-party
+  services, and a built-in rule holds each run for your approval: approve it
+  only when passive enumeration is in the rules of engagement. Keep
   `no-new-privileges`, do not add `privileged: true`, and never mount the Docker
   socket. Treat the container as a high-value host if it is compromised.
 - **Review skills.** `skills/` is copied into the image. A skill can instruct
@@ -60,6 +87,19 @@ scope, rules of engagement, and applicable law.
 - Node 22 is copied from the pinned `node:22-slim` stage. `@playwright/mcp`,
   `@playwright/cli`, and `playwright` are installed at pinned versions, and
   Chromium is installed with `playwright install --with-deps chromium`.
+- Every Debian package comes from one `snapshot.debian.org` timestamp, the
+  one the base image was built from. A Debian security update published after
+  that date is not in the image until the snapshot is moved.
+- The assessment tools are installed at build time: Go tools built from
+  source at exact versions, Python tools from PyPI wheels by SHA-256 in a
+  virtual environment each, NetExec and the nuclei templates from one commit
+  each with a digest of the source tree, wordlists by SHA-256. `make verify`
+  asserts the set against `image/tool-inventory.txt` with no network.
+- Not pinned by a hash in this repository: the Dockerfile frontend
+  (`docker/dockerfile:1.7`), the three Playwright packages and the Chromium
+  build they download, and the Go tools, which are checked against
+  sum.golang.org by version. [`UPSTREAM.md`](UPSTREAM.md) lists every pin and
+  how to move it.
 - Release artifacts should be published with SHA-256 checksums and, once
   available, a signed image and SBOM. Signing is not yet automated.
 

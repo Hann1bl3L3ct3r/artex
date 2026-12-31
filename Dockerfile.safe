@@ -3,13 +3,18 @@
 # FailSafe ARTEX full build.
 #
 # Builds ARTEX v0.3.32 from source with the upstream runtime capabilities:
-# Node 22, Playwright MCP/CLI, Chromium, and the usual recon tools. It does not
-# pull a prebuilt ARTEX image. The runtime runs as root, as upstream does, so
-# nmap raw scans and runtime tool installation work; the compose file still
-# binds the console to localhost and adds no-new-privileges.
+# Node 22, Playwright MCP/CLI, Chromium, and the usual recon tools, plus the
+# assessment tools and wordlists that the prompts and the approval policy name
+# (image/tool-inventory.txt lists them). It does not pull a prebuilt ARTEX
+# image. The runtime runs as root, as upstream does, so nmap raw scans work;
+# the compose file still binds the console to localhost and adds
+# no-new-privileges.
 #
-# Base images and Playwright packages are pinned. Update them deliberately,
+# Everything is pinned: base images by digest, Debian packages by archive
+# snapshot, Go tools by version, Python packages by hash, wordlists, nuclei
+# templates and NetExec sources by commit and SHA-256. Update them deliberately,
 # then re-audit.
+# UPSTREAM.md records each pin and how to move it.
 
 ARG GO_IMAGE=golang:1.26.10@sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551
 ARG NODE_IMAGE=node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
@@ -18,6 +23,38 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:e697c81897302a4c4333bade000d98
 ARG PLAYWRIGHT_MCP_VERSION=0.0.85
 ARG PLAYWRIGHT_CLI_VERSION=0.1.24
 ARG PLAYWRIGHT_VERSION=1.65.0
+
+# Debian packages are installed from this snapshot.debian.org timestamp and not
+# from the live mirror, so a rebuild gets the same package versions. It is the
+# snapshot the Python base image was built from; the runtime stage checks that.
+ARG DEBIAN_SNAPSHOT=20261027T000000Z
+
+# Built from source by the pinned Go image. The Go checksum database verifies
+# the module and each of its dependencies.
+ARG FFUF_VERSION=v2.3.0
+ARG HTTPX_VERSION=v1.12.0
+ARG NUCLEI_VERSION=v3.11.1
+ARG DNSX_VERSION=v1.3.1
+ARG SUBFINDER_VERSION=v2.17.0
+
+# The SecLists commit the wordlists are taken from.
+ARG SECLISTS_COMMIT=9da935688c0f18a57964f436962aab9e106b1855
+
+# NetExec is not on PyPI. It is built from this commit (release v1.5.1), and
+# the four dependencies its poetry.lock takes from git are built from the
+# commits that lock resolved. image/python/netexec-sources.txt records the same
+# commits with a digest of each tree; the build fails if the two disagree.
+ARG NETEXEC_VERSION=1.5.1
+ARG NETEXEC_COMMIT=c7dc286ba65daf10402cdc470e531b84e6d3d911
+ARG NETEXEC_CERTIPY_AD_COMMIT=017dab8ff4d4447976b2a0c2b2203fd61b888681
+ARG NETEXEC_IMPACKET_COMMIT=caba5facdd3a01b5d0decc6daf5871839f22f792
+ARG NETEXEC_OSCRYPTO_COMMIT=1547f535001ba568b239b8797465536759c742a3
+ARG NETEXEC_PYNFSCLIENT_COMMIT=9b61e0a6385743923ccffa6a80f8dbbf0714121d
+
+# The nuclei-templates commit the templates are taken from: the one its
+# release tag v10.5.3 names. The tag is not used, since a tag can be moved.
+# image/nuclei/templates.sha256 records the tree this commit must produce.
+ARG NUCLEI_TEMPLATES_COMMIT=06e2a782a9a17331248f1d5b970e155b825213df
 
 FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /src/web
@@ -43,15 +80,174 @@ RUN CGO_ENABLED=0 go build \
       -ldflags="-buildid= -X main.version=v0.3.32-failsafe.3" \
       -o /out/artex ./cmd/artex
 
-FROM ${PYTHON_IMAGE} AS runtime
+# ffuf and the ProjectDiscovery tools (the httpx probe, the nuclei scanner,
+# dnsx and subfinder), built from source at exact versions. `go install
+# module@version` ignores this repository's go.mod; with no go.sum of its own
+# it checks every module it downloads against sum.golang.org.
+FROM ${GO_IMAGE} AS tools-builder
+ARG FFUF_VERSION
+ARG HTTPX_VERSION
+ARG NUCLEI_VERSION
+ARG DNSX_VERSION
+ARG SUBFINDER_VERSION
+ENV CGO_ENABLED=0 \
+    GOBIN=/out \
+    GOFLAGS=-trimpath \
+    GOPROXY=https://proxy.golang.org \
+    GOSUMDB=sum.golang.org
+# -s -w drops the symbol and debug tables; the module versions and hashes that
+# `go version -m` prints are kept. ffuf's source carries a placeholder version
+# that its release build overwrites, so do the same or `ffuf -V` reports
+# "2.1.0-dev" for every release.
+RUN go install \
+      -ldflags="-s -w -buildid= -X github.com/ffuf/ffuf/v2/pkg/ffuf.VERSION=${FFUF_VERSION#v} -X github.com/ffuf/ffuf/v2/pkg/ffuf.VERSION_APPENDIX=" \
+      "github.com/ffuf/ffuf/v2@${FFUF_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@${NUCLEI_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/dnsx/cmd/dnsx@${DNSX_VERSION}"
+RUN go install -ldflags="-s -w -buildid=" "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@${SUBFINDER_VERSION}"
+
+# The nuclei templates, from one commit of the template repository. Templates
+# are not inert data, and nuclei's own way of getting them is to download the
+# latest set at run time; this is what replaces that. The source archive of
+# the commit is downloaded, unpacked, and the tree compared with the SHA-256
+# recorded in this repository, which is the value a reviewer signs off when
+# the pin moves.
+#
+# The archive itself has no checksum here: GitHub generates it on request and
+# does not promise the same bytes every time, while the tree digest does not
+# depend on how it was packed. The archive and not a git checkout, because
+# BuildKit fetches the repository's whole history to check out a commit ID.
+#
+# Left out of the image: the repository's CI files, and code/, whose templates
+# run commands on the scanning host and need -code, which a built-in rule
+# denies. Anything that is not a regular file or a directory fails the build:
+# the digest only covers files, and a link could point outside the tree.
+FROM ${PYTHON_IMAGE} AS nuclei-templates
+ARG NUCLEI_TEMPLATES_COMMIT
+ADD https://github.com/projectdiscovery/nuclei-templates/archive/${NUCLEI_TEMPLATES_COMMIT}.tar.gz /tmp/templates.tar.gz
+COPY --chmod=0755 image/tree-digest.sh /usr/local/bin/artex-tree-digest
+COPY image/nuclei/templates.sha256 /tmp/templates.sha256
+RUN set -eu; \
+    mkdir /templates; \
+    tar -xzf /tmp/templates.tar.gz -C /templates --strip-components=1 --no-same-owner --no-same-permissions; \
+    rm -rf /templates/.github /templates/code; \
+    if [ -n "$(find /templates ! -type f ! -type d | head -n 1)" ]; then \
+        echo "nuclei templates: the archive holds an entry that is neither a file nor a directory"; \
+        exit 1; \
+    fi; \
+    chmod -R u=rwX,go=rX /templates; \
+    got=$(artex-tree-digest /templates); \
+    want=$(cat /tmp/templates.sha256); \
+    if [ "$got" != "$want" ]; then \
+        echo "nuclei templates: tree digest is $got, image/nuclei/templates.sha256 says $want"; \
+        exit 1; \
+    fi; \
+    echo "nuclei templates: $(find /templates -name '*.yaml' | wc -l) templates, digest matches"
+
+# A named subset of SecLists. BuildKit refuses a download whose SHA-256 differs
+# from the one written here, and the result is checked again against the
+# manifest that ships in the image.
+FROM ${PYTHON_IMAGE} AS wordlists
+ARG SECLISTS_COMMIT
+ARG SECLISTS=https://raw.githubusercontent.com/danielmiessler/SecLists/${SECLISTS_COMMIT}
+WORKDIR /wordlists
+ADD --checksum=sha256:47fb86ca6fb3f97e5491161581900d6d99851fb16764eacddf16aa85617c956a \
+    ${SECLISTS}/Discovery/Web-Content/common.txt ./
+ADD --checksum=sha256:a9626959f818d9e198259665c5a88053b7b061c538f46da215d172bcba305fe9 \
+    ${SECLISTS}/Discovery/Web-Content/raft-medium-directories.txt ./
+ADD --checksum=sha256:0a0ae977d8227256d4c4f3a2b96ddbe620c37bba861fe3d28eb529e1aa929e14 \
+    ${SECLISTS}/Discovery/Web-Content/raft-medium-files.txt ./
+ADD --checksum=sha256:1aadf7dafde5ca68f5e5160c9206f7be6f6fc701775cdea30ba01bbb6d8db8ad \
+    ${SECLISTS}/Discovery/Web-Content/raft-small-words.txt ./
+ADD --checksum=sha256:68782d6a4a19a4768d5f15dd66bd534e7a33055cc755411e33f16d18c50fdcce \
+    ${SECLISTS}/Passwords/Common-Credentials/10k-most-common.txt ./
+ADD --checksum=sha256:963fba2556fcec7ec1d8234c65dda3b7943c6b38d28146121ffa3562a5837966 \
+    ${SECLISTS}/Passwords/Common-Credentials/top-passwords-shortlist.txt ./
+ADD --checksum=sha256:6ebb74eaa70eea703c689e29810390008f47501591dc9d62f52ce0a96a287359 \
+    ${SECLISTS}/Passwords/Default-Credentials/default-passwords.txt ./
+ADD --checksum=sha256:774952c118d8939037329d3dda78dbac793de4007a25dc3719918dc1a4936d91 \
+    ${SECLISTS}/Passwords/Default-Credentials/ssh-betterdefaultpasslist.txt ./
+ADD --checksum=sha256:dc44775d12dcdb4027017623ffaa935a018944839ce4b204ccb0c6ef566db5dd \
+    ${SECLISTS}/Usernames/top-usernames-shortlist.txt ./
+ADD --checksum=sha256:47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172 \
+    ${SECLISTS}/Passwords/Leaked-Databases/rockyou.txt.tar.gz /tmp/
+COPY image/wordlists/SHA256SUMS ./
+# rockyou.txt is the archive's only member. Write it through stdout so the
+# archive cannot place a file anywhere else.
+RUN set -eux; \
+    tar -xzOf /tmp/rockyou.txt.tar.gz rockyou.txt > rockyou.txt; \
+    chmod 0644 ./*; \
+    sha256sum -c SHA256SUMS; \
+    test "$(ls | wc -l)" -eq "$(($(wc -l < SHA256SUMS) + 1))"
+
+# The Python base image with apt pointed at the snapshot. The runtime image and
+# the stage that builds NetExec's wheels both start here, so every Debian
+# package in either comes from the same archive state.
+FROM ${PYTHON_IMAGE} AS debian-snapshot
+ARG DEBIAN_SNAPSHOT
+
+# Point apt at the snapshot. The base image names the snapshot it was built
+# from in a comment and then uses the live mirror; fail if that comment is not
+# this snapshot, so a base image update cannot move the packages unnoticed.
+# Snapshot Release files are past their validity date by design, hence
+# Check-Valid-Until; package signatures are still verified. Playwright's
+# --with-deps below installs through the same sources.
+RUN set -eux; \
+    src=/etc/apt/sources.list.d/debian.sources; \
+    snapshot=http://snapshot.debian.org/archive; \
+    grep -qxF "# $snapshot/debian/${DEBIAN_SNAPSHOT}" "$src"; \
+    grep -qxF "# $snapshot/debian-security/${DEBIAN_SNAPSHOT}" "$src"; \
+    sed -i \
+      -e "s|^URIs: http://deb[.]debian[.]org/debian\$|URIs: $snapshot/debian/${DEBIAN_SNAPSHOT}|" \
+      -e "s|^URIs: http://deb[.]debian[.]org/debian-security\$|URIs: $snapshot/debian-security/${DEBIAN_SNAPSHOT}|" \
+      "$src"; \
+    test "$(grep -c "^URIs: $snapshot/" "$src")" -eq 2; \
+    test "$(grep -c '^URIs:' "$src")" -eq 2; \
+    printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'Acquire::Retries "5";' \
+      > /etc/apt/apt.conf.d/90artex-snapshot
+
+# Wheels for NetExec that PyPI does not serve: NetExec itself, the four
+# dependencies its lock takes from git, and five packages with no wheel for
+# this Python (one is a C extension, hence the compiler). Building a wheel
+# runs the package's build code, so it happens here and only the wheels reach
+# the runtime image. Each source is one commit's archive, checked against a
+# recorded tree digest; image/python/netexec-build.sh has the steps.
+FROM debian-snapshot AS netexec-builder
+ARG NETEXEC_VERSION
+ARG NETEXEC_COMMIT
+ARG NETEXEC_CERTIPY_AD_COMMIT
+ARG NETEXEC_IMPACKET_COMMIT
+ARG NETEXEC_OSCRYPTO_COMMIT
+ARG NETEXEC_PYNFSCLIENT_COMMIT
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+ADD https://github.com/Pennyw0rth/NetExec/archive/${NETEXEC_COMMIT}.tar.gz /src/netexec.tar.gz
+ADD https://github.com/Pennyw0rth/Certipy/archive/${NETEXEC_CERTIPY_AD_COMMIT}.tar.gz /src/certipy-ad.tar.gz
+ADD https://github.com/fortra/impacket/archive/${NETEXEC_IMPACKET_COMMIT}.tar.gz /src/impacket.tar.gz
+ADD https://github.com/wbond/oscrypto/archive/${NETEXEC_OSCRYPTO_COMMIT}.tar.gz /src/oscrypto.tar.gz
+ADD https://github.com/Pennyw0rth/NfsClient/archive/${NETEXEC_PYNFSCLIENT_COMMIT}.tar.gz /src/pynfsclient.tar.gz
+COPY --chmod=0755 image/tree-digest.sh /usr/local/bin/artex-tree-digest
+COPY image/python/ /lock/
+RUN sh /lock/netexec-build.sh
+
+FROM debian-snapshot AS runtime
 ARG PLAYWRIGHT_MCP_VERSION
 ARG PLAYWRIGHT_CLI_VERSION
 ARG PLAYWRIGHT_VERSION
 
+# smbclient also provides rpcclient; ldap-utils is ldapsearch and its
+# companions; snmp is snmpwalk, snmpget and the other net-snmp clients.
+# testssl.sh installs the command testssl; the name its documentation and
+# every write-up use is testssl.sh, so that is linked as well.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates ripgrep curl wget vim git jq unzip tzdata binutils \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
-    && rm -rf /var/lib/apt/lists/*
+      openssh-client sshpass default-mysql-client postgresql-client hydra \
+      smbclient ldap-utils snmp \
+      testssl.sh sslscan \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/bin/testssl /usr/local/bin/testssl.sh
 
 # Bring Node 22 in from the pinned builder stage. COPY dereferences the npm/npx
 # symlinks, so recreate them against the copied node_modules tree.
@@ -100,6 +296,104 @@ RUN cd /opt/api-recon-runtime \
     && npm ci --ignore-scripts \
     && npm cache clean --force \
     && rm -rf /root/.npm
+
+# Python packages, by lockfile with hashes and wheels only (no setup.py runs at
+# build time). base.txt is what the agent's own scripts import and goes into
+# the default interpreter. A tool gets its own virtual environment under
+# /opt/tools, so its dependencies cannot change what an agent script imports,
+# and only its entry point is linked onto PATH.
+COPY image/python/ /opt/tools/lock/
+RUN set -eux; \
+    export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore; \
+    pip install --require-hashes --only-binary :all: -r /opt/tools/lock/base.txt; \
+    python3 -m venv /opt/tools/sqlmap; \
+    /opt/tools/sqlmap/bin/pip install --require-hashes --only-binary :all: -r /opt/tools/lock/sqlmap.txt; \
+    ln -s /opt/tools/sqlmap/bin/sqlmap /usr/local/bin/sqlmap
+
+# impacket is in base.txt, so its example scripts are already in /usr/local/bin
+# under their own names (secretsdump.py). Kali calls them impacket-secretsdump,
+# and agents type either, so each gets a second name. The list comes from the
+# installed package's own record of what it put in bin.
+RUN set -eu; \
+    scripts=$(python3 -c 'import importlib.metadata as m; print("\n".join(sorted(f.name for f in m.files("impacket") if f.parent.name == "bin" and f.name.endswith(".py"))))'); \
+    test "$(printf '%s\n' "$scripts" | wc -l)" -ge 50; \
+    for script in $scripts; do \
+        test -x "/usr/local/bin/$script"; \
+        ln -s "$script" "/usr/local/bin/impacket-${script%.py}"; \
+    done
+
+# certipy-ad, in its own environment. The package installs the command
+# `certipy`; Kali calls it certipy-ad. The environment also holds the Python
+# httpx library's command, which is not linked: httpx on PATH stays the probe.
+RUN set -eux; \
+    export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore; \
+    python3 -m venv /opt/tools/certipy; \
+    /opt/tools/certipy/bin/pip install --require-hashes --only-binary :all: -r /opt/tools/lock/certipy.txt; \
+    ln -s /opt/tools/certipy/bin/certipy /usr/local/bin/certipy; \
+    ln -s /opt/tools/certipy/bin/certipy /usr/local/bin/certipy-ad
+
+# NetExec, in its own environment: the wheels its lock takes from PyPI, by
+# hash, then the wheels the builder stage made. --no-deps on both, because the
+# two sets together are the lock and neither is complete alone; `pip check`
+# then proves nothing is missing or at a version another package refuses.
+RUN --mount=type=bind,from=netexec-builder,source=/wheels,target=/wheels \
+    set -eux; \
+    export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore; \
+    python3 -m venv /opt/tools/netexec; \
+    /opt/tools/netexec/bin/pip install --no-deps --require-hashes --only-binary :all: -r /opt/tools/lock/netexec.txt; \
+    /opt/tools/netexec/bin/pip install --no-deps --no-index /wheels/*.whl; \
+    /opt/tools/netexec/bin/pip check; \
+    ln -s /opt/tools/netexec/bin/nxc /usr/local/bin/nxc; \
+    ln -s /opt/tools/netexec/bin/nxc /usr/local/bin/netexec
+
+COPY --from=tools-builder /out/ffuf /out/httpx /out/nuclei /out/dnsx /out/subfinder /opt/tools/bin/
+COPY --from=wordlists /wordlists/ /usr/share/wordlists/
+
+# nuclei runs the templates baked in here and nothing else. The variables tell
+# it where they are, never to download a set, and where its configuration
+# lives; the wrapper below sets them again for every run, so they hold even if
+# the environment is replaced.
+# /opt/tools/nuclei holds the recorded tree digest, the self-test templates and
+# the configuration directory. nuclei reads the template set's ignore list from
+# its configuration directory and nowhere else. Without the copy it runs the
+# templates the list holds back, the ones tagged dos, fuzz and bruteforce among
+# them, in a scan that did not ask for them.
+COPY --from=nuclei-templates /templates/ /opt/nuclei-templates/
+COPY image/nuclei/ /opt/tools/nuclei/
+COPY --chmod=0755 image/tree-digest.sh /usr/local/bin/artex-tree-digest
+RUN set -eu; \
+    mkdir /opt/tools/nuclei/config; \
+    cp /opt/nuclei-templates/.nuclei-ignore /opt/tools/nuclei/config/.nuclei-ignore
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    NUCLEI_CONFIG_DIR=/opt/tools/nuclei/config \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+
+# Default limits. Each tool named in tool-defaults.txt is reached through a
+# wrapper that puts the image's limits in front of the caller's arguments, so a
+# command with no thread or rate flag does not run at the tool's own default.
+# /usr/local/bin comes before /usr/bin on PATH, which is how the link shadows
+# the packaged hydra. `ln` has no -f: a name that is already taken fails the
+# build instead of being replaced.
+COPY image/tool-defaults.txt /app/tool-defaults.txt
+COPY --chmod=0755 image/tool-wrapper.sh /usr/local/bin/artex-tool-wrapper
+RUN set -eu; \
+    while read -r name path _; do \
+        case "$name" in '' | '#'* | when) continue ;; esac; \
+        test -x "$path"; \
+        ln -s artex-tool-wrapper "/usr/local/bin/$name"; \
+    done < /app/tool-defaults.txt
+
+# The inventory states what the image holds; the script asserts it. Run it here
+# so a layer that failed quietly fails the build. `make verify` runs it again.
+# The nuclei self-tests leave temporary directories and a browser profile
+# behind, and dnsx and subfinder write an empty configuration on first start;
+# they are removed so the image does not carry them.
+COPY image/tool-inventory.txt /app/tool-inventory.txt
+COPY --chmod=0755 image/verify-tools.sh /usr/local/bin/artex-verify-tools
+RUN set -eu; \
+    artex-verify-tools; \
+    rm -rf /tmp/nuclei* /tmp/openssl.cnf /root/.config/google-chrome-for-testing \
+        /root/.config/dnsx /root/.config/subfinder
 
 WORKDIR /app
 COPY --from=go-builder /out/artex /app/artex

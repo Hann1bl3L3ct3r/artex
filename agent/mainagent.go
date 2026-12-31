@@ -160,8 +160,8 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		BraveSearchAPIKey:  m.webSearch.BraveKey,
 		TavilySearchAPIKey: m.webSearch.TavilyKey,
 		WebSearchProxy:     m.webSearch.Proxy,
-		BashEnv:            append(proxyEnv(proxyAddr, m.proxyCACert), toolguard.TempEnvForDir(tmpDir)...), // Bash subcommands use the proxy, trust its CA, and stay in this task's .tmp dir
-		WorkingDir:         mainDir,                                                                        // this task's working directory <workDir>/tasks/<taskID>
+		BashEnv:            append(bashEnv(proxyAddr, m.proxyCACert, mainDir), toolguard.TempEnvForDir(tmpDir)...), // Bash subcommands use the proxy, trust its CA, and stay in this task's .tmp dir
+		WorkingDir:         mainDir,                                                                                // this task's working directory <workDir>/tasks/<taskID>
 		ToolOutputDir:      cmdOutDir(mainDir),
 		MaxTurns:           m.maxTurns,                             // 0 = unlimited (configurable in agent management)
 		Compaction:         compactionConfig(m.compactionWindow()), // long chats stay within the window

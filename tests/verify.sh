@@ -34,7 +34,7 @@ case "$tool" in
 esac
 EOF
 chmod +x "$work/tool"
-for tool in docker sha256sum strings grep id node playwright-mcp playwright-cli nmap tail ls; do
+for tool in docker sha256sum strings grep id node playwright-mcp playwright-cli nmap tail artex-verify-tools ls; do
   ln -s tool "$work/$tool"
 done
 export PATH="$work:$PATH"
@@ -52,7 +52,7 @@ check_failure() {
   fi
 }
 
-for tool in sha256sum strings grep id node playwright-mcp playwright-cli browser nmap tail ls; do
+for tool in sha256sum strings grep id node playwright-mcp playwright-cli browser nmap tail artex-verify-tools ls; do
   export FAIL_TOOL="$tool"
   check_failure "$tool failure"
   if [ "$tool" = browser ] && "$REAL_GREP" -q '^nmap$' "$CALL_LOG"; then
