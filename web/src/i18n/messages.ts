@@ -105,6 +105,11 @@ export const messages = {
   "auth.reenterPassword": "Enter your password again",
   "auth.saving": "Saving…",
   "auth.setupAndLogin": "Set password and sign in",
+  "auth.setupToken": "Setup token",
+  "auth.setupTokenPlaceholder": "Value of ARTEX_SETUP_TOKEN",
+  "auth.setupTokenHint":
+    "This instance was started with a setup token. Enter it to set the first password; it is in the environment the server was started with.",
+  "auth.tooManyAttempts": "Too many failed sign-in attempts from this address. Try again in a few minutes.",
   "mention.finding": "Finding",
   "mention.asset": "Asset",
   "mention.company": "Company",

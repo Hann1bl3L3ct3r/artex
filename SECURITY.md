@@ -92,7 +92,9 @@ scope, rules of engagement, and applicable law.
   warns on deception software or corroborated lure artifacts; the workspace file
   manager and chat attachments reject symlink escapes; password changes revoke
   prior JWTs (`auth.password_version`); login failures are throttled per IPv4 /
-  IPv6 `/64`; optional `ARTEX_SETUP_TOKEN` guards first-run setup; `/mcp`
+  IPv6 `/64`, and separately for a browser that has signed in before, so that
+  failures from a shared address do not lock the operator out; optional
+  `ARTEX_SETUP_TOKEN` guards first-run setup, and the setup page asks for it; `/mcp`
   defaults to loopback-only when `allowed_ips` is empty; the container proxy
   binds `127.0.0.1:8788`; and HTML console responses enforce `X-Frame-Options:
   SAMEORIGIN` and `img-src 'self' data: blob:` CSP. Built-in asset blocklist
