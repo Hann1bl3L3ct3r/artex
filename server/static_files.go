@@ -88,6 +88,13 @@ func (s *staticFileServer) serve(w http.ResponseWriter, r *http.Request, a *stat
 	h.Set("Content-Type", a.contentType)
 	h.Set("ETag", a.etag)
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Referrer-Policy", "same-origin")
+	if strings.HasPrefix(a.contentType, "text/html") {
+		// Restrict framing to same origin and prevent Markdown or rendered UI
+		// from loading external tracking/exfiltration images.
+		h.Set("Content-Security-Policy", "frame-ancestors 'self'; img-src 'self' data: blob:")
+	}
 	h.Set("Vary", "Accept-Encoding")
 	h.Set("Cache-Control", staticCacheControl(r.URL.Path))
 

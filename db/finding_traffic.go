@@ -268,6 +268,30 @@ FROM finding_traffic_bindings b JOIN traffic_evidence_snapshots s ON s.id=b.snap
 	return out, rows.Err()
 }
 
+// FindingIDsForVerificationRefresh lists the findings whose stored
+// verification_status may not match their evidence: those with exchanges bound
+// and those that carry a status other than the default.
+func (d *DB) FindingIDsForVerificationRefresh() ([]int64, error) {
+	rows, err := d.Query(`
+SELECT id FROM findings WHERE COALESCE(verification_status, 'unverified') <> 'unverified'
+UNION
+SELECT DISTINCT finding_id FROM finding_traffic_bindings
+ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (d *DB) GetFindingTraffic(ctx context.Context, findingID int64) (out *FindingTraffic, err error) {
 	err = d.WithEvidenceTx(ctx, func(tx *sql.Tx) error { var e error; out, e = FindingTrafficTx(tx, findingID); return e })
 	return

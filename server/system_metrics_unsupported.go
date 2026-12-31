@@ -12,3 +12,6 @@ func systemMetricsSnapshot(_ *Server) systemMetricsResponse {
 		Limits:    toolResourceLimits(),
 	}
 }
+
+// diskFreeBytes is not implemented off Linux; callers fall back to a fixed bound.
+func diskFreeBytes(string) (uint64, bool) { return 0, false }

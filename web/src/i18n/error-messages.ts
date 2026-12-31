@@ -27,6 +27,8 @@ export const errorMessages = {
   "error.password_not_initialized": "Set up a password first",
   "error.current_password_incorrect": "The current password is incorrect",
   "error.invalid_credentials": "Incorrect username or password",
+  "error.setup_token_invalid": "The setup token is missing or wrong",
+  "error.too_many_requests": "Too many failed sign-in attempts from this address. Try again in a few minutes.",
   "update.available": "Update available",
   "update.hint": "Version {{version}} is available. Click to update.",
 } satisfies Record<string, string>;

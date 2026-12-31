@@ -283,3 +283,47 @@ func TestAStoreFromBeforeTheClassifierStillOpens(t *testing.T) {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
 }
+
+// A build that stores the classification in a table of the same name without
+// the vendor column must not leave this one unable to write.
+func TestAStoreWithoutTheVendorColumnIsUpgraded(t *testing.T) {
+	tr, dir := openTraffic(t)
+	tr.record(newFlow("old.example", "GET", "/", nil, []byte("ok")))
+	rows, err := tr.Search("old.example", 0, 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	const stored = `{"vendor":"cloudflare","vendor_name":"Cloudflare","confidence":0.8,"interception":"challenge","signals":[],"policy_version":"waf-passive-v1"}`
+	for _, q := range []string{
+		`DROP TABLE exchange_waf`,
+		`CREATE TABLE exchange_waf (exchange_id TEXT PRIMARY KEY, assessment TEXT NOT NULL)`,
+	} {
+		if _, err := tr.DB().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tr.DB().Exec(`INSERT INTO exchange_waf(exchange_id,assessment) VALUES(?,?)`, rows[0].ID, stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := Open(dir, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	old, err := again.Search("old.example", 0, 10)
+	if err != nil || len(old) != 1 || old[0].WAF == nil || old[0].WAF.Vendor != "cloudflare" {
+		t.Fatalf("the row written before the upgrade: rows=%+v err=%v", old, err)
+	}
+	// The write is what failed without the column. The rows are not counted:
+	// an exchange recorded in the second the store was reopened in takes the
+	// id of the one before it.
+	again.record(newFlow("new.example", "GET", "/", nil, []byte("checking"), challenged))
+	var vendor string
+	if err := again.DB().QueryRow(`SELECT w.vendor FROM exchange_waf w JOIN exchanges e ON e.id=w.exchange_id WHERE e.host='new.example'`).Scan(&vendor); err != nil || vendor != "cloudflare" {
+		t.Fatalf("vendor=%q err=%v", vendor, err)
+	}
+}

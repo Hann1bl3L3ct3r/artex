@@ -17,6 +17,7 @@ var startupSecretEnvVars = []string{
 	"GEMINI_API_KEY",
 	"GOOGLE_API_KEY",
 	"ARTEX_LLM_PROXY",
+	"ARTEX_SETUP_TOKEN",
 }
 
 // ScrubStartupSecrets unsets bootstrap database, proxy, and LLM API key

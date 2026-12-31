@@ -259,6 +259,12 @@ the feature again on this tree.
 |---|---|---|---|
 | `markmini1234/ARTEX-Ultra` | head `54b867d`, 35 commits on top of `06b36d7` | `audit/artex-ultra-audit.md` | passive WAF classification, problem-domain coverage, local runtime presets, and honeypot signals as advisory decoy detection (`docs/decoy-detection.md`); each rewritten. The record lists what was left out and why. |
 
+The `v0.4.0-failsafe.1` release took the same four features from the same fork
+in the form the fork had them. This tree keeps the rewritten ones and does not
+carry the release's `AssessWAF` classifier in `traffic/waf.go`,
+`db/class_coverage.go`, `server/local_gateways.go` or `guard/honeypot.go`. The
+rest of that release and of `v0.5.0-failsafe.1` is merged as released.
+
 ## Upstream links
 
 - Source: https://github.com/RuoJi6/ARTEX
