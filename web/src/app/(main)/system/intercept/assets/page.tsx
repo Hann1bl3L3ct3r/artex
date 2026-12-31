@@ -10,7 +10,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -109,8 +108,6 @@ type RuleForm = {
   kind: AssetInterceptKind;
   pattern: string;
   note: string;
-  expires_at: string | null;
-  ttl_preset: string;
 };
 
 const defaultForm = (): RuleForm => ({
@@ -118,8 +115,6 @@ const defaultForm = (): RuleForm => ({
   kind: "fuzzy_domain",
   pattern: "",
   note: "",
-  expires_at: null,
-  ttl_preset: "never",
 });
 
 function formatAssetRuleExpiry(expiresAt?: string | null): { label: string; expired: boolean } | null {
@@ -186,8 +181,6 @@ export default function AssetInterceptPage() {
       kind: rule.kind,
       pattern: rule.pattern,
       note: rule.note,
-      expires_at: rule.expires_at ?? null,
-      ttl_preset: rule.expires_at ? "keep" : "never",
     });
     setOpen(true);
   }
@@ -198,14 +191,8 @@ export default function AssetInterceptPage() {
       toast.error(err);
       return;
     }
-    const { ttl_preset, ...rest } = form;
-    const ttlMinutes = ttl_preset === "never" || ttl_preset === "keep" ? 0 : Number(ttl_preset);
-    const payload = {
-      ...rest,
-      pattern: form.pattern.trim(),
-      expires_at: ttl_preset === "keep" ? form.expires_at : null,
-      ...(ttlMinutes > 0 ? { ttl_minutes: ttlMinutes } : {}),
-    };
+    // A block rule has no expiry: it stays in force until it is switched off or removed.
+    const payload = { ...form, pattern: form.pattern.trim() };
     setSaving(true);
     try {
       if (editing) {
@@ -406,31 +393,6 @@ export default function AssetInterceptPage() {
                 rows={2}
                 className="resize-none"
               />
-            </Field>
-
-            <Separator />
-
-            <Field
-              label="Expiration (optional)"
-              hint="Time-boxed rules stop matching immediately when expired."
-            >
-              <Select value={form.ttl_preset} onValueChange={(v) => set({ ttl_preset: v })}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="never">Never expires</SelectItem>
-                  {form.expires_at ? (
-                    <SelectItem value="keep">
-                      Keep current ({new Date(form.expires_at).toLocaleString()})
-                    </SelectItem>
-                  ) : null}
-                  <SelectItem value="15">15 minutes</SelectItem>
-                  <SelectItem value="60">1 hour</SelectItem>
-                  <SelectItem value="240">4 hours</SelectItem>
-                  <SelectItem value="1440">24 hours</SelectItem>
-                </SelectContent>
-              </Select>
             </Field>
 
             <div className="flex items-center gap-3">

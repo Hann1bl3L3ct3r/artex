@@ -11,17 +11,41 @@ func TestInterceptRuleActiveAt(t *testing.T) {
 	past := now.Add(-time.Minute)
 	future := now.Add(time.Hour)
 
-	if !(InterceptRule{Enabled: true}).ActiveAt(now) {
+	if !(InterceptRule{Enabled: true, Action: "allow"}).ActiveAt(now) {
 		t.Fatal("enabled rule without expiry should be active")
 	}
-	if (InterceptRule{Enabled: false, ExpiresAt: &future}).ActiveAt(now) {
+	if (InterceptRule{Enabled: false, Action: "allow", ExpiresAt: &future}).ActiveAt(now) {
 		t.Fatal("disabled rule should not be active")
 	}
-	if (InterceptRule{Enabled: true, ExpiresAt: &past}).ActiveAt(now) {
-		t.Fatal("expired rule should not be active")
+	if (InterceptRule{Enabled: true, Action: "allow", ExpiresAt: &past}).ActiveAt(now) {
+		t.Fatal("expired allow rule should not be active")
 	}
-	if !(InterceptRule{Enabled: true, ExpiresAt: &future}).ActiveAt(now) {
+	if !(InterceptRule{Enabled: true, Action: "allow", ExpiresAt: &future}).ActiveAt(now) {
 		t.Fatal("future-expiring rule should be active")
+	}
+}
+
+// A rule that denies or asks is a guard. It does not take itself away at a set
+// time, whatever a row says: the call it guarded would go through unseen.
+func TestOnlyAnAllowRuleRunsOut(t *testing.T) {
+	now := time.Now().UTC()
+	past := now.Add(-time.Minute)
+	for _, action := range []string{"deny", "ask", ""} {
+		if !(InterceptRule{Enabled: true, Action: action, ExpiresAt: &past}).ActiveAt(now) {
+			t.Errorf("a %q rule stopped applying when its stored expiry passed", action)
+		}
+		if (InterceptRule{Enabled: false, Action: action, ExpiresAt: &past}).ActiveAt(now) {
+			t.Errorf("a disabled %q rule is active", action)
+		}
+	}
+	// Global asset rules have no action and block; task rules say block or allow.
+	for _, action := range []string{"", "block"} {
+		if !(AssetInterceptRule{Enabled: true, Action: action, ExpiresAt: &past}).ActiveAt(now) {
+			t.Errorf("a %q asset rule stopped applying when its stored expiry passed", action)
+		}
+	}
+	if (AssetInterceptRule{Enabled: true, Action: "allow", ExpiresAt: &past}).ActiveAt(now) {
+		t.Error("an expired allow entry is still active")
 	}
 }
 
@@ -29,16 +53,24 @@ func TestAssetInterceptExpiryStopsMatchingImmediately(t *testing.T) {
 	past := time.Now().UTC().Add(-time.Second)
 	future := time.Now().UTC().Add(time.Hour)
 
-	expiredBlock := AssetInterceptRule{Enabled: true, Kind: "exact_domain", Pattern: "expired.example.test", ExpiresAt: &past}
-	activeBlock := AssetInterceptRule{Enabled: true, Kind: "exact_domain", Pattern: "blocked.example.test", ExpiresAt: &future}
+	expiredAllow := AssetInterceptRule{Enabled: true, Action: "allow", Kind: "exact_domain", Pattern: "expired.example.test", ExpiresAt: &past}
+	activeAllow := AssetInterceptRule{Enabled: true, Action: "allow", Kind: "exact_domain", Pattern: "allowed.example.test", ExpiresAt: &future}
 
-	if _, _, ok := MatchAssetInterceptRules([]AssetInterceptRule{expiredBlock}, []string{"expired.example.test"}, nil, nil); ok {
-		t.Fatal("expired block rule should not match")
+	if _, _, ok := MatchAssetInterceptRules([]AssetInterceptRule{expiredAllow}, []string{"expired.example.test"}, nil, nil); ok {
+		t.Fatal("expired allow rule should not match")
 	}
-	if _, _, ok := MatchAssetInterceptRules([]AssetInterceptRule{activeBlock}, []string{"blocked.example.test"}, nil, nil); !ok {
-		t.Fatal("active block rule should match")
+	if _, _, ok := MatchAssetInterceptRules([]AssetInterceptRule{activeAllow}, []string{"allowed.example.test"}, nil, nil); !ok {
+		t.Fatal("active allow rule should match")
 	}
 
+	// A block rule with a stored expiry in the past keeps blocking.
+	staleBlock := AssetInterceptRule{Enabled: true, Kind: "exact_domain", Pattern: "blocked.example.test", ExpiresAt: &past}
+	if _, _, ok := MatchAssetInterceptRules([]AssetInterceptRule{staleBlock}, []string{"blocked.example.test"}, nil, nil); !ok {
+		t.Fatal("a block rule stopped matching when its stored expiry passed")
+	}
+	if dec := EvaluateAssetGate([]AssetInterceptRule{staleBlock}, nil, []string{"blocked.example.test"}, nil, nil); dec.Allowed {
+		t.Fatalf("the gate let a blocked host through: %+v", dec)
+	}
 }
 
 // A time-boxed allow rule closes its own entry when it expires. It must not

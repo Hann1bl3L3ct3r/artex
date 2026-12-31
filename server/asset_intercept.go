@@ -44,7 +44,8 @@ func (s *Server) assetInterceptCreateRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, err.Error())
 		return
 	}
-	expiresAt, _, err := resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes, true)
+	// A global rule always blocks.
+	expiresAt, err := newRuleExpiry("block", req.ExpiresAt, req.TTLMinutes)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -76,7 +77,7 @@ func (s *Server) assetInterceptUpdateRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, err.Error())
 		return
 	}
-	expiry, err := updateRuleExpiry(req.ExpiresAt, req.TTLMinutes)
+	expiry, err := changedRuleExpiry("block", req.ExpiresAt, req.TTLMinutes)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

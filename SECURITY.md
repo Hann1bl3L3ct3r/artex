@@ -97,7 +97,8 @@ scope, rules of engagement, and applicable law.
   binds `127.0.0.1:8788`; and HTML console responses enforce `X-Frame-Options:
   SAMEORIGIN` and `img-src 'self' data: blob:` CSP. Built-in asset blocklist
   defaults cover `.gov`, `.edu`, `.mil`, and `.int`, wildcard `/0` CIDRs are
-  rejected, and temporary `allow` rules support `expires_at`. See
+  rejected, and only `allow` rules can be time-boxed (`expires_at`): a rule that
+  denies, asks or blocks stays in force until it is switched off or removed. See
   [`audit/artex-v0.5.0-audit.md`](audit/artex-v0.5.0-audit.md).
 
 ## Supply chain

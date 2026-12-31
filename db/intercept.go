@@ -30,8 +30,16 @@ type InterceptRule struct {
 
 // ActiveAt reports whether the rule is enabled and has not expired at now.
 // An expired rule stops matching immediately without waiting for a cache reload.
+//
+// Only an allow rule expires. A rule that denies or asks is a guard, and a guard
+// that takes itself away at a set time leaves what it guarded open with nothing
+// on screen to say so. The server takes no expiry for such a rule; should a row
+// carry one all the same, it is not honored here and the rule stays in force.
 func (r InterceptRule) ActiveAt(now time.Time) bool {
-	return r.Enabled && (r.ExpiresAt == nil || r.ExpiresAt.After(now))
+	if !r.Enabled {
+		return false
+	}
+	return r.Action != "allow" || r.ExpiresAt == nil || r.ExpiresAt.After(now)
 }
 
 // InterceptPending is one row of intercept_pending.

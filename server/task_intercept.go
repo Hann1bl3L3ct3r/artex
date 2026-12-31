@@ -50,7 +50,7 @@ func buildTaskInterceptRules(reqs []taskInterceptRuleReq, forTemplate bool) ([]d
 			return nil, err
 		}
 		in := db.TaskInterceptRuleInput{Enabled: rq.Enabled, Action: rq.Action, Kind: rq.Kind, Pattern: rq.Pattern, Note: rq.Note}
-		expiresAt, _, err := resolveRuleExpiry(rq.ExpiresAt, rq.TTLMinutes, true)
+		expiresAt, err := newRuleExpiry(rq.Action, rq.ExpiresAt, rq.TTLMinutes)
 		if err != nil {
 			return nil, fmt.Errorf("rule %q: %w", rq.Pattern, err)
 		}
@@ -104,7 +104,7 @@ func (s *Server) taskInterceptCreateRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	expiresAt, _, err := resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes, true)
+	expiresAt, err := newRuleExpiry(req.Action, req.ExpiresAt, req.TTLMinutes)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -141,7 +141,7 @@ func (s *Server) taskInterceptUpdateRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	expiry, err := updateRuleExpiry(req.ExpiresAt, req.TTLMinutes)
+	expiry, err := changedRuleExpiry(req.Action, req.ExpiresAt, req.TTLMinutes)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

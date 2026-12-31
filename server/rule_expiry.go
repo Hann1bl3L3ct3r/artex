@@ -79,3 +79,37 @@ func updateRuleExpiry(expiresAt optionalTime, ttlMinutes int) ([]*time.Time, err
 	}
 	return []*time.Time{at}, nil
 }
+
+// errRuleCannotExpire is the answer to an expiry on a rule that may not have one.
+var errRuleCannotExpire = fmt.Errorf("only an allow rule can expire: a rule that denies, asks or blocks stays in force until it is disabled or removed")
+
+// ruleMayExpire reports whether a rule with this action can be time-boxed. An
+// allow rule can: when it runs out, what it let through is checked again. A
+// rule that denies, asks or blocks is a guard. One that took itself away at a
+// set time would leave what it guarded open, and nothing would say so.
+func ruleMayExpire(action string) bool { return action == "allow" }
+
+// newRuleExpiry is the expiry of a rule that is being created.
+func newRuleExpiry(action string, expiresAt optionalTime, ttlMinutes int) (*time.Time, error) {
+	if !ruleMayExpire(action) {
+		if expiresAt.Time != nil || ttlMinutes != 0 {
+			return nil, errRuleCannotExpire
+		}
+		return nil, nil
+	}
+	at, _, err := resolveRuleExpiry(expiresAt, ttlMinutes, true)
+	return at, err
+}
+
+// changedRuleExpiry is the expiry argument of an update. A rule that may not
+// expire always has its expiry cleared, which also covers an allow rule with an
+// end date that is being turned into a deny rule.
+func changedRuleExpiry(action string, expiresAt optionalTime, ttlMinutes int) ([]*time.Time, error) {
+	if !ruleMayExpire(action) {
+		if expiresAt.Time != nil || ttlMinutes != 0 {
+			return nil, errRuleCannotExpire
+		}
+		return []*time.Time{nil}, nil
+	}
+	return updateRuleExpiry(expiresAt, ttlMinutes)
+}

@@ -117,3 +117,55 @@ func TestATemplateKeepsTheTTLRelative(t *testing.T) {
 		t.Error("a template accepted a negative ttl_minutes")
 	}
 }
+
+// Only an allow rule is time-boxed. A request that puts an end date on a rule
+// that denies, asks or blocks is refused, and saving such a rule clears one it
+// had, which is what turns a time-boxed allow rule into a plain deny rule.
+func TestOnlyAnAllowRuleTakesAnExpiry(t *testing.T) {
+	future := time.Now().Add(time.Hour)
+	withTime := optionalTime{Present: true, Time: &future}
+	null := optionalTime{Present: true}
+
+	for _, action := range []string{"deny", "ask", "block", ""} {
+		if _, err := newRuleExpiry(action, withTime, 0); err == nil {
+			t.Errorf("a new %q rule took expires_at", action)
+		}
+		if _, err := newRuleExpiry(action, optionalTime{}, 60); err == nil {
+			t.Errorf("a new %q rule took ttl_minutes", action)
+		}
+		if at, err := newRuleExpiry(action, null, 0); err != nil || at != nil {
+			t.Errorf("a new %q rule without an expiry: at=%v err=%v", action, at, err)
+		}
+		if _, err := changedRuleExpiry(action, withTime, 0); err == nil {
+			t.Errorf("an update of a %q rule took expires_at", action)
+		}
+		if _, err := changedRuleExpiry(action, optionalTime{}, 60); err == nil {
+			t.Errorf("an update of a %q rule took ttl_minutes", action)
+		}
+		// With or without the key, the stored expiry goes.
+		for _, in := range []optionalTime{{}, null} {
+			args, err := changedRuleExpiry(action, in, 0)
+			if err != nil || len(args) != 1 || args[0] != nil {
+				t.Errorf("an update of a %q rule must clear the expiry, got %v (err %v)", action, args, err)
+			}
+		}
+	}
+
+	if at, err := newRuleExpiry("allow", optionalTime{}, 60); err != nil || at == nil {
+		t.Errorf("a new allow rule with ttl_minutes: at=%v err=%v", at, err)
+	}
+	if at, err := newRuleExpiry("allow", withTime, 0); err != nil || at == nil || !at.Equal(future) {
+		t.Errorf("a new allow rule with expires_at: at=%v err=%v", at, err)
+	}
+	if args, err := changedRuleExpiry("allow", optionalTime{}, 0); err != nil || len(args) != 0 {
+		t.Errorf("an update of an allow rule without the key must keep the expiry, got %v (err %v)", args, err)
+	}
+
+	// A block rule of a task or a template is refused the same way.
+	for _, forTemplate := range []bool{false, true} {
+		reqs := []taskInterceptRuleReq{decodeTaskRule(t, `{"enabled":true,"action":"block","kind":"exact_domain","pattern":"pay.example.com","ttl_minutes":60}`)}
+		if _, err := buildTaskInterceptRules(reqs, forTemplate); err == nil {
+			t.Errorf("a block rule with ttl_minutes was accepted (template=%v)", forTemplate)
+		}
+	}
+}

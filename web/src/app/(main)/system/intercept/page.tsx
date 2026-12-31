@@ -711,10 +711,12 @@ export default function InterceptPage() {
       return;
     }
     const { ttl_preset, ...rest } = form;
-    const ttlMinutes = ttl_preset === "never" || ttl_preset === "keep" ? 0 : Number(ttl_preset);
+    // Only an allow rule is time-boxed. A rule that denies or asks stays in force until it is switched off.
+    const mayExpire = form.action === "allow";
+    const ttlMinutes = !mayExpire || ttl_preset === "never" || ttl_preset === "keep" ? 0 : Number(ttl_preset);
     const payload = {
       ...rest,
-      expires_at: ttl_preset === "keep" ? form.expires_at : null,
+      expires_at: mayExpire && ttl_preset === "keep" ? form.expires_at : null,
       ...(ttlMinutes > 0 ? { ttl_minutes: ttlMinutes } : {}),
     };
     setSaving(true);
@@ -1103,28 +1105,35 @@ export default function InterceptPage() {
 
             <Separator />
 
-            <Field label="Expiration (optional)">
-              <Select value={form.ttl_preset} onValueChange={(v) => set({ ttl_preset: v })}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="never">Never expires</SelectItem>
-                  {form.expires_at ? (
-                    <SelectItem value="keep">
-                      Keep current ({new Date(form.expires_at).toLocaleString()})
-                    </SelectItem>
-                  ) : null}
-                  <SelectItem value="15">15 minutes</SelectItem>
-                  <SelectItem value="60">1 hour</SelectItem>
-                  <SelectItem value="240">4 hours</SelectItem>
-                  <SelectItem value="1440">24 hours</SelectItem>
-                </SelectContent>
-              </Select>
+            {form.action === "allow" ? (
+              <Field label="Expiration (optional)">
+                <Select value={form.ttl_preset} onValueChange={(v) => set({ ttl_preset: v })}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="never">Never expires</SelectItem>
+                    {form.expires_at ? (
+                      <SelectItem value="keep">
+                        Keep current ({new Date(form.expires_at).toLocaleString()})
+                      </SelectItem>
+                    ) : null}
+                    <SelectItem value="15">15 minutes</SelectItem>
+                    <SelectItem value="60">1 hour</SelectItem>
+                    <SelectItem value="240">4 hours</SelectItem>
+                    <SelectItem value="1440">24 hours</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  A time-boxed allow rule stops matching the moment it expires, without a restart.
+                </p>
+              </Field>
+            ) : (
               <p className="text-[11px] text-muted-foreground">
-                Time-boxed rules stop matching immediately when expired without restart.
+                Only an allow rule can expire. A rule that denies or asks stays in force until it is switched off or
+                removed.
               </p>
-            </Field>
+            )}
 
             <div className="flex items-center gap-3">
               <Switch id="rule-enabled" checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} />

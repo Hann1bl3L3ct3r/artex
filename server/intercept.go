@@ -171,7 +171,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	expiresAt, _, err := resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes, true)
+	expiresAt, err := newRuleExpiry(req.Action, req.ExpiresAt, req.TTLMinutes)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -204,7 +204,7 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	expiry, err := updateRuleExpiry(req.ExpiresAt, req.TTLMinutes)
+	expiry, err := changedRuleExpiry(req.Action, req.ExpiresAt, req.TTLMinutes)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

@@ -43,8 +43,13 @@ func (r AssetInterceptRule) Reason() string {
 }
 
 // ActiveAt reports whether the rule is enabled and has not expired at now.
+// Only an allow rule expires: a block rule, which every global rule is, stays in
+// force until it is disabled or removed (see InterceptRule.ActiveAt).
 func (r AssetInterceptRule) ActiveAt(now time.Time) bool {
-	return r.Enabled && (r.ExpiresAt == nil || r.ExpiresAt.After(now))
+	if !r.Enabled {
+		return false
+	}
+	return r.Action != "allow" || r.ExpiresAt == nil || r.ExpiresAt.After(now)
 }
 
 // matchOne reports whether a single enabled rule matches the given domain/IP/URL candidates, returning the specific value matched.
