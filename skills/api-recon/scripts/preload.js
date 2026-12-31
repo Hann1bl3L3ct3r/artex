@@ -48,7 +48,7 @@
 
   function extractApiUrlsFromText(text) {
     if (!CONFIG.extractUrlsFromResponse || !text) return;
-    const re = /["'](\/(?:api|apis|v\d+|dev|internal|graphql)[^"'`\\s]*)["'`]/gi;
+    const re = /["'](\/(?:api|apis|v\d+|dev|internal|graphql)[^"'`\s]*)["'`]/gi;
     let m;
     while ((m = re.exec(text))) {
       const p = m[1].split('?')[0];
