@@ -18,6 +18,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,8 @@ import { api } from "@/lib/api";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
+  DecoyHost,
+  DomainCoverage,
   Finding,
   ModelTokenStat,
   Stats,
@@ -38,6 +41,7 @@ import type {
   TaskConstraint,
   TaskGoal,
   TaskNode,
+  TaskProofOptions,
   TaskScopeRow,
 } from "@/lib/types";
 
@@ -118,6 +122,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     tested: number;
     pct: number | null;
     by_type: { type: string; total: number; tested: number }[];
+    domain_gaps?: DomainCoverage;
   } | null>(null);
   // Intent ids being rerun ("__all__" means batch), used to disable buttons and show a spinner.
   const [rerunning, setRerunning] = React.useState<Set<string>>(new Set());
@@ -705,7 +710,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+      <TaskProofOptionsCard taskId={taskId} />
       <TaskInterceptRulesCard taskId={taskId} />
+      <TaskDecoysCard taskId={taskId} />
       {coverage && coverage.enabled && coverage.scope_rows > 0 && (
         <Card>
           <CardHeader>
@@ -737,6 +744,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   </span>
                 ))}
               </div>
+            )}
+            {coverage.domain_gaps && coverage.domain_gaps.domains.length > 0 && (
+              <DomainGaps gaps={coverage.domain_gaps} ui={ui} />
             )}
           </CardContent>
         </Card>
@@ -1098,6 +1108,112 @@ const TASK_RULE_KIND_OPTIONS = (
 const TASK_RULE_KIND_LABEL = (ui: UITranslate): Record<AssetInterceptKind, string> =>
   Object.fromEntries(TASK_RULE_KIND_OPTIONS(ui).map((o) => [o.value, o.label])) as Record<AssetInterceptKind, string>;
 
+// TaskProofOptionsCard shows and edits the proof policy of the task: whether an unproven
+// finding counts, whether a critical one needs a callback, and whether DELETE may be replayed.
+function TaskProofOptionsCard({ taskId }: { taskId: string }) {
+  const { ui } = useUITranslation();
+  const [options, setOptions] = React.useState<TaskProofOptions | null>(null);
+  const [error, setError] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    api
+      .taskProofOptions(taskId)
+      .then((next) => {
+        if (cancelled) return;
+        setOptions(next);
+        setError("");
+      })
+      .catch((e) => {
+        if (!cancelled) setError(ui("taskProof.loadFailed", { message: (e as Error).message }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, ui]);
+
+  const save = async (change: Partial<Omit<TaskProofOptions, "global_mode">>) => {
+    if (!options || saving) return;
+    const previous = options;
+    setOptions({ ...options, ...change });
+    setSaving(true);
+    try {
+      setOptions(await api.setTaskProofOptions(taskId, change));
+      setError("");
+      toast.success(ui("taskProof.saved"));
+    } catch (e) {
+      setOptions(previous);
+      toast.error(ui("taskProof.saveFailed", { message: (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const off = options?.global_mode === "off";
+  const enforcing = options?.mode === "enforce";
+  const rows = [
+    {
+      id: "task-proof-enforce",
+      label: ui("taskProof.enforce"),
+      help: ui("taskProof.enforceHelp"),
+      checked: enforcing,
+      disabled: false,
+      change: (v: boolean) => void save({ mode: v ? "enforce" : "annotate" }),
+    },
+    {
+      id: "task-proof-oob",
+      label: ui("taskProof.requireOob"),
+      help: ui("taskProof.requireOobHelp"),
+      checked: options?.require_oob ?? false,
+      disabled: !enforcing,
+      change: (v: boolean) => void save({ require_oob: v }),
+    },
+    {
+      id: "task-proof-delete",
+      label: ui("taskProof.replayDelete"),
+      help: ui("taskProof.replayDeleteHelp"),
+      checked: options?.replay_delete ?? false,
+      disabled: false,
+      change: (v: boolean) => void save({ replay_delete: v }),
+    },
+  ];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldCheckIcon className="size-4 text-emerald-500" /> {ui("taskProof.title")}
+        </CardTitle>
+        <CardDescription>{ui("taskProof.description")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {error ? <p className="text-destructive text-sm">{error}</p> : null}
+        {off ? <p className="text-muted-foreground text-sm">{ui("taskProof.globalOff")}</p> : null}
+        {rows.map((row) => (
+          <div key={row.id} className="flex items-start justify-between gap-4">
+            <div className="flex flex-col gap-0.5">
+              <label htmlFor={row.id} className="font-medium text-sm">
+                {row.label}
+              </label>
+              <p id={`${row.id}-help`} className="text-muted-foreground text-xs">
+                {row.help}
+              </p>
+            </div>
+            <Switch
+              id={row.id}
+              aria-describedby={`${row.id}-help`}
+              checked={row.checked}
+              disabled={!options || saving || off || row.disabled}
+              onCheckedChange={row.change}
+            />
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
 // TaskInterceptRulesCard manages "task-level asset block / allow rules" in the task overview:
 // list + add + inline edit + delete + enable switch. Rules apply only to this task and are not
 // added to the global table.
@@ -1354,5 +1470,201 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+// TaskDecoysCard lists the hosts of the task that show signs of deception (a honeypot, a canary token)
+// and takes the operator's decision on each. The signals are advice and stop nothing; a confirmed decoy
+// is what tells agents to leave a host alone. The card is absent while there is nothing to show.
+function TaskDecoysCard({ taskId }: { taskId: string }) {
+  const { ui } = useUITranslation();
+  const [hosts, setHosts] = React.useState<DecoyHost[]>([]);
+  const [error, setError] = React.useState("");
+  const [saving, setSaving] = React.useState("");
+  const [round, setRound] = React.useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: round is the reload trigger
+  React.useEffect(() => {
+    let cancelled = false;
+    api
+      .taskDecoys(taskId)
+      .then((next) => {
+        if (cancelled) return;
+        setHosts(next);
+        setError("");
+      })
+      .catch((e) => {
+        if (!cancelled) setError(ui("decoys.loadFailed", { message: (e as Error).message }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, ui, round]);
+
+  const decide = async (host: string, verdict: "decoy" | "genuine" | "") => {
+    if (saving) return;
+    setSaving(host);
+    try {
+      const saved = await api.setDecoyVerdict(host, verdict);
+      setHosts((current) => current.map((h) => (h.host === host && saved.decoy ? saved.decoy : h)));
+      toast.success(ui("decoys.saved", { host }));
+    } catch (e) {
+      toast.error(ui("decoys.saveFailed", { message: (e as Error).message }));
+    } finally {
+      setSaving("");
+    }
+  };
+
+  if (hosts.length === 0 && !error) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldAlertIcon className="size-4 text-amber-500" /> {ui("decoys.title")}
+          <span className="text-muted-foreground text-xs font-normal">{ui("decoys.subtitle")}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ml-auto size-7"
+            onClick={() => setRound((n) => n + 1)}
+            aria-label={ui("decoys.title")}
+          >
+            <RefreshCwIcon className="size-3.5" />
+          </Button>
+        </CardTitle>
+        <CardDescription>{ui("decoys.description")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {error && <p className="text-sm text-red-500">{error}</p>}
+        {hosts.map((h) => (
+          <div key={h.host} className="flex flex-col gap-1.5 rounded border p-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-sm">{h.host}</span>
+              {h.verdict ? (
+                <span
+                  className={
+                    h.verdict === "decoy"
+                      ? "rounded bg-red-500/15 px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400"
+                      : "rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400"
+                  }
+                >
+                  {ui(`decoys.verdict.${h.verdict}`)}
+                </span>
+              ) : h.level ? (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
+                  {ui(`decoys.level.${h.level}`)}
+                </span>
+              ) : null}
+              {h.canary && (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
+                  {ui("decoys.canary")}
+                </span>
+              )}
+              {h.product && <span className="text-muted-foreground text-xs">{h.product}</span>}
+              {h.level && (
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {ui("decoys.score", { score: h.score.toFixed(2) })}
+                </span>
+              )}
+              <span className="ml-auto flex flex-wrap gap-1.5">
+                {h.verdict ? (
+                  <Button variant="outline" size="sm" disabled={saving === h.host} onClick={() => decide(h.host, "")}>
+                    {ui("decoys.withdraw")}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={saving === h.host}
+                      title={ui("decoys.confirmHint")}
+                      onClick={() => decide(h.host, "decoy")}
+                    >
+                      {ui("decoys.confirm")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={saving === h.host}
+                      title={ui("decoys.clearHint")}
+                      onClick={() => decide(h.host, "genuine")}
+                    >
+                      {ui("decoys.clear")}
+                    </Button>
+                  </>
+                )}
+              </span>
+            </div>
+            <ul className="text-muted-foreground flex flex-col gap-0.5 text-xs">
+              {h.signals.map((signal) => (
+                <li key={signal.id}>
+                  {signal.evidence}{" "}
+                  <span className="opacity-70">
+                    ({ui("decoys.signalFrom", { source: ui(`decoys.source.${signal.source}`) })})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Per-asset problem domains under the coverage figure. Domain labels come from the server and are shown as they are.
+function DomainGaps({ gaps, ui }: { gaps: DomainCoverage; ui: UITranslate }) {
+  const labels = new Map(gaps.domains.map((domain) => [domain.key, domain.label]));
+  return (
+    <div className="flex flex-col gap-2 border-t pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-sm font-medium">{ui("coverage.domains.title")}</span>
+        <span className="text-muted-foreground text-xs">{ui("coverage.domains.hint")}</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        {gaps.domains.map((domain) => (
+          <span
+            key={domain.key}
+            className="bg-muted rounded px-1.5 py-0.5"
+            title={ui("coverage.domains.tooltip", {
+              recorded: domain.recorded,
+              total: domain.total,
+              proven: domain.proven,
+            })}
+          >
+            <span className="text-muted-foreground">{domain.label}</span>{" "}
+            <span className="tabular-nums font-medium">
+              {domain.recorded}/{domain.total}
+            </span>
+            {domain.proven > 0 && (
+              <span className="text-emerald-600 tabular-nums dark:text-emerald-500">
+                {" · "}
+                {ui("coverage.domains.proven", { n: domain.proven })}
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+      {gaps.assets.length > 0 && (
+        <ul className="flex flex-col gap-1 text-xs">
+          {gaps.assets.map((asset) => (
+            <li key={asset.asset_id} className="flex flex-wrap items-center gap-1.5">
+              <span className="max-w-[24rem] truncate font-mono">{asset.label}</span>
+              <span className="text-muted-foreground">{ui("coverage.domains.noRecord")}</span>
+              {asset.missing.map((key) => (
+                <span key={key} className="rounded border px-1 py-0.5">
+                  {labels.get(key) ?? key}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {gaps.truncated && (
+        <p className="text-muted-foreground text-xs">
+          {ui("coverage.domains.more", { shown: gaps.assets.length, total: gaps.assets_with_gaps })}
+        </p>
+      )}
+    </div>
   );
 }

@@ -158,6 +158,9 @@ func renderPlannerTodos(items []actool.Todo) string {
 //	"goal_edited"  — the human edited a goal from the overview's goal management (OldGoal→NewGoal text).
 //	"cancelled" — the human deleted intent IntentID (Detail = deletion reason). The intent is
 //	            stopped (not deleted) and the reason is attached to it as a fact.
+//	"proof"   — in a task that enforces proof, the verdict on finding node NodeID arrived
+//	            after the round that reported it, or the operator accepted or dismissed it
+//	            (Summary = finding summary, Detail = what was decided and whether it counts).
 type TriggerEvent struct {
 	Kind     string
 	IntentID int64
@@ -167,6 +170,7 @@ type TriggerEvent struct {
 	OldGoal  string   // Kind=="goal_edited" only: goal text before the edit
 	NewGoal  string   // Kind=="goal_edited" only: goal text after the edit
 	Hints    []string // Kind=="hint" only: hint texts added by this add_hint call (one or more)
+	NodeID   int64    // Kind=="proof" only: the finding node
 }
 
 // renderTriggers spells out the change(s) that fired this round: for a finished
@@ -199,6 +203,8 @@ func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
 			b.WriteString(fmt.Sprintf("\n- The human edited a goal, from \"%s\" to \"%s\" — adjust the exploration directions to the new goal (stop dispatching the old direction if it no longer applies).", ev.OldGoal, ev.NewGoal))
 		case "finding":
 			b.WriteString(fmt.Sprintf("\n- The worker of intent #%d (%s) reported a finding: %s", ev.IntentID, intentSummary(ts, ev.IntentID), ev.Detail))
+		case "proof":
+			b.WriteString(fmt.Sprintf("\n- Proof of finding #%d (%s): %s", ev.NodeID, ev.Summary, ev.Detail))
 		case "cancelled":
 			// Prefer the Summary captured at deletion time for the intent content (after a real delete the node is gone and intentSummary cannot find it).
 			sm := ev.Summary
@@ -415,7 +421,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		Provider:        p.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           append(tools, deepSeekTools(p.webSearch)...),
+		Tools:           append(tools, searchBackendTools(p.webSearch)...),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -424,7 +430,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		WebFetchCACert:  p.proxyCACert,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily needs TavilyKey.
 		// WebSearchProxy is a separate egress proxy (http/https/socks5), unrelated to the traffic-recording MITM proxy; empty = direct.
-		EnableWebSearch:    p.webSearch.Enabled && p.webSearch.Backend != "deepseek",
+		EnableWebSearch:    sdkWebSearch(p.webSearch),
 		WebSearchBackend:   p.webSearch.Backend,
 		BraveSearchAPIKey:  p.webSearch.BraveKey,
 		TavilySearchAPIKey: p.webSearch.TavilyKey,

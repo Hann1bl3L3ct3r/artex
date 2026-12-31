@@ -2,6 +2,7 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -204,6 +205,72 @@ func (s *Store) Bind(ctx context.Context, findingID int64, refs []db.TrafficRef)
 			return err
 		}
 		if err = db.AddFindingTrafficTx(tx, findingID, prepared); err != nil {
+			return err
+		}
+		out, err = db.FindingTrafficTx(tx, findingID)
+		return err
+	})
+	return
+}
+
+// DirectExchange is an exchange that was not read from the traffic store: the
+// caller sent the request itself and holds both sides in memory. SourceID
+// names where it came from and takes the place of a traffic ID.
+type DirectExchange struct {
+	SourceID    string
+	Role        string
+	Note        string
+	CapturedAt  time.Time
+	URL         string
+	Method      string
+	Status      int
+	ContentType string
+	ReqHead     string
+	RespHead    string
+	ReqBody     []byte
+	RespBody    []byte
+}
+
+// BindDirect stores exchanges the caller holds in memory as evidence snapshots
+// and binds them to a finding. Bind can only copy from the traffic store by ID;
+// a verifier's own requests are known to it before any proxy has recorded them.
+func (s *Store) BindDirect(ctx context.Context, findingID int64, items []DirectExchange) (out *db.FindingTraffic, err error) {
+	err = s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
+		if err := db.LockFindingEvidenceTx(tx, findingID, nil); err != nil {
+			return err
+		}
+		prepared := make([]db.PreparedTrafficEvidence, 0, len(items))
+		for _, item := range items {
+			role := item.Role
+			if role == "" {
+				role = "supporting"
+			}
+			if !db.ValidTrafficRole(role) {
+				return fmt.Errorf("invalid traffic role %q", role)
+			}
+			if strings.TrimSpace(item.SourceID) == "" {
+				return errors.New("a direct exchange needs a source id")
+			}
+			reqHash, err := s.writeBody(bytes.NewReader(item.ReqBody), int64(len(item.ReqBody)), "")
+			if err != nil {
+				return err
+			}
+			respHash, err := s.writeBody(bytes.NewReader(item.RespBody), int64(len(item.RespBody)), "")
+			if err != nil {
+				return err
+			}
+			captured := item.CapturedAt
+			if captured.IsZero() {
+				captured = time.Now()
+			}
+			v := db.TrafficEvidenceSnapshot{SourceTrafficID: item.SourceID, CapturedAt: captured.Unix(), URL: item.URL, Method: item.Method, Status: item.Status,
+				ContentType: item.ContentType, ReqHead: item.ReqHead, RespHead: item.RespHead, ReqHash: reqHash, RespHash: respHash,
+				ReqLen: int64(len(item.ReqBody)), RespLen: int64(len(item.RespBody))}
+			v = v.Normalize()
+			v.ID = db.TrafficSnapshotID(v)
+			prepared = append(prepared, db.PreparedTrafficEvidence{Ref: db.TrafficRef{TrafficID: item.SourceID, Role: role, Note: item.Note}, Snapshot: v})
+		}
+		if err := db.AddFindingTrafficTx(tx, findingID, prepared); err != nil {
 			return err
 		}
 		out, err = db.FindingTrafficTx(tx, findingID)

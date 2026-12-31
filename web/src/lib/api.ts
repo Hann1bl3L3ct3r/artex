@@ -31,8 +31,10 @@ import type {
   CoverageGraphData,
   CredentialTrafficDetail,
   DailyTokenBucket,
+  DecoyHost,
   DeleteTaskOptions,
   DeleteTaskResult,
+  DomainCoverage,
   Edge,
   EgressReport,
   EvidenceBodyPreview,
@@ -45,6 +47,7 @@ import type {
   FindingCaseReviewRun,
   FindingDeepenResponse,
   FindingGroupsPage,
+  FindingProof,
   FindingQuery,
   FindingRetest,
   FindingStats,
@@ -70,6 +73,7 @@ import type {
   LLMRetryOverride,
   LLMRetryPolicy,
   LLMTask,
+  LocalRuntime,
   MCPServer,
   MCPTool,
   MissingSkill,
@@ -105,6 +109,7 @@ import type {
   TaskIntelligence,
   TaskLLMResolutions,
   TaskNode,
+  TaskProofOptions,
   TaskSchedule,
   TaskScopeRow,
   TaskTemplate,
@@ -376,6 +381,7 @@ function findingFilterParams(q: Omit<FindingQuery, "page" | "pageSize">): URLSea
   if (q.severity && q.severity !== "all") p.set("severity", q.severity);
   if (q.status && q.status !== "all") p.set("status", q.status);
   if (q.vulnclass && q.vulnclass !== "all") p.set("vulnclass", q.vulnclass);
+  if (q.proof && q.proof !== "all") p.set("proof", q.proof);
   if (q.task && q.task !== "all") p.set("task_id", q.task);
   if (q.query?.trim()) p.set("q", q.query.trim());
   if (q.sort) p.set("sort", q.sort);
@@ -636,9 +642,14 @@ export const api = {
       tested: number;
       pct: number | null;
       by_type: { type: string; total: number; tested: number }[];
+      domain_gaps?: DomainCoverage;
     }>(`/tasks/${id}/coverage`),
   // Asset coverage graph: all in-scope assets + root-domain/company nodes used for connections, including tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
+  // ---- decoy detection: hosts with signs of deception, and the operator's decision ----
+  taskDecoys: (id: string) => get<{ hosts: DecoyHost[] | null }>(`/tasks/${id}/decoys`).then((r) => arr(r.hosts)),
+  setDecoyVerdict: (host: string, verdict: "decoy" | "genuine" | "", note = "") =>
+    put<{ host: string; decoy: DecoyHost | null }>("/decoys/verdict", { host, verdict, note }),
   startTopologyMapping: (id: string) =>
     post<{ status: string; agent_key: string; conversation_id: number }>(`/tasks/${id}/topology-mapping`, {}),
   topologyMappingStatus: (id: string) =>
@@ -674,6 +685,10 @@ export const api = {
   deleteConstraint: (id: string, constraintId: string) =>
     del<{ ok: boolean }>(`/tasks/${id}/constraints/${constraintId}`),
 
+  // ---- task-level proof policy (overview) ----
+  taskProofOptions: (id: string) => get<TaskProofOptions>(`/tasks/${id}/proof-options`),
+  setTaskProofOptions: (id: string, options: Partial<Omit<TaskProofOptions, "global_mode">>) =>
+    put<TaskProofOptions>(`/tasks/${id}/proof-options`, options),
   // ---- task-level asset intercept/allow rules (overview) ----
   taskInterceptRules: (id: string) =>
     get<{ rules: AssetInterceptRule[] | null }>(`/tasks/${id}/intercept-rules`).then((r) => arr(r.rules)),
@@ -892,6 +907,7 @@ export const api = {
               severity: filters.severity && filters.severity !== "all" ? filters.severity : undefined,
               status: filters.status && filters.status !== "all" ? filters.status : undefined,
               vulnclass: filters.vulnclass && filters.vulnclass !== "all" ? filters.vulnclass : undefined,
+              proof: filters.proof && filters.proof !== "all" ? filters.proof : undefined,
               task_id: filters.task && filters.task !== "all" ? filters.task : undefined,
               q: filters.query || undefined,
               from: filters.from || undefined,
@@ -1060,6 +1076,7 @@ export const api = {
         ...(f.severity && f.severity !== "all" ? { severity: f.severity } : {}),
         ...(f.status && f.status !== "all" ? { status: f.status } : {}),
         ...(f.vulnclass && f.vulnclass !== "all" ? { vulnclass: f.vulnclass } : {}),
+        ...(f.proof && f.proof !== "all" ? { proof: f.proof } : {}),
         ...(f.task && f.task !== "all" ? { task_id: f.task } : {}),
         ...(f.query?.trim() ? { q: f.query.trim() } : {}),
         ...(f.from ? { from: f.from } : {}),
@@ -1069,6 +1086,15 @@ export const api = {
     }
     return del<{ deleted: number }>("/exploration/findings", body);
   },
+  findingProof: (id: string, contextTask?: string) =>
+    get<FindingProof>(
+      `/exploration/findings/${encodeURIComponent(id)}/proof${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
+    ),
+  verifyFindingProof: (id: string, contextTask?: string) =>
+    post<{ verification_id: string }>(
+      `/exploration/findings/${encodeURIComponent(id)}/proof/verify${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
+      {},
+    ),
   findingRetests: (id: string) =>
     get<{ retests: FindingRetest[] }>(`/exploration/findings/${encodeURIComponent(id)}/retests`).then((r) =>
       arr(r.retests),
@@ -1271,6 +1297,7 @@ export const api = {
     brave_search_api_key?: string;
     tavily_search_api_key?: string;
     deepseek_search_api_key?: string;
+    searxng_url?: string;
   }) => post<{ ok: boolean; error?: string; count?: number; backend?: string }>(`/settings/web-search/test`, patch),
 
   // global_proxy empty = test direct; probe_url omitted = saved URL, empty string = default,
@@ -1424,6 +1451,8 @@ export const api = {
     proxy = "",
     context_window_k = 0,
   ) => post("/llm", { provider, model, base_url, proxy, api_key, rate_per_second, rate_per_minute, context_window_k }),
+  // Known local model runtimes, and which of them answer now (profile presets).
+  localRuntimes: () => get<{ runtimes: LocalRuntime[] | null }>("/llm/local-runtimes").then((r) => arr(r.runtimes)),
   testLLM: (
     provider: string,
     model: string,

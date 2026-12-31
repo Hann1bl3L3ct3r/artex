@@ -19,6 +19,7 @@ import (
 type DeferredInfo struct {
 	IntelligenceGuidance string
 	CaseGuidance         string // independent of optional traffic binding
+	ProofGuidance        string // how to write a claim; empty when finding verification is off
 
 	FindingGuidance string            // derived from the final permitted tools, including DB overrides
 	Deferred        []string          // all MCP tool names (schema withheld)
@@ -68,10 +69,12 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out = historicalFindingCaseTools(out)
 	}
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
+	out, def.ProofGuidance = findingProofTools(out)
 	out, def.CaseGuidance = findingCaseWorkflow(agentKey, out)
 	out, def.IntelligenceGuidance = intelligenceWorkflow(ctx, out)
 	if agentKey == "reporter" && isFindingCaseReview(ctx) {
 		def.FindingGuidance = ""
+		def.ProofGuidance = ""
 		def.CaseGuidance += historicalFindingReviewGuidance
 	}
 	for i, t := range out {

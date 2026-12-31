@@ -547,6 +547,10 @@ export interface Finding {
   evidence_version?: number;
   report_evidence_version?: number;
   report_stale?: boolean;
+  /** What the server's verifier decided; separate from status, which is the operator's triage. */
+  proof_state?: FindingProofState;
+  proof_level?: number;
+  proof_reason?: string;
   id: string;
   finding_id?: string; // row id in the standalone findings table; handle for status updates (older in-task nodes may lack it)
   vulnclass: string;
@@ -635,6 +639,7 @@ export interface FindingQuery {
   severity?: "all" | Severity;
   status?: "all" | FindingStatus;
   vulnclass?: string;
+  proof?: "all" | FindingProofState;
   task?: string; // task id; "all"/empty = do not filter by task
   query?: string;
   sort?: "severity" | "time";
@@ -815,6 +820,80 @@ export interface ActiveFindingRetest {
   status: "pending" | "running";
 }
 
+/** asserted: no claim. candidate: a claim is waiting. The other three are verdicts of the verifier. */
+export type FindingProofState = "asserted" | "candidate" | "proven" | "refuted" | "unverifiable";
+export type FindingProofMode = "off" | "annotate" | "enforce";
+
+// TaskProofOptions is the proof policy of one task. global_mode is the platform
+// setting: "off" verifies nothing, whatever the task's own mode says.
+export interface TaskProofOptions {
+  mode: "annotate" | "enforce";
+  replay_delete: boolean; // the verifier may replay a DELETE the claim declares safe
+  require_oob: boolean; // a critical finding in a class that can call back needs an out-of-band proof
+  global_mode: FindingProofMode;
+}
+
+/** One step of a verification run: a request the verifier sent, or a note about something it observed. */
+export interface FindingProofTrial {
+  seq: number;
+  role: string;
+  method?: string;
+  url?: string;
+  values?: Record<string, string>;
+  status?: number;
+  latency_ms?: number;
+  body_bytes?: number;
+  body_sha256?: string;
+  outcome: "pass" | "fail" | "info" | "error";
+  note?: string;
+  /** Set when a web application firewall answered this request, e.g. "Cloudflare block (0.85)". */
+  firewall?: string;
+}
+
+export interface FindingProofClaim {
+  id: string;
+  finding_id: string;
+  class: string;
+  oracle: string;
+  spec: Record<string, unknown>;
+  origin: string;
+  superseded: boolean;
+  created_at: string;
+}
+
+export interface FindingVerification {
+  id: string;
+  finding_id: string;
+  claim_id: string;
+  origin: "report" | "submit_proof" | "manual" | "retest";
+  status: "pending" | "running" | "completed" | "failed";
+  verdict: "" | "proven" | "refuted" | "unverifiable";
+  level: number;
+  reason: string;
+  detail: string;
+  assumptions: string[] | null;
+  trials: FindingProofTrial[] | null;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface FindingProof {
+  mode: FindingProofMode;
+  state: FindingProofState;
+  level: number;
+  reason: string;
+  claim: FindingProofClaim | null;
+  claims_used: number;
+  claims_max: number;
+  running: boolean;
+  verifications: FindingVerification[];
+  // enforced: the finding's task gates on proof; gate says how the finding stands there.
+  enforced?: boolean;
+  gate?: "established" | "unverified" | "refuted";
+  required_level?: number;
+}
+
 export interface FindingRetest {
   id: number;
   finding_id: number;
@@ -978,6 +1057,94 @@ export interface TrafficExchange {
   status: number;
   content_type: string;
   resp_len: number;
+  /** Present when a web application firewall answered instead of the application. */
+  waf?: WAFAssessment;
+}
+
+/** A model server on the operator's own machine, offered as a preset when adding an LLM profile. */
+export interface LocalRuntime {
+  id: string;
+  name: string;
+  format: "openai";
+  base_url: string;
+  detected: boolean;
+  model_count?: number;
+  models?: string[];
+}
+
+/** One problem domain across the assets it applies to (task coverage card). */
+export interface DomainTotal {
+  key: string;
+  label: string;
+  total: number;
+  recorded: number;
+  proven: number;
+}
+
+/** One asset with at least one problem domain that has no fact or finding yet. */
+export interface AssetDomains {
+  asset_id: number;
+  label: string;
+  type: string;
+  recorded: string[];
+  proven?: string[];
+  missing: string[];
+}
+
+/** Per-asset problem-domain coverage: a planning reference, not a test result. */
+export interface DomainCoverage {
+  domains: DomainTotal[];
+  assets: AssetDomains[];
+  assets_total: number;
+  assets_with_gaps: number;
+  truncated: boolean;
+}
+
+/** One reason a host looks like a decoy. The wording is the server's own; it never repeats what the target sent. */
+export interface DecoySignal {
+  id: string;
+  family: "product" | "scanner" | "control" | "lure" | "profile" | "canary";
+  product?: string;
+  weight: number;
+  evidence: string;
+  source: "traffic" | "scan" | "verifier" | "agent";
+  ref?: string;
+  port?: number;
+  first_seen: string;
+  last_seen: string;
+}
+
+/** A host with signs of deception, and what the operator decided about it. Signals are advice, not proof. */
+export interface DecoyHost {
+  host: string;
+  level: "" | "low" | "medium" | "high";
+  score: number;
+  product?: string;
+  canary?: boolean;
+  summary: string;
+  signals: DecoySignal[];
+  verdict?: "decoy" | "genuine";
+  verdict_note?: string;
+  verdict_by?: string;
+  verdict_at?: string;
+  version: string;
+}
+
+/** One reason for a firewall classification. It names a fixed signature and carries no response content. */
+export interface WAFSignal {
+  id: string;
+  evidence: string;
+  weight: number;
+}
+
+/** Passive classification of one response as a firewall's refusal. A note on the exchange, not a finding. */
+export interface WAFAssessment {
+  vendor: string;
+  vendor_name: string;
+  confidence: number;
+  interception: "block" | "challenge" | "rate_limit";
+  signals: WAFSignal[];
+  version: string;
 }
 
 export interface TrafficResp {
@@ -1017,11 +1184,14 @@ export interface Settings {
   task_auto_title_enabled: boolean; // auto-generate the task name when an Agent creates a task
   chat_auto_title_enabled: boolean; // auto-generate the conversation title after the first chat message
   agent_traffic_binding: boolean; // Agents bind traffic evidence automatically, on by default; does not affect manual binding
+  // off: nothing is verified. annotate: claims are verified and the verdict is shown.
+  // enforce: as annotate, and tasks created from now on gate goals, reports and notifications on it.
+  finding_proof_mode: FindingProofMode;
   llm_record: boolean; // LLM recording toggle (off by default); when off, no LLM calls are recorded
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored
   // (the values are never returned). On PUT, send the corresponding field to set/clear.
   web_search_enabled: boolean;
-  web_search_backend: string; // "ddgs" | "brave-free" | "tavily" | "deepseek"
+  web_search_backend: string; // "ddgs" | "brave-free" | "tavily" | "deepseek" | "searxng"
   brave_key_set: boolean;
   tavily_key_set: boolean;
   deepseek_search_key_set: boolean;
@@ -1029,6 +1199,8 @@ export interface Settings {
   brave_search_api_key?: string;
   tavily_search_api_key?: string;
   deepseek_search_api_key?: string;
+  // Base URL of the operator's SearXNG instance (not a secret, returned as saved). empty=not configured.
+  searxng_url?: string;
   // Dedicated egress proxy (http/https/socks5) used to reach search endpoints; unrelated to the traffic-recording MITM proxy. empty=direct.
   web_search_proxy?: string;
   // Global egress proxy (http/https/socks5, may include user:pass); all target traffic goes through it. Used as the

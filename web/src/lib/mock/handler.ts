@@ -44,6 +44,10 @@ const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));
 
 // Requests mutate a runtime copy, never the exported fixtures. This keeps module
 // initialization deterministic for tests/HMR while preserving state across mock calls.
+const mockTaskProofOptions = new Map<
+  string,
+  { mode: "annotate" | "enforce"; replay_delete: boolean; require_oob: boolean }
+>();
 const mockInterceptHistory = structuredClone(D.interceptHistory);
 const mockInterceptPending = structuredClone(D.interceptPending);
 const mockInterceptDetails = structuredClone(D.interceptDetails);
@@ -519,6 +523,10 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   if (severity) list = list.filter((finding) => finding.severity === severity);
   if (status) list = list.filter((finding) => finding.status === status);
   if (vulnclass) list = list.filter((finding) => finding.vulnclass === vulnclass);
+  const proof = q.get("proof");
+  // The demo data carries no claims: every finding reads as asserted.
+  if (proof)
+    list = list.filter((finding) => ((finding as { proof_state?: string }).proof_state ?? "asserted") === proof);
   if (taskID === "__unassigned__") list = list.filter((finding) => !finding.task_id);
   else if (taskID) list = list.filter((finding) => finding.task_id === taskID);
   const fromTs = q.get("from") ? Date.parse(q.get("from") as string) : Number.NaN;
@@ -1759,6 +1767,26 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   }
 
   // ── coverage / coverage graph / asset links (task scope) ──
+  if (seg[0] === "tasks" && seg[2] === "proof-options" && seg.length === 3) {
+    const current = mockTaskProofOptions.get(seg[1]) ?? {
+      mode: "annotate" as const,
+      replay_delete: false,
+      require_oob: false,
+    };
+    if (m === "PUT") {
+      if (b.mode !== undefined && b.mode !== "annotate" && b.mode !== "enforce") {
+        throw new Error("mode must be annotate or enforce");
+      }
+      const next = {
+        mode: (b.mode as "annotate" | "enforce" | undefined) ?? current.mode,
+        replay_delete: typeof b.replay_delete === "boolean" ? b.replay_delete : current.replay_delete,
+        require_oob: typeof b.require_oob === "boolean" ? b.require_oob : current.require_oob,
+      };
+      mockTaskProofOptions.set(seg[1], next);
+      return { ...next, global_mode: D.settings.finding_proof_mode };
+    }
+    return { ...current, global_mode: D.settings.finding_proof_mode };
+  }
   if (seg[0] === "tasks" && seg[2] === "coverage" && seg.length === 3) return D.coverage;
   if (seg[0] === "tasks" && seg[2] === "coverage-graph") return D.coverageGraph;
   if (seg[0] === "tasks" && seg[2] === "asset-refs") return D.assetRefsFor(Number(q.get("asset_id") ?? 0));
@@ -2282,6 +2310,20 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
           conversation_id: item.conversation_id,
           status: item.status,
         })),
+    };
+  }
+  if (seg[0] === "exploration" && seg[1] === "findings" && seg[3] === "proof" && m === "GET") {
+    // The demo data carries no claims: every finding reads as asserted.
+    return {
+      mode: "annotate",
+      state: "asserted",
+      level: 0,
+      reason: "",
+      claim: null,
+      claims_used: 0,
+      claims_max: 3,
+      running: false,
+      verifications: [],
     };
   }
   if (seg[0] === "exploration" && seg[1] === "findings" && seg[3] === "retests") {

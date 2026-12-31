@@ -209,6 +209,9 @@ type TaskCreateOptions struct {
 	Remark string
 	// InterceptRules are the task-level asset intercept rules, written to task_intercept_rules in the same transaction as the task on creation.
 	InterceptRules []TaskInterceptRuleInput
+	// ProofMode is the task's proof mode (ProofModeAnnotate or ProofModeEnforce).
+	// Empty takes the global setting as it stands when the task is created.
+	ProofMode string
 }
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
@@ -306,6 +309,9 @@ RETURNING id, status, paused, created_at`, opts.Name, opts.Remark, opts.Category
 		return nil, err
 	}
 	if err := insertTaskInterceptRules(tx, t.ID, opts.InterceptRules); err != nil {
+		return nil, err
+	}
+	if err := insertTaskProofOptionsTx(tx, t.ID, opts.ProofMode); err != nil {
 		return nil, err
 	}
 	if len(opts.LLMProfileIDs) == 0 {

@@ -10,6 +10,7 @@ import { settingsMessages } from "./settings-messages";
 import { settingsRuntimeMessages } from "./settings-runtime-messages";
 import { taskMessages } from "./task-messages";
 import { termsMessages } from "./terms";
+import { trafficMessages } from "./traffic-messages";
 
 // Every product message lives here or in a module spread in below, keyed by a stable id.
 export const messages = {
@@ -25,6 +26,7 @@ export const messages = {
   ...overviewMessages,
   ...settingsMessages,
   ...settingsRuntimeMessages,
+  ...trafficMessages,
   "common.cancel": "Cancel",
   "common.retry": "Retry",
   "common.close": "Close",

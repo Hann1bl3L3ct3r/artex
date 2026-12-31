@@ -18,6 +18,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	pgdb "github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/decoy"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
@@ -345,6 +346,7 @@ const (
 	settingBraveKey            = "brave_search_api_key"
 	settingTavilyKey           = "tavily_search_api_key"
 	settingDeepSeekSearchKey   = "deepseek_search_api_key"
+	settingSearxngURL          = "searxng_url"
 	settingWebSearchProxy      = "web_search_proxy"
 	// settingGlobalProxy is the global egress proxy for all target traffic
 	// (http/https/socks5). Empty = direct. Distinct from web_search_proxy (which
@@ -374,6 +376,8 @@ const (
 	defaultWebSearchBackend = "ddgs"
 	// deepSeekWebSearchBackend calls DeepSeek's independent web-search API.
 	deepSeekWebSearchBackend = "deepseek"
+	// searxngWebSearchBackend sends searches to the operator's own SearXNG instance.
+	searxngWebSearchBackend = agent.SearxngBackend
 	// defaultWorkers is the concurrent work-agent count when the setting is unset.
 	defaultWorkers = 3
 	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
@@ -646,6 +650,14 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		pg.Close()
 		return nil, fmt.Errorf("recover finding retests: %w", err)
 	}
+	// A verification that was running when the process stopped keeps no state
+	// between requests: put it back in the queue, the server drains it once up.
+	if n, err := pg.RecoverFindingVerifications(); err != nil {
+		pg.Close()
+		return nil, fmt.Errorf("recover finding verifications: %w", err)
+	} else if n > 0 {
+		log.Printf("[verify] %d interrupted finding verification(s) queued again", n)
+	}
 	if err := pg.EnsureLLMRecordsTable(); err != nil {
 		log.Printf("[llmrec] create table: %v", err)
 	}
@@ -686,6 +698,19 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
+			// What the recorder sees in a response (the defaults of a honeypot
+			// product, a canary token, a host that serves several kinds of
+			// bait) is stored per host, for agents and the operator to read.
+			tr.SetDecoySink(func(host string, port int, exchangeID string, signals []decoy.Signal) {
+				if m.assets == nil {
+					return
+				}
+				if err := m.assets.RecordDecoySignals(pgdb.DecoyObservation{
+					Host: host, Port: port, Source: pgdb.DecoySourceTraffic, Ref: exchangeID, Signals: signals,
+				}); err != nil {
+					log.Printf("[traffic] decoy signals of %s not stored: %v", host, err)
+				}
+			})
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {
@@ -836,7 +861,7 @@ func (m *Manager) SetLLMPoolBindFallback(on bool) error {
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the
-// backend ("ddgs" | "brave-free" | "tavily"), the Brave API key, the Tavily API
+// backend ("ddgs" | "brave-free" | "tavily" | "deepseek" | "searxng"), the Brave API key, the Tavily API
 // key (each empty unless set), and the dedicated egress proxy (empty = direct).
 func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy string) {
 	m.mu.RLock()
@@ -862,11 +887,38 @@ func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
 	if on && backend == deepSeekWebSearchBackend && m.deepSeekSearchKey() == "" {
 		on = false
 	}
+	if on && backend == searxngWebSearchBackend && m.searxngURL() == "" {
+		on = false
+	}
 	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
 	if backend == deepSeekWebSearchBackend {
 		o.DeepSeekAPIKey = m.deepSeekSearchKey()
 	}
+	if backend == searxngWebSearchBackend {
+		o.SearxngURL = m.searxngURL()
+	}
 	return o
+}
+
+// searxngURL returns the saved base URL of the SearXNG instance, or "" when
+// none is saved or the saved value is not usable.
+func (m *Manager) searxngURL() string {
+	raw, _, _ := m.pg.GetSetting(settingSearxngURL)
+	base, err := agent.NormalizeSearxngURL(raw)
+	if err != nil {
+		return ""
+	}
+	return base
+}
+
+// setSearxngURL validates and saves the base URL of the SearXNG instance. An
+// empty value clears it.
+func (m *Manager) setSearxngURL(raw string) error {
+	base, err := agent.NormalizeSearxngURL(raw)
+	if err != nil {
+		return err
+	}
+	return m.pg.SetSetting(settingSearxngURL, base)
 }
 
 func (m *Manager) deepSeekSearchKey() string {
@@ -2470,6 +2522,16 @@ func (t *Task) NotifyDone(intentID int64) {
 func (t *Task) NotifyFinding(intentID int64, summary string) {
 	t.trigMu.Lock()
 	t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: "finding", IntentID: intentID, Detail: summary})
+	t.trigMu.Unlock()
+	t.Notify()
+}
+
+// NotifyProof records what was decided about the proof of finding node nodeID
+// (summary), then wakes the planner. It is used only in a task that enforces
+// proof, where the decision changes whether the finding counts.
+func (t *Task) NotifyProof(nodeID int64, summary, detail string) {
+	t.trigMu.Lock()
+	t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: "proof", NodeID: nodeID, Summary: summary, Detail: detail})
 	t.trigMu.Unlock()
 	t.Notify()
 }

@@ -1241,6 +1241,83 @@ CREATE TRIGGER trg_conversation_retest_delete BEFORE DELETE ON conversations
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS evidence_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_evidence_version BIGINT NOT NULL DEFAULT 0;
 
+-- Proof of a finding, decided in code by the verifier (package verify) and never
+-- by an agent. proof_state: asserted (no claim; every finding written before
+-- this existed) / candidate (a claim is waiting to be checked) / proven /
+-- refuted / unverifiable. proof_level: 0 asserted, 1 evidence-bound, 2 replayed,
+-- 3 out-of-band. proof_reason is the reason code of the deciding verification.
+-- It is separate from status, which is the operator's triage decision.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_state TEXT NOT NULL DEFAULT 'asserted';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_level SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS proof_reason TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_findings_proof_state ON findings(proof_state, created_at DESC);
+
+-- What an agent says can be checked: class, oracle and the oracle's inputs.
+-- A finding has at most one claim that is not superseded.
+CREATE TABLE IF NOT EXISTS finding_claims (
+    id          BIGSERIAL PRIMARY KEY,
+    finding_id  BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    class       TEXT NOT NULL DEFAULT '',
+    oracle      TEXT NOT NULL DEFAULT '',
+    spec        JSONB NOT NULL,
+    origin      TEXT NOT NULL DEFAULT 'report',
+    superseded  BOOLEAN NOT NULL DEFAULT false,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_finding_claims_history ON finding_claims(finding_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_claims_current ON finding_claims(finding_id) WHERE NOT superseded;
+
+-- One run of an oracle against a claim. A row is written as pending in the same
+-- transaction as its claim, so a crash between commit and verification leaves a
+-- job to pick up. origin: report | submit_proof | manual | schedule | retest.
+CREATE TABLE IF NOT EXISTS finding_verifications (
+    id          BIGSERIAL PRIMARY KEY,
+    finding_id  BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    claim_id    BIGINT REFERENCES finding_claims(id) ON DELETE SET NULL,
+    origin      TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','running','completed','failed')),
+    verdict     TEXT NOT NULL DEFAULT ''
+                CHECK (verdict IN ('','proven','refuted','unverifiable')),
+    level       SMALLINT NOT NULL DEFAULT 0,
+    reason      TEXT NOT NULL DEFAULT '',
+    detail      TEXT NOT NULL DEFAULT '',
+    assumptions JSONB NOT NULL DEFAULT '[]',
+    trials      JSONB NOT NULL DEFAULT '[]',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at  TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_history ON finding_verifications(finding_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_open ON finding_verifications(id) WHERE status IN ('pending','running');
+-- A retest names fresh recorded requests for the stored claim. spec is the
+-- claim as that run used it (NULL: the stored claim unchanged) and retest_id
+-- the retest it belongs to. A retest run decides the retest, never the proof
+-- state of the finding: a finding that was real stays proven after it is fixed.
+ALTER TABLE finding_verifications ADD COLUMN IF NOT EXISTS spec JSONB;
+ALTER TABLE finding_verifications ADD COLUMN IF NOT EXISTS retest_id BIGINT REFERENCES finding_retests(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_retest ON finding_verifications(retest_id, id DESC) WHERE retest_id IS NOT NULL;
+
+-- Proof policy of a task. mode: annotate (verdicts are stored and shown) or
+-- enforce (only an established finding counts towards goals, reports and
+-- notifications). The row is written with the task, from the global setting at
+-- that moment, so changing the setting never changes a task that already runs.
+-- A task without a row is annotate.
+CREATE TABLE IF NOT EXISTS task_proof_options (
+    task_id       BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    mode          TEXT NOT NULL DEFAULT 'annotate' CHECK (mode IN ('annotate','enforce')),
+    replay_delete BOOLEAN NOT NULL DEFAULT false, -- the verifier may replay a DELETE the claim declares safe
+    require_oob   BOOLEAN NOT NULL DEFAULT false, -- critical findings in callback-capable classes need level 3
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Enforce mode: agents that would have been started for this finding were not,
+-- because it was a candidate or refuted. Bit 1: those triggered by the
+-- report_finding tool call; bit 2: those triggered by a new finding. The
+-- verdict or triage decision that lets the finding through clears the mark and
+-- starts exactly those.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_held SMALLINT NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
     source_traffic_id TEXT NOT NULL,
@@ -1457,6 +1534,10 @@ CREATE TABLE IF NOT EXISTS notification_events (
 );
 CREATE INDEX IF NOT EXISTS idx_notification_events_pending
     ON notification_events(id) WHERE NOT fanned_out;
+-- Enforce mode: a new finding whose claim is still being verified is not
+-- announced yet. The event is released with the verdict, or never when the
+-- claim is refuted and nobody accepts the finding.
+ALTER TABLE notification_events ADD COLUMN IF NOT EXISTS held BOOLEAN NOT NULL DEFAULT false;
 
 -- Delivery jobs: one event × one enabled channel = one row. Fan-out happens outside the transaction, so a channel
 -- enabled later does not backfill history (consistent with agent_triggers' "a trigger enabled late does not backfill history" semantics,
@@ -1712,4 +1793,35 @@ CREATE TABLE IF NOT EXISTS mcp_audit_log (
     remote_addr TEXT NOT NULL DEFAULT '',
     duration_ms BIGINT NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Decoy detection: signals that a host is a honeypot or holds canary tokens, and the operator's verdict on it.
+-- Both are keyed by host, not by asset or task: a honeypot is one whichever task meets it, and the recording
+-- proxy sees a host before anything made it an asset. task_id has no foreign key: a signal outlives the task
+-- that raised it. One row per signal of a host; a repeat keeps the larger weight.
+CREATE TABLE IF NOT EXISTS decoy_signals (
+    id         BIGSERIAL PRIMARY KEY,
+    host       TEXT NOT NULL,
+    signal     TEXT NOT NULL,
+    family     TEXT NOT NULL,
+    product    TEXT NOT NULL DEFAULT '',
+    weight     DOUBLE PRECISION NOT NULL CHECK (weight > 0 AND weight <= 1),
+    evidence   TEXT NOT NULL DEFAULT '',
+    source     TEXT NOT NULL,
+    ref        TEXT NOT NULL DEFAULT '',
+    port       INTEGER CHECK (port BETWEEN 1 AND 65535),
+    task_id    BIGINT,
+    first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (host, signal)
+);
+CREATE INDEX IF NOT EXISTS idx_decoy_signals_task ON decoy_signals(task_id) WHERE task_id IS NOT NULL;
+
+-- The operator's decision is the only thing that takes a host out of a test. Signals are advice.
+CREATE TABLE IF NOT EXISTS decoy_verdicts (
+    host       TEXT PRIMARY KEY,
+    verdict    TEXT NOT NULL CHECK (verdict IN ('decoy','genuine')),
+    note       TEXT NOT NULL DEFAULT '',
+    decided_by TEXT NOT NULL DEFAULT '',
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

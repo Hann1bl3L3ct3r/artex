@@ -289,7 +289,9 @@ ARTEX_PG_DSN=postgres://user:pass@127.0.0.1:5432/artex_test?sslmode=disable go t
 | [`audit/artex-v0.3.32-audit.md`](audit/artex-v0.3.32-audit.md) | Full source-import security audit of upstream `v0.3.15` → `v0.3.32` |
 | [`audit/artex-v0.3.15-audit.md`](audit/artex-v0.3.15-audit.md) | Initial `v0.3.15` source audit and November 2026 implant analysis |
 | [`docs/oast.md`](docs/oast.md) | Configuring and using the opt-in HTTP OAST callback fabric |
+| [`docs/searxng.md`](docs/searxng.md) | Sending web search to your own SearXNG instance |
 | [`docs/vulnerability-traffic-evidence.md`](docs/vulnerability-traffic-evidence.md) | How recorded HTTP evidence binds to findings and exports |
+| [`docs/proof-carrying-findings.md`](docs/proof-carrying-findings.md) | How the server verifies a finding itself: claims, oracles, proof states and their limits |
 | [`HTTP_USER_AGENT.md`](HTTP_USER_AGENT.md) | Outbound HTTP User-Agent randomization and `ARTEX_HTTP_USER_AGENT` override |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release changelog |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contributor workflow, testing requirements, and gatekeeper invariants |

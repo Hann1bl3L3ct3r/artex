@@ -197,7 +197,7 @@ func feishuItemLines(it Item) string {
 		out += fmt.Sprintf("\n**Status change**: %s → %s",
 			markdownText(StatusLabel(it.FromStatus), 0), markdownText(StatusLabel(it.ToStatus), 0))
 	}
-	if it.VulnClass != "" && it.VulnClass != it.Title() {
+	if it.VulnClass != "" && it.VulnClass != it.baseTitle() {
 		out += fmt.Sprintf("\n**Type**: %s", markdownText(it.VulnClass, 0))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {

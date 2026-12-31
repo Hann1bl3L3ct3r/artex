@@ -21,6 +21,7 @@ type findingCaseFilters struct {
 	Severity   string `json:"severity"`
 	Status     string `json:"status"`
 	VulnClass  string `json:"vulnclass"`
+	Proof      string `json:"proof"`
 	TaskID     string `json:"task_id"`
 	Query      string `json:"q"`
 	From       string `json:"from"`
@@ -507,6 +508,7 @@ func (s *Server) reviewFindingCases(w http.ResponseWriter, r *http.Request) {
 				Severity:   normFilter(a.Filters.Severity),
 				Status:     normFilter(a.Filters.Status),
 				VulnClass:  normFilter(a.Filters.VulnClass),
+				Proof:      normFilter(a.Filters.Proof),
 				TaskID:     normFilter(a.Filters.TaskID),
 				Query:      a.Filters.Query,
 				From:       strings.TrimSpace(a.Filters.From),

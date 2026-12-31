@@ -113,7 +113,7 @@ func (t *ToolSet) ingestScanOutput() actool.CoreTool {
 				Notable:              parsed.notable,
 			}
 			if t.as != nil && len(parsed.assets) > 0 {
-				t.persistParsedScanAssets(parsed.assets, &sum)
+				t.persistParsedScanAssets(parsed.assets, parsed.format, rawPath, &sum)
 			}
 			return jsonResult(sum)
 		})
@@ -168,7 +168,7 @@ func readCappedFile(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func (t *ToolSet) persistParsedScanAssets(items []assetInputItem, sum *scanSummary) {
+func (t *ToolSet) persistParsedScanAssets(items []assetInputItem, format, file string, sum *scanSummary) {
 	blockRules, _ := t.as.ListAssetInterceptRules()
 	var allowRules []db.AssetInterceptRule
 	if t.taskID > 0 {
@@ -234,6 +234,10 @@ func (t *ToolSet) persistParsedScanAssets(items []assetInputItem, sum *scanSumma
 			if t.ts != nil && t.ownerNode > 0 {
 				_ = t.ts.Anchor(t.ownerNode, id)
 			}
+			// A scanner that names a service as a honeypot, and an address
+			// with the port profile of a honeypot platform, are recorded for
+			// the host.
+			t.noteAssetDecoys(item, format, db.DecoySourceScan, "scan:"+filepath.Base(file))
 		}
 	}
 }
@@ -399,7 +403,8 @@ func parseNmapXML(data []byte) (*parsedScanResult, error) {
 					if len(domains) > 0 {
 						dom = domains[0]
 					}
-					res.addAsset(assetInputItem{Type: "service", Domain: dom, IP: ip, Port: p.PortID, ServiceName: svcName})
+					res.addAsset(assetInputItem{Type: "service", Domain: dom, IP: ip, Port: p.PortID, ServiceName: svcName,
+						scanProduct: strings.TrimSpace(p.Service.Product)})
 					res.addNotable("open_ports", fmt.Sprintf("%s:%d/%s (%s)", host, p.PortID, p.Protocol, svcName))
 				}
 			case "closed":

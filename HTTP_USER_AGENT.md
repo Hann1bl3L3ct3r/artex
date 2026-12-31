@@ -56,6 +56,7 @@ UA randomization does not change TLS, cookies, or other browser characteristics 
 | Channel | Result |
 |---|---|
 | SDK web search | norma's DDGS backend carries a fixed Firefox 128 browser UA without an ARTEX / norma name; it is sent only to the search service, is a compatibility policy of the dependency, was not changed, and is not controlled by this environment variable. No ARTEX-specific UA was found for Brave / Tavily or DeepSeek search. |
+| SearXNG web search | The `searxng` provider is ARTEX's own client (`agent/searxng_search.go`), not the SDK's. Its one request per search goes to the operator's own instance and uses the unified policy; the engines behind the instance see the instance's requests, not ARTEX's. |
 | Browser automation / runtime_harvest.js | Uses the browser's request headers; runtime forwarding copies the captured request headers, with no hard-coded ARTEX UA. |
 | LLM requests / model list / JEV | No hard-coded ARTEX UA was found; HTTP libraries, SDKs, service protocols, and user-defined identifiers may still be present, and the target-traffic configuration is not applied to them. |
 | MCP HTTP / SSE | No ARTEX UA was found; explicit custom headers are kept. The initialization body still carries `clientInfo.name = artex`, which is the protocol's self-reported identity towards the MCP service the user configured; it is not changed here. |

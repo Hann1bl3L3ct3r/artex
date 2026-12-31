@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/waf"
 )
 
 // DTO/serialization layer: each handler emits EXACTLY the frontend's spec shapes
@@ -199,6 +200,8 @@ type TrafficExchangeDTO struct {
 	Status      int    `json:"status"`
 	ContentType string `json:"content_type"`
 	RespLen     int    `json:"resp_len"`
+	// WAF is present when a web application firewall answered the request.
+	WAF *waf.Assessment `json:"waf,omitempty"`
 }
 
 func trafficDTOs(ex []traffic.ExchangeMeta) []TrafficExchangeDTO {
@@ -213,6 +216,7 @@ func trafficDTOs(ex []traffic.ExchangeMeta) []TrafficExchangeDTO {
 			Status:      e.Status,
 			ContentType: e.ContentType,
 			RespLen:     e.RespLen,
+			WAF:         e.WAF,
 		})
 	}
 	return out
@@ -355,6 +359,13 @@ type FindingDTO struct {
 	ReportEvidenceVersion int64                      `json:"report_evidence_version"`
 	ReportStale           bool                       `json:"report_stale"`
 	TrafficBindings       []db.FindingTrafficBinding `json:"traffic_bindings,omitempty"`
+
+	// What the verifier decided about this finding: asserted (no claim),
+	// candidate (waiting), proven, refuted or unverifiable. Separate from Status,
+	// which is the operator's triage.
+	ProofState  string `json:"proof_state"`
+	ProofLevel  int    `json:"proof_level"`
+	ProofReason string `json:"proof_reason,omitempty"`
 
 	ID                   string `json:"id"`
 	FindingID            string `json:"finding_id,omitempty"` // standalone findings-table id — the handle for status updates
@@ -499,6 +510,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		FindingID:    i64s(f.ID),
 		TrafficCount: f.TrafficCount, EvidenceVersion: f.EvidenceVersion, ReportEvidenceVersion: f.ReportEvidenceVersion,
 		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: f.TrafficBindings,
+		ProofState: f.ProofState, ProofLevel: f.ProofLevel, ProofReason: f.ProofReason,
 		VulnClass:            f.VulnClass,
 		Name:                 f.Name,
 		Severity:             f.Severity,

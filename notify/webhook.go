@@ -56,7 +56,8 @@ const webhookDefaultTemplate = `{
       "severity": {{json $it.Severity}},
       "summary": {{json $it.Summary}},
       "assets": {{json $it.Assets}},
-      "detail_url": {{json $it.DetailURL}}
+      "detail_url": {{json $it.DetailURL}},
+      "proof_state": {{json $it.ProofState}}
     }
 {{- end}}
   ]
@@ -87,6 +88,10 @@ type webhookItem struct {
 	// StatusLabel is a readable description of the status change, such as
 	// "Pending → Fixed"; it is empty when this is not a status change.
 	StatusLabel string
+	// ProofState is the verifier's decision for a finding of a task that
+	// enforces proof ("proven", "unverifiable", "asserted", ...); empty when
+	// the task does not gate on proof.
+	ProofState string
 }
 
 func (webhookChannel) Validate(cfg map[string]any) error {
@@ -233,6 +238,7 @@ func newWebhookTemplateData(m Message) webhookTemplateData {
 			DetailURL:     it.DetailURL,
 			FromStatus:    it.FromStatus,
 			ToStatus:      it.ToStatus,
+			ProofState:    it.ProofState,
 		}
 		if it.IsStatusChange() {
 			wi.StatusLabel = StatusLabel(it.FromStatus) + " → " + StatusLabel(it.ToStatus)

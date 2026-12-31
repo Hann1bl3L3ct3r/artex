@@ -21,6 +21,12 @@ export const settingsMessages = {
   "settings.opsecDisabled": "OPSEC guidelines disabled",
   "settings.category.system": "System and account",
   "settings.category.systemHint": "Version, sign-in and basic settings",
+  "llm.local.title": "Local runtime",
+  "llm.local.hint":
+    "Model servers on this machine. Choosing one fills in the address; a model that runs here keeps the task's data here.",
+  "llm.local.detected": "Answering now, {{n}} models listed",
+  "llm.local.notDetected": "Not answering at {{url}}",
+  "llm.local.custom": "Any other OpenAI-compatible server works too: fill in the address below.",
   "settings.category.traffic": "Traffic and security",
   "settings.category.trafficHint": "Traffic, proxies, screenshots and OPSEC",
   "settings.category.agent": "Agent behavior",
@@ -29,6 +35,10 @@ export const settingsMessages = {
   "settings.category.networkHint": "Search, scripts and concurrency",
   "settings.category.chat": "Chat and interface",
   "settings.category.chatHint": "Input and interaction preferences",
+  "settings.findingProofEnabled": "Finding verification enabled",
+  "settings.findingProofDisabled": "Finding verification disabled",
+  "settings.findingProofEnforceEnabled": "New tasks enforce proof",
+  "settings.findingProofEnforceDisabled": "New tasks show the verdict without enforcing it",
   "settings.trafficBindingEnabled": "Automatic traffic binding enabled",
   "settings.trafficBindingDisabled": "Automatic traffic binding disabled",
   "settings.noaEnabled": "noa context compaction enabled; applies to runs started afterward",
@@ -37,6 +47,7 @@ export const settingsMessages = {
   "settings.braveKeySaved": "Brave API key saved",
   "settings.tavilyKeySaved": "Tavily API key saved",
   "settings.deepSeekKeySaved": "DeepSeek Search API key saved",
+  "settings.searxngUrlSaved": "SearXNG URL saved",
   "settings.searchProxySaved": "Outbound proxy saved",
   "settings.searchProxyCleared": "Outbound proxy cleared; using a direct connection",
   "settings.poolOverridesProxy":
@@ -120,6 +131,19 @@ export const settingsMessages = {
   "settings.trafficBindingCost": "Reviewing packets and making extra tool calls uses additional tokens.",
   "settings.trafficBindingDetails":
     "Reports can still be submitted for TCP, uncaptured requests or unmatched traffic. This setting does not affect traffic capture, manual binding or viewing saved evidence. It applies on the next Agent turn; disabling it immediately rejects new automatic bindings.",
+  "settings.findingProof": "Finding verification",
+  "settings.findingProofHelp":
+    "Enabled by default. When an Agent reports a finding with a claim, the server replays the recorded request with values of its own and marks the finding proven, refuted or unverifiable. ",
+  "settings.findingProofGate": "The result is shown; nothing is hidden or blocked by it.",
+  "settings.findingProofDetails":
+    "Replays stay inside the task's scope rules, leave at two requests a second per task, and go through the capture proxy when capture is on. A request other than GET, HEAD or OPTIONS is replayed only when the Agent declared it safe to repeat; DELETE never is. Applies to new Agent runs; once disabled, claims from running Agents are ignored.",
+  "settings.findingProofOn": "Enabled · Claims are verified and the verdict is shown",
+  "settings.findingProofOff": "Disabled · Findings are stored as reported",
+  "settings.findingProofEnforce": "Enforce proof in new tasks",
+  "settings.findingProofEnforceHelp":
+    "A task created while this is on counts a finding only once the server reproduced it or you confirmed it: an unproven finding closes no goal, its report waits, and a refuted one is not announced. Tasks that already exist keep their own setting, which you can change on the task's overview.",
+  "settings.findingProofEnforceOn": "On · New tasks gate goals, reports and notifications on the verdict",
+  "settings.findingProofEnforceOff": "Off · New tasks show the verdict and gate nothing",
   "settings.bindingOn": "Enabled · Uses additional tokens",
   "settings.bindingOff": "Disabled · Manual binding remains available",
   "settings.browserSecurity": "Browser and report security",
@@ -268,6 +292,15 @@ export const settingsMessages = {
     "Use the separate DeepSeek Search / Fetch API for search and page extraction. The current Agent’s model generates queries and organizes results.",
   "settings.deepSeekNetworkHelp":
     "ARTEX sends requests to DeepSeek from the server, using the separate outbound proxy above if configured. API keys are stored on the server and never shown.",
+  "settings.searxngOption": "SearXNG (self-hosted, no key)",
+  "settings.searxngUrl": "SearXNG URL",
+  "settings.searxngUrlPlaceholder": "http://127.0.0.1:8888",
+  "settings.searxngMissingUrl":
+    "SearXNG is selected but no URL is saved. The search tool stays disabled until a URL is saved.",
+  "settings.searxngHelp":
+    "The base URL of a SearXNG instance you run. The instance must allow the JSON output format: add json to search.formats in its settings.yml. Agents keep the same web_search tool; only where the search goes changes.",
+  "settings.searxngNetworkHelp":
+    "ARTEX calls the instance directly from the server and does not use the outbound proxy above. The address must be reachable from where ARTEX runs: inside Docker, 127.0.0.1 is the ARTEX container itself. The instance then queries the search engines from its own network.",
   "settings.keyConfiguredPlaceholder": "Configured (leave blank to keep)",
   "settings.keyConfigured": "API key configured",
   "settings.configured": "Configured",
@@ -284,7 +317,8 @@ export const settingsMessages = {
   "settings.proxyPlaceholder": "http://host:port or socks5://host:port (blank = direct)",
   "settings.searchProxyHelp":
     "A separate outbound proxy for search endpoints (VPN/SOCKS, etc.), independent of the MITM capture proxy. Use it when search services are otherwise unreachable.",
-  "settings.searchTestHelp": "Search for “test” with the current provider, proxy and key to verify the configuration.",
+  "settings.searchTestHelp":
+    "Search for “test” with the current provider, proxy, key or SearXNG URL to verify the configuration.",
   "settings.testSearch": "Test search",
   "settings.python": "Custom scripts · Python interpreter",
   "settings.custom": "Custom ",
@@ -471,6 +505,8 @@ export const settingsMessages = {
     "). If you run the artex binary directly, it will not restart automatically after exiting.",
   "settings.keywords.trafficCapture": "traffic capture recording proxy HTTP",
   "settings.keywords.trafficBinding": "Agent automatic traffic binding packets report evidence",
+  "settings.keywords.findingProof":
+    "finding verification proof claim oracle replay verifier proven refuted enforce gate",
   "settings.keywords.browserSecurity": "screenshots browser report timestamp OPSEC headers proxy TLS traffic",
   "settings.keywords.globalProxy":
     "global proxy outbound IP egress SOCKS5 HTTP HTTPS pool rotation health check reconnection",
@@ -478,7 +514,7 @@ export const settingsMessages = {
   "settings.keywords.noa": "experimental noa compaction context compression",
   "settings.keywords.autoTitles": "automatic titles task names conversations chat",
   "settings.keywords.intelligence": "task intelligence credentials leads sensitive data",
-  "settings.keywords.webSearch": "web search Brave Tavily DuckDuckGo DeepSeek web_search",
+  "settings.keywords.webSearch": "web search Brave Tavily DuckDuckGo DeepSeek SearXNG searx self-hosted web_search",
   "settings.keywords.python": "Python interpreter custom scripts script",
   "settings.keywords.workers": "Worker concurrency model pools parallel",
   "settings.keywords.chatSend": "chat input send shortcut keyboard Enter Shift Ctrl",
@@ -494,7 +530,7 @@ export const settingsMessages = {
   "settings.webSearchOverview":
     "This is the master switch and provider configuration for web search. Once enabled, you can turn on web_search in each Agent’s settings. It returns titles, links and summaries; WebFetch retrieves page content. Web search is independent of traffic capture and does not use the capture proxy.",
   "settings.searchProviderHelp":
-    "Choose DuckDuckGo (ddgs, no key required), Brave (free tier, Brave API key required), Tavily (Tavily API key required), or DeepSeek (a separate Search API key is required). When the master switch is off, web search is unavailable to all Agents.",
+    "Choose DuckDuckGo (ddgs, no key required), Brave (free tier, Brave API key required), Tavily (Tavily API key required), DeepSeek (a separate Search API key is required), or SearXNG (your own instance, no key required). When the master switch is off, web search is unavailable to all Agents.",
   "settings.updateNetworkLoadFailed": "Could not load update network settings: {{message}}",
   "settings.nonReleaseVersion": "Version {{version}} is not an official release. One-click updates are disabled.",
   "settings.progress.idle": "Preparing…",

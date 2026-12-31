@@ -15,6 +15,7 @@ import {
   Loader2Icon,
   RadioTowerIcon,
   SearchIcon,
+  ShieldIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -47,7 +48,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
 import { useStoredSortPreference } from "@/lib/sort-preference";
-import type { TrafficDetail, TrafficExchange, TrafficHost, TrafficResp } from "@/lib/types";
+import type { TrafficDetail, TrafficExchange, TrafficHost, TrafficResp, WAFAssessment } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 function fmtTime(ts: string, ui: UITranslate) {
@@ -80,6 +81,26 @@ function statusTone(status: number) {
 
 function MethodBadge({ method }: { method: string }) {
   return <Badge className="shrink-0 font-mono">{method}</Badge>;
+}
+
+// Marks an exchange that a web application firewall answered. The vendor name is data and is shown as it is.
+function FirewallBadge({ waf, ui }: { waf: WAFAssessment; ui: UITranslate }) {
+  const tooltip = ui("traffic.waf.tooltip", {
+    vendor: waf.vendor_name,
+    action: ui(`traffic.waf.${waf.interception}`),
+    percent: Math.round(waf.confidence * 100),
+  });
+  return (
+    <Badge
+      variant="outline"
+      className="max-w-36 shrink-0 gap-1 border-amber-500/50 px-1.5 text-[10px] text-amber-600 dark:text-amber-500"
+      title={tooltip}
+      aria-label={tooltip}
+    >
+      <ShieldIcon className="size-3 shrink-0" />
+      <span className="truncate">{waf.vendor_name}</span>
+    </Badge>
+  );
 }
 
 function TrafficID({ id }: { id: string }) {
@@ -821,8 +842,11 @@ export function TrafficHistory({ taskId }: { taskId?: string }) {
                       <span className="block truncate font-mono text-xs">{e.url}</span>
                     </TableCell>
                     <TableCell>
-                      <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
-                        {e.status}
+                      <span className="flex items-center gap-1.5">
+                        <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
+                          {e.status}
+                        </span>
+                        {e.waf && <FirewallBadge waf={e.waf} ui={ui} />}
                       </span>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">{e.content_type}</TableCell>
@@ -859,6 +883,7 @@ export function TrafficHistory({ taskId }: { taskId?: string }) {
                   <Badge variant="secondary" className={cn("font-mono tabular-nums", statusTone(selected.status))}>
                     {selected.status}
                   </Badge>
+                  {selected.waf && <FirewallBadge waf={selected.waf} ui={ui} />}
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{fmtTime(selected.ts, ui)}</span>
                 </div>
                 <SheetTitle className="break-all font-mono">{selected.host}</SheetTitle>
@@ -876,6 +901,25 @@ export function TrafficHistory({ taskId }: { taskId?: string }) {
                 >
                   {importing ? ui("screen.73a589a315aab8") : ui("screen.f69052b85f5594")}
                 </Button>
+                {selected.waf && (
+                  <div className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs">
+                    <p className="font-medium">
+                      {ui("traffic.waf.title")}
+                      {": "}
+                      {selected.waf.vendor_name}
+                      {" · "}
+                      {ui(`traffic.waf.${selected.waf.interception}`)}
+                      {" · "}
+                      {ui("traffic.waf.confidence", { percent: Math.round(selected.waf.confidence * 100) })}
+                    </p>
+                    <p className="mt-1 text-muted-foreground">{ui("traffic.waf.explain")}</p>
+                    <p className="mt-1 text-muted-foreground">
+                      {ui("traffic.waf.signals")}
+                      {": "}
+                      {selected.waf.signals.map((signal) => signal.evidence).join("; ")}
+                    </p>
+                  </div>
+                )}
               </SheetHeader>
               <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden p-2 sm:grid-cols-2">
                 {[

@@ -109,6 +109,11 @@ type assetInputItem struct {
 	ServiceName   string           `json:"service_name"`
 	ServiceIP     string           `json:"service_ip"` // optional enrichment IP
 
+	// scanProduct is the product a scanner named for a service (nmap's
+	// product attribute). It is set by the scan parsers only and is read for
+	// decoy signals; it is not part of the insert_assets schema.
+	scanProduct string
+
 	// ---- service (other) ----
 	Port  int    `json:"port"`
 	Proto string `json:"proto"`
@@ -390,6 +395,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				results = append(results, result{Index: i, ID: id, Type: typ})
 				t.writes.Assets++
 				t.anchorOwner(id)
+				t.noteAssetDecoys(item, "fingerprint", db.DecoySourceAgent, fmt.Sprintf("asset:%d", id))
 				if taskID > 0 {
 					var sourceNodeID *int64
 					if t.ownerNode > 0 {
@@ -739,9 +745,14 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// list_findings is kept: before reporting a finding, check this task's confirmed findings first so the same finding is not reported twice.
 		t.listFindings(),
 		t.addFinding(), t.recordFact(), t.recordIntelligence(),
+		// submit_proof: correct the claim of a finding the server refuted or could not decide, without reporting it again.
+		t.submitProof(),
 		// asset management (handlers guard nil store internally).
 		// add_company_scope is not given to workers: defining a company's asset scope is the job of the planner/main agent/Auto, a worker only carries out exploration.
 		t.insertAssets(), t.ingestScanOutput(), t.listAssets(),
+		// decoy_check: compare a banner, command output or a found credential with the defaults of
+		// honeypot products and with known canary tokens, before relying on it.
+		t.decoyCheck(),
 		// list_credentials: the operator-supplied credentials of the companies linked to the task. A worker
 		// does not get list_companies, so this is how it reads the credentials its launch overview lists.
 		t.listCredentials(),
@@ -769,8 +780,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// set_constraints: a human can add/change this task's operating constraints (allow/deny) at runtime, bounding the planner/worker exploration.
 		t.setConstraints(),
 		// asset management (handlers guard nil store internally)
-		t.insertAssets(), t.addCompanyScope(), t.listAssets(),
-		t.addFinding(), t.recordFact(), t.recordIntelligence(),
+		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.decoyCheck(),
+		t.addFinding(), t.submitProof(), t.recordFact(), t.recordIntelligence(),
 		t.addTaskScope(),
 		// list_untested_assets: look up untested assets within this task's scope on demand (type + pagination) and decide independently whether to test them.
 		t.listUntestedAssets(),

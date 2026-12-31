@@ -23,6 +23,11 @@ type Snapshot struct {
 	// Non-empty only when kind=finding_status_changed.
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`
+	// ProofState and ProofLevel are set only for a finding of a task that
+	// enforces proof: what the server's verifier had decided when the event
+	// was let out. Empty means the task does not gate on proof.
+	ProofState string `json:"proof_state,omitempty"`
+	ProofLevel int    `json:"proof_level,omitempty"`
 }
 
 // Item is one finding to be pushed, for channels to render.
@@ -41,6 +46,10 @@ type Item struct {
 	// Status-change events only; when both are non-empty it renders as "Pending → Fixed".
 	FromStatus string
 	ToStatus   string
+	// ProofState is the verifier's decision for a finding of a task that
+	// enforces proof; empty otherwise. Title carries it, so every channel
+	// shows whether the server reproduced the finding.
+	ProofState string
 }
 
 // IsStatusChange reports whether the item is a status-change event.
@@ -49,7 +58,10 @@ func (i Item) IsStatusChange() bool { return i.FromStatus != "" || i.ToStatus !=
 // Title returns the item's display title: the human-assigned name first, falling back to
 // the vulnerability class vulnclass, and a placeholder when both are empty - an empty title
 // is never emitted.
-func (i Item) Title() string {
+func (i Item) Title() string { return i.baseTitle() + i.proofSuffix() }
+
+// baseTitle is the title without the proof mark.
+func (i Item) baseTitle() string {
 	if i.Name != "" {
 		return i.Name
 	}
@@ -57,6 +69,21 @@ func (i Item) Title() string {
 		return i.VulnClass
 	}
 	return "(unnamed finding)"
+}
+
+// proofSuffix marks a finding of a proof-enforcing task as reproduced by the
+// server or not. A status change says nothing about proof and carries none.
+func (i Item) proofSuffix() string {
+	if i.IsStatusChange() {
+		return ""
+	}
+	switch i.ProofState {
+	case "":
+		return ""
+	case "proven":
+		return " (proven)"
+	}
+	return " (not verified)"
 }
 
 // Message is the full content of one channel send.

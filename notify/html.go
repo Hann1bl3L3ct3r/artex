@@ -107,7 +107,7 @@ func htmlItem(it Item, full bool) string {
 		fmt.Fprintf(&b, `<div><b>Status change</b>: %s → %s</div>`,
 			htmlEscape(StatusLabel(it.FromStatus)), htmlEscape(StatusLabel(it.ToStatus)))
 	}
-	if it.VulnClass != "" && it.VulnClass != it.Title() {
+	if it.VulnClass != "" && it.VulnClass != it.baseTitle() {
 		fmt.Fprintf(&b, `<div><b>Type</b>: %s</div>`, htmlEscape(it.VulnClass))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {

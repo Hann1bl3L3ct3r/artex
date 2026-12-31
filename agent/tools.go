@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/verify"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -361,6 +362,10 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	return t.graphOverviewDataWithOptions(true)
 }
 
+// domainGapsNote travels with domain_gaps in graph_overview, so the figure is
+// never read without what it does and does not say.
+const domainGapsNote = "domain_gaps lists, per asset, the problem domains (authentication, access control, injection, XSS, SSRF, files, business logic, exposure, network services) for which this task has no fact or finding on that asset. missing means nobody wrote a result down, positive or negative; it does not mean the asset is vulnerable. recorded means the domain was mentioned, not that it was tested to exhaustion. proven means the server reproduced a finding of that domain there. Use it to choose goals: a missing domain on an important asset is worth more than further work in a domain that already has records. When a domain was tested and nothing was found, record that as a fact anchored to the asset and name the domain in it, so the gap closes and nobody repeats the work. Only the assets with the widest gaps are listed; assets_with_gaps is the full count."
+
 func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]any {
 	out := map[string]any{}
 	// goals summary folded in so the planner needn't call list_goals each round.
@@ -459,6 +464,39 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 	// so the planner sees the most recently confirmed findings at a glance when judging goals each round; use list_findings for the full/older set.
 	// Each entry keeps only {id, summary, from_intent?}: from_intent is the intent that produced this finding.
 	// evidence/assets/vulnclass/severity/state etc. are still available via list_findings / node_detail(id).
+	// findings_proof: how many findings the server reproduced itself and how many
+	// rest on the reporter's word. Nothing is gated on it; it tells the planner
+	// which findings still lack proof.
+	proofOn := findingProofEnabled() && t.ts.PopulateFindingTrafficIDs(vulnNodes) == nil
+	if proofOn {
+		byState := map[string]int{}
+		for _, n := range vulnNodes {
+			if n.ProofState != "" {
+				byState[n.ProofState]++
+			}
+		}
+		if len(byState) > 0 {
+			out["findings_proof"] = byState
+		}
+	}
+	// In a task that enforces proof a finding counts only once the server
+	// reproduced it or the operator accepted it. The goal judgement reads
+	// findings_total, so that number is the findings that stand.
+	var policy db.TaskProofOptions
+	if proofOn {
+		policy = t.proofPolicy()
+	}
+	if policy.Enforce() {
+		counted := 0
+		for _, n := range vulnNodes {
+			if findingCounts(policy, n) {
+				counted++
+			}
+		}
+		out["findings_total"] = counted
+		out["findings_not_counted"] = len(vulnNodes) - counted
+		out["proof_policy"] = proofPolicyNote
+	}
 	const findingListCap = 10
 	findingList := make([]map[string]any, 0, findingListCap)
 	for _, n := range vulnNodes {
@@ -468,6 +506,12 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 		var fp map[string]any
 		_ = json.Unmarshal(n.Payload, &fp)
 		m := map[string]any{"id": n.ID, "summary": fp["summary"]}
+		if proofOn && n.ProofState != "" {
+			m["proof"] = n.ProofState
+		}
+		if policy.Enforce() {
+			m["counts"] = findingCounts(policy, n)
+		}
 		if from := factFrom[n.ID]; from > 0 {
 			m["from_intent"] = from // which intent produced this finding
 		}
@@ -565,6 +609,25 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 						m["pct"] = cov.Pct
 					}
 				}
+				// domain_gaps: asset coverage counts an asset as tested once any
+				// fact is anchored to it. This says which kinds of problem have a
+				// record on it and which have none. A failed query is reported,
+				// not passed off as "no gaps".
+				if domains, err := t.as.TaskDomainCoverage(t.taskID); err != nil {
+					m["domain_gaps_error"] = err.Error()
+				} else if domains.AssetsWithGaps > 0 {
+					m["domain_gaps"] = domains
+					m["domain_gaps_note"] = domainGapsNote
+				}
+			}
+			// decoys: hosts that show signs of being a honeypot or of holding
+			// canary tokens. Advice for planning, never a reason to stop.
+			if decoys, total, err := t.decoyOverview(); err != nil {
+				out["decoys_error"] = err.Error()
+			} else if total > 0 {
+				out["decoys"] = decoys
+				out["decoys_total"] = total
+				out["decoys_note"] = decoysNote
 			}
 			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err == nil {
 				// Give only the host total and no longer flatten the host list into graph_overview (in a large-scope task that is a lot of
@@ -939,11 +1002,23 @@ func (t *ToolSet) listFindings() actool.CoreTool {
 			if taskID <= 0 {
 				taskID, _ = t.ts.TaskID()
 			}
+			proofOn := findingProofEnabled()
+			policy := t.proofPolicy()
 			out := make([]map[string]any, 0, len(f))
 			for _, n := range f {
 				m := compactFinding(n)
 				if n.FindingID > 0 {
 					m["finding_id"], m["finding_node_id"], m["traffic_count"] = n.FindingID, n.ID, n.TrafficCount
+				}
+				if proofOn && n.ProofState != "" {
+					m["proof_state"] = n.ProofState
+					if n.ProofReason != "" {
+						m["proof_reason"] = n.ProofReason
+					}
+				}
+				if policy.Enforce() {
+					// Only a finding that counts can prove a goal in this task.
+					m["counts"] = findingCounts(policy, n)
 				}
 				if n.Inherited {
 					m["task_id"] = n.SourceTaskID
@@ -1226,6 +1301,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact/finding node of this task or a directly linked task"), nil
 			}
+			if policy := t.proofPolicy(); policy.Enforce() {
+				if refusal := t.goalEvidenceRefusal(policy, goalNode, evidenceNode); refusal != "" {
+					return actool.Errorf(refusal), nil
+				}
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// Every time a goal is marked met, check whether ALL of this task's goals are now met; if so, automatically judge
@@ -1254,6 +1334,12 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
+			if t.proofPolicy().Enforce() {
+				// The shortcut would close goals that ask for a finding without one that stands.
+				if open := t.openFindingGoals(); len(open) > 0 {
+					return actool.Errorf("goal_met is not available while a goal that asks for a finding is open (" + strings.Join(open, ", ") + "): this task enforces proof, so close each of them with prove_goal and a finding that counts"), nil
+				}
+			}
 			t.GoalMet = true
 			t.Reason = a.Reason
 			return actool.Text("acknowledged: goal marked met"), nil
@@ -1271,6 +1357,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		"evidence_hint_id": idp("Optional: ID of the hint node in this task that corresponds to this finding; its structured traffic_refs are carried over automatically; it must not reference an inherited hint or another finding's hint"),
 		"traffic_refs": map[string]any{"type": "array", "description": "Optional; for HTTP/HTTPS findings first search and verify one by one that the requests/responses really support the finding's conclusion, then fill in the real IDs in reproduction order. For non-HTTP findings such as TCP, or when nothing was captured or no exact record can be found, omit it or pass [] - this does not block reporting; explain the reason in evidence and provide other verifiable evidence. Do not guess IDs, infer an association from domain/time, or repeat a probe merely to capture a missing request. Roles: baseline = normal control / proof = proof of the vulnerability / verification = additional verification / supporting = supporting evidence.",
 			"items": obj(map[string]any{"traffic_id": str("Real traffic ID returned by traffic_search"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("How this traffic supports the finding's conclusion")}, "traffic_id")},
+		// Optional: without it the finding is stored as asserted. findingProofTools
+		// removes the property when verification is turned off.
+		"claim": verify.Schema(),
 	}, "vulnclass", "severity", "summary"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			VulnClass, Name, Severity, Summary, Evidence string
@@ -1279,6 +1368,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
 			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
+			Claim                                        json.RawMessage   `json:"claim"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
 			return actool.Errorf(err.Error()), nil
@@ -1327,6 +1417,17 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				}
 			}
 		}
+		// A claim is stored in the same transaction as the finding, together with
+		// the job that will decide it. With verification off the argument is
+		// ignored, like the traffic arguments above: a stray field must not cost a
+		// confirmed finding.
+		proofOn := findingProofEnabled()
+		var policy db.TaskProofOptions
+		if proofOn {
+			input.Claim = findingClaimInput(a.Claim, db.ProofOriginReport)
+			policy = t.proofPolicy()
+			input.ProofEnforced = policy.Enforce()
+		}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)
@@ -1338,12 +1439,30 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
 		}
+		// Verify before the report agent is woken: a proven run binds its own
+		// exchanges as evidence, and the reporter should start from that version.
+		var proof *ProofOutcome
+		if proofOn {
+			outcome := ProofOutcome{State: db.ProofAsserted}
+			if recorded.VerificationID > 0 {
+				outcome = FindingProof.Verify(ctx, recorded.VerificationID)
+			} else if policy.Enforce() {
+				no := false
+				outcome.Counts = &no
+			}
+			outcome.Next = proofNext(outcome)
+			proof = &outcome
+		}
 		if t.notifyFinding != nil {
 			iid := input.IntentID
 			if iid <= 0 {
 				iid = t.ownerNode
 			}
-			t.notifyFinding(iid, a.Summary)
+			summary := a.Summary
+			if proof != nil {
+				summary += proofTriggerNote(*proof)
+			}
+			t.notifyFinding(iid, summary)
 		} else if t.notify != nil {
 			t.notify()
 		}
@@ -1355,9 +1474,10 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		}
 		result := struct {
 			*db.RecordedFinding
-			EvidenceStatus string `json:"evidence_status"`
-			EvidenceNote   string `json:"evidence_note,omitempty"`
-		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
+			EvidenceStatus string        `json:"evidence_status"`
+			EvidenceNote   string        `json:"evidence_note,omitempty"`
+			Proof          *ProofOutcome `json:"proof,omitempty"`
+		}{RecordedFinding: recorded, EvidenceStatus: "bound", Proof: proof}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
 			result.EvidenceNote = "Finding saved with no traffic bound. For TCP / no-capture cases just continue as normal; if you already have verified HTTP traffic, bind it afterwards with bind_finding_traffic (if available) or on the finding page, then complete the evidence handover. Do not create the finding again."
@@ -2127,7 +2247,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),
 		t.killWorkTool(), t.steerWorkTool(),
 		// report_finding: if the planner itself has confirmed a vulnerability while assessing the situation, it can record it directly (same tool as the worker).
-		t.addFinding(),
+		t.addFinding(), t.submitProof(),
 		// list_companies: view the company list + scope + asset count (to get a company_id / understand ownership scope).
 		t.listCompanies(),
 		// list_assets: search the whole asset store by DSL when planning (complements the "untested within scope" view of list_untested_assets

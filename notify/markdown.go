@@ -201,7 +201,7 @@ func writeItem(b *strings.Builder, it Item, prefix string, single bool) {
 		fmt.Fprintf(b, "**Status change**: %s → %s\n",
 			markdownText(StatusLabel(it.FromStatus), 0), markdownText(StatusLabel(it.ToStatus), 0))
 	}
-	if it.VulnClass != "" && it.VulnClass != it.Title() {
+	if it.VulnClass != "" && it.VulnClass != it.baseTitle() {
 		fmt.Fprintf(b, "**Type**: %s\n", markdownText(it.VulnClass, 0))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {

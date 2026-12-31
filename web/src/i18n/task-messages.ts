@@ -1,4 +1,20 @@
 export const taskMessages = {
+  "taskProof.title": "Proof policy",
+  "taskProof.description":
+    "How this task treats the server's verdict on a finding. Changes apply to the running task at once.",
+  "taskProof.globalOff": "Finding verification is turned off in Settings, so nothing below takes effect.",
+  "taskProof.enforce": "Enforce proof",
+  "taskProof.enforceHelp":
+    "A finding counts only once the server reproduced it or you set its status to Confirmed. Until then it closes no goal, its report is not written, and a refuted finding is not announced.",
+  "taskProof.requireOob": "Out-of-band proof for critical findings",
+  "taskProof.requireOobHelp":
+    "A critical finding in a class that can call back (command, code, template and SQL injection, SSRF, XXE) counts only with a callback the listener received. Takes effect while proof is enforced.",
+  "taskProof.replayDelete": "Let the verifier replay DELETE",
+  "taskProof.replayDeleteHelp":
+    "Off, a DELETE request is never sent again. On, the verifier may replay a DELETE whose claim declares it safe to repeat. The object it names is deleted on the target each time.",
+  "taskProof.saved": "Proof policy updated",
+  "taskProof.saveFailed": "Could not update the proof policy: {{message}}",
+  "taskProof.loadFailed": "Could not load the proof policy: {{message}}",
   "taskWorkers.edit": "Adjust Worker concurrency",
   "taskWorkers.label": "Worker count (0–50)",
   "taskWorkers.counts": "Workers actual / target: {{actual}} / {{target}}",
@@ -636,4 +652,36 @@ export const taskMessages = {
   "taskUI.phase.delete_metadata": "Deleting archive metadata",
   "taskUI.phase.ready": "Ready to restore",
   "taskUI.phase.failed": "Failed",
+  "coverage.domains.title": "Problem domains",
+  "coverage.domains.hint":
+    "For each kind of problem: on how many assets is there a fact or finding about it. A planning reference, not a test result.",
+  "coverage.domains.tooltip":
+    "{{recorded}} of {{total}} assets have a record of this; {{proven}} have a finding the server proved",
+  "coverage.domains.proven": "{{n}} proven",
+  "coverage.domains.noRecord": "no record of",
+  "coverage.domains.more": "Showing the {{shown}} assets with the widest gaps, of {{total}} with a gap.",
+  "decoys.title": "Possible decoys",
+  "decoys.subtitle": "honeypots and canary tokens",
+  "decoys.description":
+    "Hosts of this task that show signs of deception. These are signals, not proof: a badly kept real server can look like this, and a target can imitate a honeypot to be left alone. Nothing is stopped because of them. Agents are told to treat results from such a host with care; they leave a host alone only after you confirm it as a decoy.",
+  "decoys.loadFailed": "Could not load the decoy signals: {{message}}",
+  "decoys.level.high": "likely decoy",
+  "decoys.level.medium": "possible decoy",
+  "decoys.level.low": "weak signs",
+  "decoys.canary": "canary token",
+  "decoys.verdict.decoy": "confirmed decoy",
+  "decoys.verdict.genuine": "cleared as genuine",
+  "decoys.score": "score {{score}}",
+  "decoys.source.traffic": "recorded traffic",
+  "decoys.source.scan": "scanner output",
+  "decoys.source.verifier": "finding verifier",
+  "decoys.source.agent": "agent check",
+  "decoys.signalFrom": "from {{source}}",
+  "decoys.confirm": "Confirm decoy",
+  "decoys.confirmHint": "Agents are told to leave this host alone and findings on it should be read as a decoy's",
+  "decoys.clear": "Host is genuine",
+  "decoys.clearHint": "The signals are kept and no longer shown to agents",
+  "decoys.withdraw": "Withdraw decision",
+  "decoys.saved": "Decision saved for {{host}}",
+  "decoys.saveFailed": "Could not save the decision: {{message}}",
 } as const;

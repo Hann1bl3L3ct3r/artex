@@ -193,6 +193,11 @@ VALUES(?,?,?,?,?,?,?)`, item.ID, item.ReqHead, item.ReqBody, nullIfEmpty(item.Re
 			item.RespHead, item.RespBody, nullIfEmpty(item.RespBlob)); err != nil {
 			return imported, err
 		}
+		// Classified again from what the archive holds, so an archive made
+		// before the classifier existed is labelled too.
+		if err := saveAssessment(tx, item.ID, assessStored(item.Status, item.RespHead, item.RespBody)); err != nil {
+			return imported, err
+		}
 		for _, hash := range []string{item.ReqBlob, item.RespBlob} {
 			if hash != "" {
 				if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, hash, item.ID); err != nil {

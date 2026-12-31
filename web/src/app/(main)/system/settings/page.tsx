@@ -11,6 +11,7 @@ import {
   SearchIcon,
   SettingsIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -51,6 +52,8 @@ export default function SystemSettingsPage() {
   const [settingQuery, setSettingQuery] = React.useState("");
   const [activeCategory, setActiveCategory] = React.useState("system");
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(true);
+  const [findingProof, setFindingProof] = React.useState(true);
+  const [findingProofEnforce, setFindingProofEnforce] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
   const [braveKeySet, setBraveKeySet] = React.useState(false);
@@ -60,6 +63,9 @@ export default function SystemSettingsPage() {
   const [deepSeekKeySet, setDeepSeekKeySet] = React.useState(false);
   const [deepSeekKeyInput, setDeepSeekKeyInput] = React.useState("");
   const [savingDeepSeekKey, setSavingDeepSeekKey] = React.useState(false);
+  const [searxngUrlSaved, setSearxngUrlSaved] = React.useState("");
+  const [searxngUrlInput, setSearxngUrlInput] = React.useState("");
+  const [savingSearxngUrl, setSavingSearxngUrl] = React.useState(false);
   const [savingTavilyKey, setSavingTavilyKey] = React.useState(false);
   const [proxyInput, setProxyInput] = React.useState("");
   const [savingProxy, setSavingProxy] = React.useState(false);
@@ -133,11 +139,15 @@ export default function SystemSettingsPage() {
     setBrowserScreenshotTimestamp(s.browser_screenshot_timestamp_enabled !== false);
     setOpsecEnabled(!!s.opsec_enabled);
     setAgentTrafficBinding(s.agent_traffic_binding !== false);
+    setFindingProof(s.finding_proof_mode !== "off");
+    setFindingProofEnforce(s.finding_proof_mode === "enforce");
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
     setBraveKeySet(!!s.brave_key_set);
     setTavilyKeySet(!!s.tavily_key_set);
     setDeepSeekKeySet(!!s.deepseek_search_key_set);
+    setSearxngUrlSaved(s.searxng_url ?? "");
+    setSearxngUrlInput(s.searxng_url ?? "");
     setProxyInput(s.web_search_proxy ?? "");
     const savedProxy = s.global_proxy ?? "";
     setGlobalProxyInput(savedProxy);
@@ -380,6 +390,38 @@ export default function SystemSettingsPage() {
       .finally(() => setSaving(false));
   };
 
+  const toggleFindingProof = (v: boolean) => {
+    setFindingProof(v);
+    setSaving(true);
+    api
+      .setSettings({ finding_proof_mode: v ? "annotate" : "off" })
+      .then((s) => {
+        apply(s);
+        toast.success(v ? t("settings.findingProofEnabled") : t("settings.findingProofDisabled"));
+      })
+      .catch((e) => {
+        setFindingProof(!v);
+        toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const toggleFindingProofEnforce = (v: boolean) => {
+    setFindingProofEnforce(v);
+    setSaving(true);
+    api
+      .setSettings({ finding_proof_mode: v ? "enforce" : "annotate" })
+      .then((s) => {
+        apply(s);
+        toast.success(v ? t("settings.findingProofEnforceEnabled") : t("settings.findingProofEnforceDisabled"));
+      })
+      .catch((e) => {
+        setFindingProofEnforce(!v);
+        toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
+      })
+      .finally(() => setSaving(false));
+  };
+
   const toggleInjectWorker = (v: boolean) => {
     setInjectWorker(v); // optimistic
     api
@@ -472,6 +514,18 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => toast.error(t("settings.saveFailed", { message: localizedError(e, t) })))
       .finally(() => setSavingDeepSeekKey(false));
+  };
+
+  const saveSearxngUrl = () => {
+    setSavingSearxngUrl(true);
+    api
+      .setSettings({ searxng_url: searxngUrlInput.trim() })
+      .then((s) => {
+        apply(s);
+        toast.success(t("settings.searxngUrlSaved"));
+      })
+      .catch((e) => toast.error(t("settings.saveFailedPrefix") + localizedError(e, t)))
+      .finally(() => setSavingSearxngUrl(false));
   };
 
   const saveProxy = () => {
@@ -667,6 +721,7 @@ export default function SystemSettingsPage() {
         brave_search_api_key: braveKeyInput,
         tavily_search_api_key: tavilyKeyInput,
         deepseek_search_api_key: deepSeekKeyInput,
+        searxng_url: searxngUrlInput.trim(),
       })
       .then((r) => {
         if (r.ok) toast.success(t("settings.searchTestSucceeded", { backend: r.backend, count: r.count }));
@@ -831,6 +886,55 @@ export default function SystemSettingsPage() {
                   checked={agentTrafficBinding}
                   disabled={!loaded || saving}
                   onCheckedChange={toggleAgentTrafficBinding}
+                />
+              </CardContent>
+            </Card>
+
+            <Card
+              className={`${isSettingVisible("traffic", "settings.keywords.findingProof") ? "" : "hidden"} mb-4 break-inside-avoid md:mb-6`}
+            >
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ShieldCheckIcon className="size-4" />
+                  {t("settings.findingProof")}
+                </CardTitle>
+                <CardDescription id="finding-proof-description">
+                  {t("settings.findingProofHelp")}
+                  <b>{t("settings.findingProofGate")}</b>
+                  <br />
+                  {t("settings.findingProofDetails")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex items-center justify-between gap-4">
+                <Label htmlFor="finding-proof" className="text-sm font-normal text-muted-foreground">
+                  {findingProof ? t("settings.findingProofOn") : t("settings.findingProofOff")}
+                </Label>
+                <Switch
+                  id="finding-proof"
+                  aria-describedby="finding-proof-description"
+                  checked={findingProof}
+                  disabled={!loaded || saving}
+                  onCheckedChange={toggleFindingProof}
+                />
+              </CardContent>
+              <CardContent className="flex items-start justify-between gap-4 border-t pt-4">
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="finding-proof-enforce" className="text-sm">
+                    {t("settings.findingProofEnforce")}
+                  </Label>
+                  <p id="finding-proof-enforce-description" className="text-muted-foreground text-sm">
+                    {t("settings.findingProofEnforceHelp")}
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    {findingProofEnforce ? t("settings.findingProofEnforceOn") : t("settings.findingProofEnforceOff")}
+                  </p>
+                </div>
+                <Switch
+                  id="finding-proof-enforce"
+                  aria-describedby="finding-proof-enforce-description"
+                  checked={findingProof && findingProofEnforce}
+                  disabled={!loaded || saving || !findingProof}
+                  onCheckedChange={toggleFindingProofEnforce}
                 />
               </CardContent>
             </Card>
@@ -1561,6 +1665,7 @@ export default function SystemSettingsPage() {
                         <SelectItem value="brave-free">{t("settings.braveOption")}</SelectItem>
                         <SelectItem value="tavily">{t("settings.tavilyOption")}</SelectItem>
                         <SelectItem value="deepseek">{t("settings.deepSeekOption")}</SelectItem>
+                        <SelectItem value="searxng">{t("settings.searxngOption")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1591,6 +1696,40 @@ export default function SystemSettingsPage() {
                       </Button>
                     </div>
                     {deepSeekKeySet && <span className="text-xs text-emerald-500">{t("settings.keyConfigured")}</span>}
+                  </div>
+                )}
+
+                {webSearch && backend === "searxng" && (
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="searxng-url" className="font-normal text-muted-foreground text-sm">
+                      {t("settings.searxngUrl")}
+                      {searxngUrlSaved !== "" && (
+                        <span className="ml-2 text-emerald-500 text-xs">{t("settings.configured")}</span>
+                      )}
+                    </Label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="searxng-url"
+                        type="url"
+                        autoComplete="off"
+                        placeholder={t("settings.searxngUrlPlaceholder")}
+                        value={searxngUrlInput}
+                        disabled={!loaded || savingSearxngUrl}
+                        onChange={(e) => setSearxngUrlInput(e.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        onClick={saveSearxngUrl}
+                        disabled={!loaded || savingSearxngUrl || searxngUrlInput.trim() === searxngUrlSaved}
+                      >
+                        {t("settings.save")}
+                      </Button>
+                    </div>
+                    {searxngUrlSaved === "" && (
+                      <p className="text-amber-500 text-xs">{t("settings.searxngMissingUrl")}</p>
+                    )}
+                    <p className="text-muted-foreground text-xs leading-relaxed">{t("settings.searxngHelp")}</p>
+                    <p className="text-muted-foreground text-xs leading-relaxed">{t("settings.searxngNetworkHelp")}</p>
                   </div>
                 )}
 

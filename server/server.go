@@ -54,6 +54,10 @@ type Server struct {
 	jwtKey    []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
 	basicAuth basicAuthGate
 
+	// proofs is the finding verifier, created on first use (see findingProofs).
+	proofOnce sync.Once
+	proofs    *findingVerifier
+
 	// mcpStoreOverride replaces the PostgreSQL-backed MCP server store in tests.
 	mcpStoreOverride mcpStore
 	// mcpCreateMu serializes MCP task creation so a token's quota check and the
@@ -274,6 +278,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireTools(m.pg, domainReg) // built-in tools table: filter by agent + override description/schema + inject defaults
 		seedPrompts(m.pg)          // seed built-in agents' default prompt bodies into agent_prompts (only when empty)
 		s.seedOrchestrationTools() // seed the P2 cross-task orchestration tools into the tools table (bindable per agent)
+		// Finding verification: give report_finding its claim parameter on databases
+		// seeded before it existed, hand the agents the verifier, and finish the
+		// jobs an earlier process left behind.
+		s.seedFindingProofTools()
+		agent.FindingProof = s.findingProofs()
+		go s.findingProofs().drain(s.ctx)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -881,8 +891,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/task-archives/restore/batch", s.restoreTaskArchivesBatch)
 	mux.HandleFunc("DELETE /api/task-archives/{id}", s.queueTaskArchiveDelete)
 	mux.HandleFunc("POST /api/task-archives/delete/batch", s.deleteTaskArchivesBatch)
+	mux.HandleFunc("GET /api/tasks/{id}/proof-options", s.getTaskProofOptions)
+	mux.HandleFunc("PUT /api/tasks/{id}/proof-options", s.putTaskProofOptions)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage", s.taskCoverage)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", s.taskCoverageGraph)
+	s.registerDecoys(mux)
 	// Asset relationships are read directly from the asset store. This action
 	// only runs the topology explanation and produces the asset/network reports.
 	mux.HandleFunc("POST /api/tasks/{id}/topology-mapping", s.taskAssetMapping)
@@ -934,6 +947,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm", s.getLLM)
 	mux.HandleFunc("POST /api/llm", s.setLLM)
 	mux.HandleFunc("POST /api/llm/test", s.testLLM)
+	mux.HandleFunc("GET /api/llm/local-runtimes", s.localRuntimes)
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
@@ -969,6 +983,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exploration/findings/stats", s.findingStats)
 	mux.HandleFunc("GET /api/exploration/findings/export", s.findingsExport)
 	s.registerFindingTraffic(mux)
+	s.registerFindingProof(mux)
 	s.registerRepeater(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}", s.getFinding)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/lineage", s.findingLineage)
@@ -1814,6 +1829,7 @@ type createTaskReq struct {
 	PlanHeartbeatSeconds int              `json:"plan_heartbeat_seconds"`      // planner heartbeat trigger interval (seconds); 0/omitted = default 600 (10min); floor = default = 600, lower values are raised to 600 automatically
 	SeedFirstIntent      *bool            `json:"seed_first_intent,omitempty"` // issue one seed intent at creation (content = description + goal) so a worker starts right away without waiting for the first planner round; omitted/null = off by default, following the standard plan-then-execute flow. Only an explicit true turns it on (for CTFs often solved by a single work item, this saves the planner round before the run starts).
 	ShareGlobalAssets    bool             `json:"share_global_assets"`
+	ProofMode            string           `json:"proof_mode,omitempty"`
 	CoverageEnabled      *bool            `json:"coverage_enabled,omitempty"` // asset-coverage feature; omitted/null = on by default (true). false = disable coverage computation/display/automatic scope accumulation + hide add_task_scope/list_untested_assets. Company links are unaffected.
 	Remark               string           `json:"remark,omitempty"`           // task remark (at most 2000 characters); empty = none
 	WorkerCount          int              `json:"worker_count,omitempty"`     // Worker count for this task; 0/omitted = use the global default; capped at 50
@@ -1905,6 +1921,12 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 	if req.WorkerCount > db.MaxTaskWorkerCount {
 		return nil, &taskCreateError{400, fmt.Sprintf("worker count must be at most %d", db.MaxTaskWorkerCount)}
 	}
+	// proof_mode: annotate or enforce for this task; empty takes the global
+	// setting as it stands now.
+	proofMode := strings.TrimSpace(req.ProofMode)
+	if proofMode != "" && !db.ValidTaskProofMode(proofMode) {
+		return nil, &taskCreateError{400, "proof_mode must be annotate or enforce"}
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Schedule: schedule,
 		Name:     strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
@@ -1916,6 +1938,7 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 		Remark:            remark,
 		WorkerCount:       req.WorkerCount,
 		InterceptRules:    interceptRules,
+		ProofMode:         proofMode,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
@@ -2176,6 +2199,13 @@ func (s *Server) taskCoverage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cov.Enabled = true
+	// The domain matrix is an addition to the coverage card. If it cannot be
+	// computed the card still shows; the matrix is left out.
+	if domains, derr := as.TaskDomainCoverage(taskID); derr != nil {
+		log.Printf("[coverage] task %d: problem-domain coverage: %v", taskID, derr)
+	} else {
+		cov.DomainGaps = domains
+	}
 	writeJSON(w, 200, cov)
 }
 
@@ -2586,6 +2616,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.markProofGates(fs)
 	now := time.Now()
 	stamp := now.Format("20060102-150405")
 	setDownload := func(contentType, filename string) {
@@ -2755,6 +2786,9 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		if !notified && from != *body.Status {
 			log.Printf("[notify] status change event not recorded finding=%d %s→%s (status was updated)", id, from, *body.Status)
 		}
+		// In a task that enforces proof the operator's decision is what lets a
+		// finding without an oracle count, or takes a proven one out.
+		s.findingStatusChanged(id, from, *body.Status)
 	}
 	if body.Severity != nil {
 		n, err := s.m.pg.SetFindingSeverity(id, *body.Severity)
@@ -2896,6 +2930,7 @@ func (s *Server) deleteFindings(w http.ResponseWriter, r *http.Request) {
 			Severity   string `json:"severity"`
 			Status     string `json:"status"`
 			VulnClass  string `json:"vulnclass"`
+			Proof      string `json:"proof"`
 			TaskID     string `json:"task_id"`
 			Query      string `json:"q"`
 			From       string `json:"from"`
@@ -2973,6 +3008,7 @@ func (s *Server) deleteFindings(w http.ResponseWriter, r *http.Request) {
 				Severity:   normFilter(req.Filters.Severity),
 				Status:     normFilter(req.Filters.Status),
 				VulnClass:  normFilter(req.Filters.VulnClass),
+				Proof:      normFilter(req.Filters.Proof),
 				TaskID:     normFilter(req.Filters.TaskID),
 				Query:      req.Filters.Query,
 				From:       strings.TrimSpace(req.Filters.From),
@@ -3979,6 +4015,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"browser_screenshot_timestamp_enabled": s.m.pg.GetBool(settingScreenshotTimestamp, defaultScreenshotTimestamp),
 		"opsec_enabled":                        s.m.pg.GetBool(settingOpsecEnabled, false),
 		"agent_traffic_binding":                s.m.pg.GetBool(settingAgentTrafficBinding, defaultAgentTrafficBinding),
+		settingFindingProofMode:                findingProofMode(s.m.pg),
 		"task_intelligence_enabled":            s.m.pg.GetBool(db.SettingTaskIntelligence, db.DefaultTaskIntelligence),
 		db.SettingTaskAutoTitle:                s.m.pg.GetBool(db.SettingTaskAutoTitle, false),
 		db.SettingChatAutoTitle:                s.m.pg.GetBool(db.SettingChatAutoTitle, false),
@@ -3990,6 +4027,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"brave_key_set":                        strings.TrimSpace(braveKey) != "",
 		"tavily_key_set":                       strings.TrimSpace(tavilyKey) != "",
 		"deepseek_search_key_set":              s.m.deepSeekSearchKey() != "",
+		"searxng_url":                          s.m.searxngURL(),               // base URL of the operator's SearXNG instance; not a secret
 		"web_search_proxy":                     maskSecrets(proxy),             // dedicated egress proxy (http/https/socks5), empty = direct
 		"global_proxy":                         maskSecrets(s.m.GlobalProxy()), // global egress proxy (http/https/socks5), all target traffic goes through it, empty = direct
 		"proxy_pool":                           func() []ProxyPoolEntry { e, _, _ := s.m.ProxyPoolSnapshot(); return e }(),
@@ -4089,6 +4127,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		CredentialAgent     *bool `json:"credential_agent_enabled"`
 		CredentialTraffic   *bool `json:"credential_traffic_binding"`
 		LLMRecord           *bool `json:"llm_record"` // LLM recording switch (off by default); takes effect immediately, no agent rebuild needed
+		// Finding verification: "off", "annotate" or "enforce" (see findingProofMode).
+		FindingProofMode *string `json:"finding_proof_mode"`
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled       *bool         `json:"web_search_enabled"`
@@ -4096,6 +4136,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		BraveKey               *string       `json:"brave_search_api_key"`
 		TavilyKey              *string       `json:"tavily_search_api_key"`
 		DeepSeekSearchKey      *string       `json:"deepseek_search_api_key"`
+		SearxngURL             *string       `json:"searxng_url"`      // base URL of the SearXNG instance; null = unchanged, "" = clear
 		WebSearchProxy         *string       `json:"web_search_proxy"` // dedicated egress proxy (http/https/socks5); null = unchanged, "" = clear
 		GlobalProxy            *string       `json:"global_proxy"`     // global egress proxy (http/https/socks5); null = unchanged, "" = clear (direct)
 		ProxyRotateTimed       *bool         `json:"proxy_rotate_timed_enabled"`
@@ -4298,6 +4339,21 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.FindingProofMode != nil {
+		mode := strings.TrimSpace(*req.FindingProofMode)
+		if mode != findingProofOff && mode != findingProofAnnotate && mode != findingProofEnforce {
+			writeErr(w, 400, "finding_proof_mode must be off, annotate or enforce")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingFindingProofMode, mode); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if mode == findingProofOff {
+			// Nothing is verified from here on, so nothing may wait for a verdict.
+			s.releaseAllProofHolds()
+		}
+	}
 	if req.BrowserScreenshot != nil {
 		if err := s.setReporterBrowserScreenshotVisibility(*req.BrowserScreenshot); err != nil {
 			writeErr(w, 500, err.Error())
@@ -4429,6 +4485,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changed = true
 	}
+	if req.SearxngURL != nil {
+		if _, err := agent.NormalizeSearxngURL(*req.SearxngURL); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err := s.m.setSearxngURL(*req.SearxngURL); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
 	if changed {
 		// rebuild agents so the new proxy/tools/prompt/web-search take hold (only if LLM configured).
 		s.cfgMu.Lock()
@@ -4489,6 +4556,7 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 		BraveKey          string `json:"brave_search_api_key"`
 		TavilyKey         string `json:"tavily_search_api_key"`
 		DeepSeekSearchKey string `json:"deepseek_search_api_key"`
+		SearxngURL        string `json:"searxng_url"`
 	}
 	// Empty body is fine — fall back entirely to the saved config below.
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
@@ -4528,6 +4596,27 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": count > 0, "count": count, "backend": backend})
+		return
+	}
+	if strings.TrimSpace(backend) == searxngWebSearchBackend {
+		// The URL is taken from the form when it holds one, so an unsaved edit is
+		// what gets tested; the search proxy is not used for this backend.
+		searxngURL := s.m.searxngURL()
+		if strings.TrimSpace(req.SearxngURL) != "" {
+			searxngURL = req.SearxngURL
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), wall)
+		defer cancel()
+		count, err := agent.SearxngSearchProbe(ctx, searxngURL, probeQuery, 3)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error(), "backend": backend})
+			return
+		}
+		if count == 0 {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "SearXNG answered but returned 0 results; check that the instance has working engines", "backend": backend})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "count": count, "backend": backend})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), wall)
@@ -4781,9 +4870,12 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	if counts == nil {
 		counts = map[string]int{}
 	}
+	// In a task that enforces proof only the findings that stand are listed
+	// as confirmed; the rest follow as candidates, the refuted in an appendix.
+	findings, unverified, refuted := s.splitFindingsByProof(t, findings)
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
-		AssetCounts: counts, Findings: findings,
+		AssetCounts: counts, Findings: findings, Unverified: unverified, Refuted: refuted,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

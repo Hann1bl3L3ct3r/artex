@@ -29,10 +29,12 @@ import (
 // WebSearchOpts is the web-search backend selection the server pushes into each
 // agent (planner/worker/main). Enabled=false leaves the web_search tool off.
 // Backend is "ddgs" (no key), "brave-free" (BraveKey required), "tavily"
-// (TavilyKey required), or "deepseek" (uses DeepSeek's independent Search API).
+// (TavilyKey required), "deepseek" (uses DeepSeek's independent Search API), or
+// "searxng" (the operator's own SearXNG instance at SearxngURL, no key).
 // Proxy is a dedicated egress proxy for the search request (http/https/socks5),
 // independent of the traffic-recording MITM proxy — set it when the search endpoint
-// is only reachable via a VPN/SOCKS proxy. Empty = direct.
+// is only reachable via a VPN/SOCKS proxy. Empty = direct. The searxng backend
+// does not use it: the instance is reached directly.
 type WebSearchOpts struct {
 	Enabled        bool
 	Backend        string
@@ -40,6 +42,7 @@ type WebSearchOpts struct {
 	TavilyKey      string
 	Proxy          string
 	DeepSeekAPIKey string
+	SearxngURL     string
 }
 
 type Worker struct {
@@ -270,7 +273,7 @@ func workerTrafficBlock(recording bool) string {
 	if !recording {
 		return ""
 	}
-	return "\n\n**Traffic tools**:\n- traffic_search / traffic_get / traffic_blob: review responses and find resources that have already been visited; **check the traffic first, do not curl the same URL again**. traffic_search **requires a host** and by default returns only 3 ultra-light index entries (id/method/url/status/resp_len, no response content); raise limit explicitly when you need more; body_contains does a full-text search over request/response bodies (at least 3 characters; supports substrings and non-ASCII text such as Chinese, e.g. to find passwords/keys/error messages/internal addresses); to see the original of an entry use traffic_get(id), where an oversized body is shown as @blob sha256:<hash> — fetch its full text in segments with traffic_blob(hash)."
+	return "\n\n**Traffic tools**:\n- traffic_search / traffic_get / traffic_blob: review responses and find resources that have already been visited; **check the traffic first, do not curl the same URL again**. traffic_search **requires a host** and by default returns only 3 ultra-light index entries (id/method/url/status/resp_len, no response content); raise limit explicitly when you need more; body_contains does a full-text search over request/response bodies (at least 3 characters; supports substrings and non-ASCII text such as Chinese, e.g. to find passwords/keys/error messages/internal addresses); to see the original of an entry use traffic_get(id), where an oversized body is shown as @blob sha256:<hash> — fetch its full text in segments with traffic_blob(hash).\n- **A firewall's answer is not the application's.** A traffic_search row that carries waf, and a traffic_get result that opens with a NOTE, were answered by a web application firewall: the status and the page are the firewall's. Do not conclude from them that the application validates the input or that an endpoint is protected or absent, and do not report the block page itself as a finding. Treat it as a filter on that one request: change the form of the request (encoding, parameter location, method, a smaller or split payload) and look for what passes; a rate_limit answer means slow down, not retry faster. Record on the asset which firewall is in front, so later work does not rediscover it.\n- **A decoy's answer is not the target's either.** Some hosts exist to be attacked: a honeypot imitates a vulnerable service and returns what an attacker hopes for, and a canary token is a credential or address planted to raise an alarm when it is used. The server watches for both and lists what it saw under decoys in the situation overview. A host listed there as a possible decoy is still yours to test, but a result from it proves little until the server has reproduced it, so say in the finding that the host shows those signals. A host the operator confirmed as a decoy is to be left alone. Before you use a credential, key or internal address that you found on a target, and whenever a banner or a shell looks too convenient (everything is open, every payload works, secrets lie in the web root), pass what the target sent to decoy_check. If it reports a canary token, do not use that credential and do not request that address; record it as a fact and move on. None of this is a reason to stop a test: these are signals a target can also fake."
 }
 
 // artifactSpec is section [C]: the code-owned, non-editable tail appended to every
@@ -455,7 +458,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Provider:        w.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           append(tools, deepSeekTools(w.webSearch)...),
+		Tools:           append(tools, searchBackendTools(w.webSearch)...),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -466,7 +469,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebFetchCACert: w.proxyCACert,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily needs TavilyKey.
 		// WebSearchProxy is a separate egress proxy (http/https/socks5), unrelated to the traffic-recording MITM proxy; empty = direct.
-		EnableWebSearch:    w.webSearch.Enabled && w.webSearch.Backend != "deepseek",
+		EnableWebSearch:    sdkWebSearch(w.webSearch),
 		WebSearchBackend:   w.webSearch.Backend,
 		BraveSearchAPIKey:  w.webSearch.BraveKey,
 		TavilySearchAPIKey: w.webSearch.TavilyKey,

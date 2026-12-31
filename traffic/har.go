@@ -270,6 +270,9 @@ VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
 		return err
 	}
+	if err := saveAssessment(tx, id, assess(entry.Response.Status, respHdr, respBody)); err != nil {
+		return err
+	}
 	for _, h := range []string{reqB.hash, respB.hash} {
 		if h == "" {
 			continue

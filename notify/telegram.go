@@ -145,7 +145,7 @@ func telegramHTML(m Message) (string, int) {
 		b.WriteString(fmt.Sprintf("\n<b>Status change</b>: %s → %s",
 			telegramEscape(StatusLabel(it.FromStatus)), telegramEscape(StatusLabel(it.ToStatus))))
 	}
-	if it.VulnClass != "" && it.VulnClass != it.Title() {
+	if it.VulnClass != "" && it.VulnClass != it.baseTitle() {
 		b.WriteString("\n<b>Type</b>: " + telegramEscape(it.VulnClass))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
