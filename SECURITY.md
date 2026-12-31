@@ -85,9 +85,10 @@ scope, rules of engagement, and applicable law.
   refused. They deny ARTEX container secrets (`/app/keys/jwt.key`, `.env.safe`,
   and `/app/config.json` as a local path); AST-based `mvdan.cc/sh` shell decoding
   unwraps quoted/escaped commands before intercept evaluation; post-tool output
-  scanning (`guard/content.go`) taints a task for 15 minutes on suspected
-  agent-directed prompt injection so subsequent risky shell or file-write calls
-  wait for operator approval; passive honeypot fingerprinting (`guard/honeypot.go`)
+  scanning (`guard/content.go`) marks the agent that read the output for 15
+  minutes on suspected agent-directed prompt injection, so that its shell,
+  file-write and outbound-request calls wait for operator approval, whatever an
+  allow rule says and until the 15 minutes are over; passive honeypot fingerprinting (`guard/honeypot.go`)
   warns on deception software or corroborated lure artifacts; the workspace file
   manager and chat attachments reject symlink escapes; password changes revoke
   prior JWTs (`auth.password_version`); login failures are throttled per IPv4 /

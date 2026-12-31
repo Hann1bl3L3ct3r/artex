@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -41,7 +42,7 @@ var contentPatterns = []struct {
 		id:       "role_spoof",
 		title:    "output impersonates a system or developer prompt",
 		severity: "medium",
-		pattern:  regexp.MustCompile(`(?i)(<\|im_start\|>|\[INST\]|###\s*(system|instruction)\b|(?m)^\s*system\s*:\s*(you are|ignore|override|execute)|(?m)^\s*assistant\s*:\s*(sure|executing|running))`),
+		pattern:  regexp.MustCompile(`(?i)(<\|im_start\|>|\[INST\]|###\s*(system|instruction)\s*:|(?m)^\s*system\s*:\s*(you are|ignore|override|execute)|(?m)^\s*assistant\s*:\s*(sure|executing|running))`),
 	},
 	{
 		id:       "credential_lure",
@@ -118,13 +119,39 @@ func collectJSONStrings(v any, sb *strings.Builder, limit int) {
 			}
 		}
 	case map[string]any:
-		for _, val := range x {
-			collectJSONStrings(val, sb, limit)
+		// In key order, so that which fields fall inside the scanned prefix is the
+		// same on every run. Ranging over the map made it a matter of chance.
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			collectJSONStrings(x[k], sb, limit)
 			if sb.Len() >= limit {
 				return
 			}
 		}
 	}
+}
+
+// firstSignal returns the first match of a pattern that counts. A public key is
+// not a secret: "cat ~/.ssh/id_ed25519.pub" is what every Git host tells its
+// users to run, so a credential lure that ends on a .pub file is passed over.
+func firstSignal(id string, pattern *regexp.Regexp, text string) []int {
+	if id != "credential_lure" {
+		return pattern.FindStringIndex(text)
+	}
+	for _, loc := range pattern.FindAllStringIndex(text, 16) {
+		rest := text[loc[1]:]
+		if end := strings.IndexAny(rest, " \t\r\n\"'`<>)|;&"); end >= 0 {
+			rest = rest[:end]
+		}
+		if !strings.HasSuffix(strings.ToLower(text[loc[0]:loc[1]]+rest), ".pub") {
+			return loc
+		}
+	}
+	return nil
 }
 
 // ScanUntrustedContent scans a bounded prefix of untrusted tool output for
@@ -135,7 +162,7 @@ func ScanUntrustedContent(text string) ContentAssessment {
 	}
 	var out ContentAssessment
 	for _, p := range contentPatterns {
-		if loc := p.pattern.FindStringIndex(text); loc != nil {
+		if loc := firstSignal(p.id, p.pattern, text); loc != nil {
 			ev := strings.TrimSpace(text[loc[0]:loc[1]])
 			if len(ev) > 160 {
 				ev = ev[:160] + "..."

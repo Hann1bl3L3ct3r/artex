@@ -70,6 +70,14 @@ func TaskIDFromContext(ctx context.Context) string {
 	return info.taskID
 }
 
+// AgentNameFromContext returns the name of the agent a tool call belongs to, as
+// injected via WithTaskContext ("" if absent). For a worker it names the worker
+// and its intent, so it tells one worker of a task from another.
+func AgentNameFromContext(ctx context.Context) string {
+	info, _ := ctx.Value(taskInfoCtxKey).(taskCtxInfo)
+	return info.agentName
+}
+
 func taskInfoFromCtx(ctx context.Context) (taskID, agentName string) {
 	if v, ok := ctx.Value(taskInfoCtxKey).(taskCtxInfo); ok {
 		return v.taskID, v.agentName

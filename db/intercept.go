@@ -337,6 +337,10 @@ func interceptSource(ruleID int64, reason string) string {
 	if strings.HasPrefix(reason, "[Model]") || strings.HasPrefix(reason, "[模型]") {
 		return "model"
 	}
+	// The taint guard holds a call on its own account, with no rule behind it.
+	if strings.HasPrefix(reason, "[Guard]") {
+		return "guard"
+	}
 	return "unknown"
 }
 
