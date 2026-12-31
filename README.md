@@ -125,7 +125,7 @@ chmod 600 .env.safe
 docker compose --env-file .env.safe -f docker-compose.safe.yml up -d --build
 ```
 
-Open **<http://127.0.0.1:8787>** and complete first-run password setup. If you left the LLM key blank, configure one or more profiles under **System → LLM** before launching a task.
+Open **<http://127.0.0.1:8787>** and complete first-run password setup. If you left the LLM key blank, configure one or more profiles under **System → LLM** and click **Set active** on the one to use before launching a task. Saving a profile does not activate it: ARTEX uses the active profile, and falls back to the key in `.env.safe` only when no profile is active.
 
 Common lifecycle commands:
 
