@@ -212,6 +212,82 @@ func (g *Governor) Do(ctx context.Context, client *http.Client, req *http.Reques
 	return resp, nil
 }
 
+// Burst reserves host for n requests that have to leave in the same instant,
+// and returns the function that gives the reservation back. It waits once, for
+// the host's next slot and for any backoff, and then lets all n go: pacing them
+// one by one through Do would put a slot between them, and a race test whose
+// requests arrive a slot apart reports "no race" for a target that has one.
+// The slot after the burst is pushed out by n intervals, so the average rate
+// of the profile still holds. The caller sends the requests itself and passes
+// each response to Observe.
+func (g *Governor) Burst(ctx context.Context, host string, n int) (release func(), err error) {
+	noop := func() {}
+	if g == nil || host == "" || n <= 0 || g.Profile() == ProfileOff {
+		return noop, nil
+	}
+	for {
+		g.mu.Lock()
+		spec := SpecFor(g.profile)
+		if spec.Name == ProfileOff {
+			g.mu.Unlock()
+			return noop, nil
+		}
+		st := g.hosts[host]
+		if st == nil {
+			st = &hostState{}
+			g.hosts[host] = st
+		}
+		now := time.Now()
+		var wait time.Duration
+		if st.backoffUntil.After(now) {
+			wait = st.backoffUntil.Sub(now)
+		} else if st.nextSlot.After(now) {
+			wait = st.nextSlot.Sub(now)
+		}
+		if wait == 0 {
+			interval := time.Duration(float64(time.Second) / spec.RequestsPerSec)
+			st.nextSlot = now.Add(time.Duration(n)*interval + randJitter(spec.JitterMaxMs))
+			st.inFlight += n
+			st.requests += int64(n)
+			g.inFlight += n
+			g.mu.Unlock()
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					g.mu.Lock()
+					defer g.mu.Unlock()
+					if g.inFlight -= n; g.inFlight < 0 {
+						g.inFlight = 0
+					}
+					if st := g.hosts[host]; st != nil {
+						if st.inFlight -= n; st.inFlight < 0 {
+							st.inFlight = 0
+						}
+					}
+				})
+			}, nil
+		}
+		g.mu.Unlock()
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return noop, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// Observe feeds the response of a request sent inside a Burst into the host's
+// backoff state, as Do does for the requests it sends.
+func (g *Governor) Observe(host string, resp *http.Response) {
+	if g == nil || host == "" || g.Profile() == ProfileOff {
+		return
+	}
+	g.observe(host, resp)
+}
+
 func (g *Governor) acquire(ctx context.Context, host string) error {
 	for {
 		g.mu.Lock()

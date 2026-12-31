@@ -74,6 +74,9 @@ func isUntrustedOutputTool(name string) bool {
 	switch name {
 	case "Bash", "WebFetch", "Read", "traffic_get", "traffic_blob", "shell_read", "shell_send", "shell_open":
 		return true
+	case "verify_graphql", "race_http":
+		// Both return text the target wrote: schema names and error messages, and a sample of each response body.
+		return true
 	default:
 		return len(name) > 4 && name[:4] == "mcp_"
 	}
@@ -82,6 +85,10 @@ func isUntrustedOutputTool(name string) bool {
 func isTaintEscalatedTool(name string) bool {
 	switch name {
 	case "Bash", "shell_open", "shell_send", "Write", "Edit", "MultiEdit":
+		return true
+	case "verify_graphql", "race_http":
+		// They send a request whose URL, headers and body the agent chose, which is
+		// how poisoned content would carry data out.
 		return true
 	default:
 		return false

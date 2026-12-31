@@ -45,8 +45,10 @@ var commonWeakJWTSecrets = []string{
 
 // verifierHTTPClient builds an HTTP client routed through the active recording
 // proxy (when present) and refusing cross-origin redirects so authorization
-// headers cannot leak.
-func (t *ToolSet) verifierHTTPClient(timeout time.Duration) *http.Client {
+// headers cannot leak. A proxy address that does not parse is an error: sending
+// the request without the proxy would put it on the wire unrecorded, with
+// nothing to show that it had happened.
+func (t *ToolSet) verifierHTTPClient(timeout time.Duration) (*http.Client, error) {
 	if timeout <= 0 || timeout > 30*time.Second {
 		timeout = 15 * time.Second
 	}
@@ -58,9 +60,11 @@ func (t *ToolSet) verifierHTTPClient(timeout time.Duration) *http.Client {
 		if !strings.Contains(rawProxy, "://") {
 			rawProxy = "http://" + rawProxy
 		}
-		if pu, err := url.Parse(rawProxy); err == nil {
-			tr.Proxy = http.ProxyURL(pu)
+		pu, err := url.Parse(rawProxy)
+		if err != nil || pu.Host == "" {
+			return nil, fmt.Errorf("the recording proxy address %q is not usable; the request was not sent", addr)
 		}
+		tr.Proxy = http.ProxyURL(pu)
 	}
 	return &http.Client{
 		Transport: tr,
@@ -74,11 +78,13 @@ func (t *ToolSet) verifierHTTPClient(timeout time.Duration) *http.Client {
 			}
 			return nil
 		},
-	}
+	}, nil
 }
 
 // checkVerifierTarget enforces global + task-level asset intercept rules before
-// a deterministic verifier tool sends any outbound HTTP request.
+// a deterministic verifier tool sends any outbound HTTP request. When the rules
+// cannot be read the request is refused: a tool that sends traffic must not
+// take a database error for "no rules".
 func (t *ToolSet) checkVerifierTarget(rawURL string) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
@@ -87,13 +93,18 @@ func (t *ToolSet) checkVerifierTarget(rawURL string) error {
 	if t.as == nil {
 		return nil
 	}
-	blockRules, _ := t.as.ListAssetInterceptRules()
+	blockRules, err := t.as.ListAssetInterceptRules()
+	if err != nil {
+		return fmt.Errorf("target %s not checked: the asset intercept rules could not be read (%v); the request was not sent", rawURL, err)
+	}
 	var allowRules []db.AssetInterceptRule
 	if t.taskID > 0 {
-		if tb, ta, err := t.as.TaskInterceptRulesSplit(t.taskID); err == nil {
-			blockRules = append(blockRules, tb...)
-			allowRules = ta
+		tb, ta, err := t.as.TaskInterceptRulesSplit(t.taskID)
+		if err != nil {
+			return fmt.Errorf("target %s not checked: the task's block and allow rules could not be read (%v); the request was not sent", rawURL, err)
 		}
+		blockRules = append(blockRules, tb...)
+		allowRules = ta
 	}
 	var domains, ips []string
 	host := u.Hostname()
@@ -379,8 +390,11 @@ func (t *ToolSet) probeGraphQL(ctx context.Context, client *http.Client, targetU
 	return res, nil
 }
 
+// verify_graphql is a write tool although it changes nothing on the target: it
+// sends requests with headers the agent chose, so it is not run side by side
+// with other calls and is not treated as a read by anything that asks.
 func (t *ToolSet) verifyGraphQL() actool.CoreTool {
-	return readTool(
+	return writeTool(
 		"verify_graphql",
 		"Deterministically probe an in-scope GraphQL endpoint for introspection exposure, root query/mutation/subscription types, custom type count, and field-suggestion leakage. Routed through the recording proxy and asset gate.",
 		obj(map[string]any{
@@ -398,7 +412,10 @@ func (t *ToolSet) verifyGraphQL() actool.CoreTool {
 			if err := json.Unmarshal(raw, &in); err != nil {
 				return actool.Errorf(fmt.Sprintf("invalid arguments: %v", err)), nil
 			}
-			client := t.verifierHTTPClient(15 * time.Second)
+			client, err := t.verifierHTTPClient(15 * time.Second)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			res, err := t.probeGraphQL(ctx, client, in.URL, in.Headers)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -455,6 +472,20 @@ func (t *ToolSet) runRaceHTTP(ctx context.Context, client *http.Client, method, 
 		sample string
 		err    error
 	}
+	// The noise governor paces one request per slot. A race needs its requests on
+	// the wire in the same instant, so the burst takes one slot as a whole and
+	// pays for all of its requests in the wait that follows it.
+	gov := egress.Default()
+	raceHost := ""
+	if u, err := url.Parse(strings.TrimSpace(targetURL)); err == nil {
+		raceHost = strings.ToLower(u.Hostname())
+	}
+	releaseBurst, err := gov.Burst(ctx, raceHost, concurrency)
+	if err != nil {
+		return raceResult{}, err
+	}
+	defer releaseBurst()
+
 	results := make([]one, concurrency)
 	var readyWG, doneWG sync.WaitGroup
 	startCh := make(chan struct{})
@@ -478,12 +509,13 @@ func (t *ToolSet) runRaceHTTP(ctx context.Context, client *http.Client, method, 
 			}
 			readyWG.Done()
 			<-startCh
-			resp, err := egress.Default().Do(ctx, client, req)
+			resp, err := client.Do(req)
 			if err != nil {
 				results[idx] = one{err: err}
 				return
 			}
 			defer resp.Body.Close()
+			gov.Observe(raceHost, resp)
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, maxVerifierRespBytes))
 			sum := sha256.Sum256(b)
 			sample := strings.TrimSpace(string(b))
@@ -563,7 +595,10 @@ func (t *ToolSet) raceHTTP() actool.CoreTool {
 			if in.Concurrency == 0 {
 				in.Concurrency = 8
 			}
-			client := t.verifierHTTPClient(20 * time.Second)
+			client, err := t.verifierHTTPClient(20 * time.Second)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			res, err := t.runRaceHTTP(ctx, client, in.Method, in.URL, in.Headers, in.Body, in.Concurrency)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil

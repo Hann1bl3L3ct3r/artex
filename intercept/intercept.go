@@ -151,6 +151,10 @@ var defaultEnabledTools = []string{
 	"deepseek_search", "deepseek_fetch",
 	"shell_open", "shell_send",
 	"Write", "Edit", "MultiEdit",
+	// The verifier tools that send requests of the agent's making. Without them
+	// here a request that Bash would have to get past the rules and the judge
+	// goes out through race_http unasked.
+	"verify_graphql", "race_http",
 }
 
 // interceptToolAliases maps a tool to the tools that stand in for it. With the
@@ -158,9 +162,14 @@ var defaultEnabledTools = []string{
 // deepseek_search and deepseek_fetch; a saved setting that intercepts web_search
 // or WebFetch must keep covering them, otherwise searches and fetches made
 // through that backend would skip the rules and the judge.
+//
+// verify_graphql and race_http are listed under WebFetch for a related reason:
+// a setting saved before those tools existed cannot name them, and an operator
+// who chose to intercept the agent's HTTP requests chose it for every tool that
+// sends one.
 var interceptToolAliases = map[string][]string{
 	"web_search": {"deepseek_search"},
-	"WebFetch":   {"deepseek_fetch"},
+	"WebFetch":   {"deepseek_fetch", "verify_graphql", "race_http"},
 }
 
 // New creates an Interceptor backed by d. The rule cache is lazy-loaded on
