@@ -21,6 +21,7 @@ import type {
   BatchCategoryItem,
   BatchControlItem,
   ChatAttachment,
+  ClassCoverage,
   CommandRecord,
   Company,
   CompanyScopeMutation,
@@ -66,6 +67,7 @@ import type {
   JudgeUsage,
   LLMPoolStatus,
   LLMProfile,
+  LocalGatewayPreset,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
@@ -467,7 +469,10 @@ export const api = {
   login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
   initPassword: (password: string) => post<{ token: string }>("/auth/init", { password }),
   changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+    post<{ ok: boolean; token?: string }>("/auth/change-password", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    }),
 
   // ---- tasks ----
   tasks: () =>
@@ -637,6 +642,7 @@ export const api = {
       tested: number;
       pct: number | null;
       by_type: { type: string; total: number; tested: number }[];
+      class_coverage?: ClassCoverage;
     }>(`/tasks/${id}/coverage`),
   // Asset coverage graph: all in-scope assets + root-domain/company nodes used for connections, including tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
@@ -910,6 +916,34 @@ export const api = {
   findingCaseReviewRuns: () => get<FindingCaseReviewRun[]>("/exploration/finding-case-review"),
   findingStats: (q: Omit<FindingQuery, "page" | "pageSize"> = {}) =>
     get<FindingStats>(`/exploration/findings/stats?${findingFilterParams(q).toString()}`),
+  downloadFindingPoCBundle: async (findingId: string | number, format: "zip" | "json" = "zip") => {
+    const token = getToken();
+    const res = await apiFetch(`/api/exploration/findings/${findingId}/poc-bundle?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `finding-${findingId}-poc-bundle.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  noiseSettings: () =>
+    get<{
+      profile: string;
+      spec: { name: string; requests_per_sec: number; max_in_flight_host: number; max_in_flight_total: number; jitter_max_ms: number };
+      hosts: { host: string; requests: number; rate_limited: number; in_flight: number; backoff_until?: string }[];
+    }>("/settings/noise"),
+  saveNoiseSettings: (profile: string) =>
+    put<{
+      profile: string;
+      spec: { name: string; requests_per_sec: number; max_in_flight_host: number; max_in_flight_total: number; jitter_max_ms: number };
+      hosts: { host: string; requests: number; rate_limited: number; in_flight: number; backoff_until?: string }[];
+    }>("/settings/noise", { profile }),
   // exportFindings triggers the findings-page export and downloads the file. scope=selected passes ids
   // (finding_id list); scope=filtered passes the current filters (reusing FindingQuery fields);
   // scope=all ignores filters.
@@ -1499,6 +1533,10 @@ export const api = {
       proxy,
       profile_id,
     }),
+  llmLocalGateways: (probe = false) =>
+    get<{ gateways: LocalGatewayPreset[]; probed: boolean }>(`/llm/local-gateways${probe ? "?probe=1" : ""}`).then(
+      (r) => ({ gateways: arr(r.gateways), probed: Boolean(r.probed) }),
+    ),
 
   // ---- agents ----
   agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),
@@ -1698,20 +1736,25 @@ export const api = {
 
   // ---- intercept rules ----
   interceptRules: () => get<{ rules: InterceptRule[] }>("/intercept/rules").then((r) => arr(r.rules)),
-  createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
+  createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at"> & { ttl_minutes?: number }) =>
     post<InterceptRule>("/intercept/rules", rule),
-  updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
-    put<InterceptRule>(`/intercept/rules/${id}`, rule),
+  updateInterceptRule: (
+    id: number,
+    rule: Omit<InterceptRule, "id" | "created_at" | "updated_at"> & { ttl_minutes?: number },
+  ) => put<InterceptRule>(`/intercept/rules/${id}`, rule),
   deleteInterceptRule: (id: number) => del<{ deleted: number }>(`/intercept/rules/${id}`),
   toggleInterceptRule: (id: number, enabled: boolean) =>
     post<{ ok: boolean; enabled: boolean }>(`/intercept/rules/${id}/toggle`, { enabled }),
 
   // ---- asset intercept rules (asset blocking: global blocklist) ----
   assetInterceptRules: () => get<{ rules: AssetInterceptRule[] }>("/asset-intercept/rules").then((r) => arr(r.rules)),
-  createAssetInterceptRule: (rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note">) =>
-    post<AssetInterceptRule>("/asset-intercept/rules", rule),
-  updateAssetInterceptRule: (id: number, rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note">) =>
-    put<AssetInterceptRule>(`/asset-intercept/rules/${id}`, rule),
+  createAssetInterceptRule: (
+    rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note" | "expires_at"> & { ttl_minutes?: number },
+  ) => post<AssetInterceptRule>("/asset-intercept/rules", rule),
+  updateAssetInterceptRule: (
+    id: number,
+    rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note" | "expires_at"> & { ttl_minutes?: number },
+  ) => put<AssetInterceptRule>(`/asset-intercept/rules/${id}`, rule),
   deleteAssetInterceptRule: (id: number) => del<{ deleted: number }>(`/asset-intercept/rules/${id}`),
   toggleAssetInterceptRule: (id: number, enabled: boolean) =>
     post<{ ok: boolean; enabled: boolean }>(`/asset-intercept/rules/${id}/toggle`, { enabled }),

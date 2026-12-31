@@ -31,6 +31,7 @@ import { api } from "@/lib/api";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
+  ClassCoverage,
   Finding,
   ModelTokenStat,
   Stats,
@@ -118,6 +119,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     tested: number;
     pct: number | null;
     by_type: { type: string; total: number; tested: number }[];
+    class_coverage?: ClassCoverage;
   } | null>(null);
   // Intent ids being rerun ("__all__" means batch), used to disable buttons and show a spinner.
   const [rerunning, setRerunning] = React.useState<Set<string>>(new Set());
@@ -736,6 +738,27 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     </span>
                   </span>
                 ))}
+              </div>
+            )}
+            {coverage.class_coverage && coverage.class_coverage.dimensions.length > 0 && (
+              <div className="flex flex-col gap-2 border-t pt-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-muted-foreground">Problem-domain coverage</span>
+                  <span className="text-muted-foreground tabular-nums">
+                    {coverage.class_coverage.assets_with_gaps} / {coverage.class_coverage.assets_total} assets with
+                    unexamined domains
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  {coverage.class_coverage.dimensions.map((d) => (
+                    <span key={d.key} className="bg-muted rounded px-1.5 py-0.5" title={d.label}>
+                      <span className="text-muted-foreground">{d.label}</span>{" "}
+                      <span className="tabular-nums font-medium">
+                        {d.tested}/{d.total}
+                      </span>
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
           </CardContent>

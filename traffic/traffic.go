@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS exchange_bodies (
   resp_blob TEXT
 );
 
+CREATE TABLE IF NOT EXISTS exchange_waf (
+  exchange_id TEXT PRIMARY KEY,
+  assessment  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS blob_refs (
   hash        TEXT NOT NULL,
   exchange_id TEXT NOT NULL,
@@ -133,7 +138,7 @@ const (
 // TrafficSearchDescription is persisted into the tool catalog for new and
 // upgraded installations. Keep it in the traffic package so the runtime tool
 // and the catalog migration cannot drift apart.
-const TrafficSearchDescription = "Query target traffic captured by the recording proxy (host is required; accepts a bare host, host:port, or a full URL, and can be further filtered by URL substring or body keyword). When a port is specified, only that service's traffic is returned, so different ports on the same IP are not mixed up. body_contains runs a full-text search over captured request/response headers and bodies, supporting arbitrary substrings and CJK text (at least 3 characters). Returns only an ultra-light index (id/method/url/status/resp_len) with no response content; once the result is non-empty you must verify each request/response with traffic_get, then hand the IDs that really support the current finding to bind_finding_traffic. Returns only 3 entries by default, at most 10 per page; use page to paginate when there are many results."
+const TrafficSearchDescription = "Query target traffic captured by the recording proxy (host is required; accepts a bare host, host:port, or a full URL, and can be further filtered by URL substring or body keyword). When a port is specified, only that service's traffic is returned, so different ports on the same IP are not mixed up. body_contains runs a full-text search over captured request/response headers and bodies, supporting arbitrary substrings and CJK text (at least 3 characters). Returns only an ultra-light index (id/method/url/status/resp_len) with no response content; when a WAF interception is passively detected, the row also carries a waf object (vendor, confidence, interception type, and fixed evidence — observation only, not proof of a vulnerability). Once the result is non-empty you must verify each request/response with traffic_get, then hand the IDs that really support the current finding to bind_finding_traffic. Returns only 3 entries by default, at most 10 per page; use page to paginate when there are many results."
 
 // Traffic runs the recording proxy and owns the file tree + index.
 type Traffic struct {
@@ -503,6 +508,16 @@ func (t *Traffic) record(f *mproxy.Flow) {
 	url := f.Request.URL.String()
 	reqHead := fmt.Sprintf("%s %s %s\n%s", method, f.Request.URL.RequestURI(), f.Request.Proto, requestHeaderLines(f.Request))
 	respHead := fmt.Sprintf("HTTP %d\n%s", f.Response.StatusCode, headerLines(f.Response.Header))
+	var wafJSON []byte
+	if assessment, detected := AssessWAF(WAFObservation{
+		StatusCode: f.Response.StatusCode,
+		Header:     f.Response.Header,
+		Body:       f.Response.Body,
+	}); detected {
+		if b, marshalErr := json.Marshal(assessment); marshalErr == nil {
+			wafJSON = b
+		}
+	}
 	// Bodies are spilled before the transaction opens: blob writes are filesystem
 	// work and must not sit inside the SQLite write lock.
 	reqB := t.spill(f.Request.Body, f.Request.Header.Get("Content-Type"))
@@ -536,6 +551,16 @@ VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
 		log.Printf("[traffic] failed to record %s (write bodies): %v", url, err)
 		return
+	}
+	if _, err := tx.Exec(`DELETE FROM exchange_waf WHERE exchange_id=?`, id); err != nil {
+		log.Printf("[traffic] failed to record %s (clear WAF assessment): %v", url, err)
+		return
+	}
+	if len(wafJSON) > 0 {
+		if _, err := tx.Exec(`INSERT INTO exchange_waf(exchange_id,assessment) VALUES(?,?)`, id, string(wafJSON)); err != nil {
+			log.Printf("[traffic] failed to record %s (write WAF assessment): %v", url, err)
+			return
+		}
 	}
 
 	for _, h := range []string{reqB.hash, respB.hash} {
@@ -807,16 +832,44 @@ func (t *Traffic) BlobRange(hash string, offset, length int64) (data []byte, tot
 
 // ExchangeMeta is one row of the index (returned by Search).
 type ExchangeMeta struct {
-	ID          string `json:"id"`
-	TS          int64  `json:"ts"`
-	Host        string `json:"host"`
-	Method      string `json:"method"`
-	URLTemplate string `json:"url_template"`
-	URL         string `json:"url"`
-	Status      int    `json:"status"`
-	ContentType string `json:"content_type"`
-	RespLen     int    `json:"resp_len"`
-	Path        string `json:"path"`
+	ID          string         `json:"id"`
+	TS          int64          `json:"ts"`
+	Host        string         `json:"host"`
+	Method      string         `json:"method"`
+	URLTemplate string         `json:"url_template"`
+	URL         string         `json:"url"`
+	Status      int            `json:"status"`
+	ContentType string         `json:"content_type"`
+	RespLen     int            `json:"resp_len"`
+	Path        string         `json:"path"`
+	WAF         *WAFAssessment `json:"waf,omitempty"`
+}
+
+const exchangeMetaSelect = `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,
+	(SELECT assessment FROM exchange_waf WHERE exchange_id=exchanges.id)
+FROM exchanges`
+
+type exchangeMetaScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanExchangeMeta(scanner exchangeMetaScanner) (ExchangeMeta, error) {
+	var m ExchangeMeta
+	var wafJSON sql.NullString
+	if err := scanner.Scan(
+		&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL,
+		&m.Status, &m.ContentType, &m.RespLen, &m.Path, &wafJSON,
+	); err != nil {
+		return ExchangeMeta{}, err
+	}
+	if wafJSON.Valid && wafJSON.String != "" {
+		var assessment WAFAssessment
+		if err := json.Unmarshal([]byte(wafJSON.String), &assessment); err != nil {
+			return ExchangeMeta{}, fmt.Errorf("decode WAF assessment for exchange %q: %w", m.ID, err)
+		}
+		m.WAF = &assessment
+	}
+	return m, nil
 }
 
 // Search returns paged exchange metadata (never bodies).
@@ -824,7 +877,7 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 	if size <= 0 || size > 500 {
 		size = 100
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges`
+	q := exchangeMetaSelect
 	args := []any{}
 	if host != "" {
 		q += ` WHERE host=?`
@@ -839,8 +892,8 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 	defer rows.Close()
 	var out []ExchangeMeta
 	for rows.Next() {
-		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		m, err := scanExchangeMeta(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -1020,7 +1073,7 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	// id embeds capture timestamp + sequence, so a trailing id DESC makes the order
 	// total and pagination stable even when the sort column has many ties.
-	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges` +
+	sel := exchangeMetaSelect +
 		where + ` ORDER BY ` + col + ` ` + dir + `, id DESC LIMIT ? OFFSET ?`
 	qargs := append(append([]any{}, args...), size, page*size)
 	rs, err := t.db.Query(sel, qargs...)
@@ -1029,8 +1082,8 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	defer rs.Close()
 	for rs.Next() {
-		var m ExchangeMeta
-		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		m, err := scanExchangeMeta(rs)
+		if err != nil {
 			return nil, 0, err
 		}
 		rows = append(rows, m)
@@ -1307,6 +1360,9 @@ func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, err
 	}
 	if _, err := tx.Exec(`DELETE FROM exchange_bodies WHERE id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
 		return 0, fmt.Errorf("delete bodies: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM exchange_waf WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
+		return 0, fmt.Errorf("delete WAF assessments: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM blob_refs WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
 		return 0, fmt.Errorf("delete blob references: %w", err)
@@ -2025,7 +2081,7 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	if page < 0 {
 		page = 0
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges WHERE 1=1`
+	q := exchangeMetaSelect + ` WHERE 1=1`
 	args := []any{}
 	if host != "" {
 		hostName, port, err := normalizeSearchHost(host)
@@ -2071,8 +2127,8 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	defer rows.Close()
 	var out []ExchangeMeta
 	for rows.Next() {
-		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		m, err := scanExchangeMeta(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)

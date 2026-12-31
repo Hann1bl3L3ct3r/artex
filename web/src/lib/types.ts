@@ -456,6 +456,29 @@ export interface Company {
   auth?: AssetAuthEntry[];
 }
 
+export interface ClassDimensionCoverage {
+  key: string;
+  label: string;
+  total: number;
+  tested: number;
+}
+
+export interface AssetClassCoverage {
+  asset_id: number;
+  label: string;
+  type: string;
+  tested: string[];
+  missing: string[];
+}
+
+export interface ClassCoverage {
+  dimensions: ClassDimensionCoverage[];
+  assets: AssetClassCoverage[];
+  assets_total: number;
+  assets_with_gaps: number;
+  truncated: boolean;
+}
+
 // ---- Exploration graph (per task) ----
 export type ExploreKind = "task" | "begin" | "goal" | "intent" | "fact" | "finding" | "hint" | "digest";
 export type GoalState = "open" | "met" | "abandoned";
@@ -560,6 +583,10 @@ export interface Finding {
   summary: string;
   evidence: string;
   remark?: string; // manual notes
+  cwe_id?: string;
+  cvss_vector?: string;
+  cvss_score?: number;
+  verification_status?: "verified" | "partial" | "unverified" | string;
   report?: string; // detailed report (Markdown); returned only by the detail API, empty in lists
   report_conversation_id?: number;
   intent_id?: string;
@@ -1031,6 +1058,21 @@ export interface Audit {
 }
 
 // ---- Traffic ----
+export interface WAFSignal {
+  id: string;
+  evidence: string;
+  weight: number;
+}
+
+export interface WAFAssessment {
+  vendor: string;
+  vendor_name: string;
+  confidence: number;
+  interception: "block" | "challenge" | "rate_limit" | string;
+  signals: WAFSignal[];
+  policy_version: string;
+}
+
 export interface TrafficExchange {
   id: string;
   ts: string;
@@ -1040,6 +1082,7 @@ export interface TrafficExchange {
   status: number;
   content_type: string;
   resp_len: number;
+  waf?: WAFAssessment;
 }
 
 export interface TrafficResp {
@@ -1237,6 +1280,17 @@ export interface NotificationDelivery {
 }
 
 // ---- LLM config ----
+export interface LocalGatewayPreset {
+  id: string;
+  name: string;
+  format: "openai" | "anthropic" | "openai-responses" | "gemini";
+  base_url: string;
+  model_hint?: string;
+  note?: string;
+  reachable: boolean;
+  probe_status?: number;
+}
+
 export interface LLMProfile {
   id: string;
   name: string;
@@ -1498,6 +1552,7 @@ export interface InterceptRule {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1522,6 +1577,9 @@ export interface AssetInterceptRuleInput {
   pattern: string;
   note: string;
   enabled: boolean;
+  expires_at?: string | null;
+  // Minutes until the rule expires. A task counts them from its creation; a template stores them as they are.
+  ttl_minutes?: number;
 }
 
 export interface AssetInterceptRule {
@@ -1532,6 +1590,7 @@ export interface AssetInterceptRule {
   pattern: string;
   note: string;
   builtin: boolean;
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }
