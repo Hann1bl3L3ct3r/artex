@@ -172,14 +172,17 @@ func buildPoCBundle(f *db.DBFinding, exchanges []PoCBundleExchange) PoCBundle {
 		if exchanges[i].CurlCommand == "" {
 			exchanges[i].CurlCommand = buildCurlFromRawHTTP(exchanges[i].Method, exchanges[i].URL, exchanges[i].Request)
 		}
-		bodies = append(bodies, combined)
+		// Only what the target answered can bear out the evidence. The request is
+		// text the agent wrote itself: matched as well, a finding was "verified"
+		// by a quote the agent had put into its own request.
+		bodies = append(bodies, exchanges[i].Response)
 	}
+	// The status is what the evidence and the bound exchanges say now. An
+	// earlier "verified" is not carried over: nothing but this function ever
+	// wrote one, so keeping it, under the note "verified by retest verdict",
+	// left a finding verified after its exchanges had changed, by a retest
+	// that had never run.
 	vStatus, vNote := EvaluateFindingVerification(f.Evidence, bodies)
-	if f.VerificationStatus == "verified" && vStatus != "verified" {
-		// Preserve explicit retest-upgraded verification.
-		vStatus = "verified"
-		vNote = "verified by retest verdict"
-	}
 	bundle := PoCBundle{
 		SchemaVersion:      "artex-poc-bundle-v1",
 		GeneratedAt:        time.Now().UTC().Format(time.RFC3339),

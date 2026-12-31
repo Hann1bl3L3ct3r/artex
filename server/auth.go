@@ -400,16 +400,26 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 500, "password_hash_failed", "password hashing failed", nil)
 		return
 	}
-	if err := pg.SetSetting(authPassKey, string(newHash)); err != nil {
+	// Bump the monotonic password version so every token issued before is
+	// revoked, and store it in the same transaction as the new hash. Stored
+	// apart, a failed write of the version was only logged: the tokens stayed
+	// revoked until the next restart and were valid again after it. Now the
+	// password does not change unless the revocation is on disk with it.
+	nextVer := s.authPassVer.Load() + 1
+	if err := pg.SetSettingsAtomic(r.Context(), map[string]string{
+		authPassKey:        string(newHash),
+		authPassVersionKey: strconv.FormatInt(nextVer, 10),
+	}); err != nil {
 		writeProductError(w, 500, "save_failed", "save failed: "+err.Error(), nil)
 		return
 	}
-	// Bump monotonic password version so all previously issued JWTs are
-	// immediately revoked; return a fresh token so the active caller can rotate.
-	nextVer := s.authPassVer.Add(1)
-	if err := pg.SetSetting(authPassVersionKey, strconv.FormatInt(nextVer, 10)); err != nil {
-		log.Printf("[auth] persist password_version %d: %v", nextVer, err)
+	for {
+		cur := s.authPassVer.Load()
+		if cur >= nextVer || s.authPassVer.CompareAndSwap(cur, nextVer) {
+			break
+		}
 	}
+	// Return a fresh token so the caller's own session carries on.
 	newTok, _ := signJWTWithVersion(s.jwtKey, nextVer)
 	writeJSON(w, 200, map[string]any{"ok": true, "token": newTok})
 }

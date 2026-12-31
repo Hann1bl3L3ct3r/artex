@@ -80,3 +80,36 @@ func TestBuildPoCBundleAndZIP(t *testing.T) {
 		}
 	}
 }
+
+// A quote the agent put into its own request proves nothing about the target,
+// and a status stored by an earlier download is not evidence either.
+func TestOnlyTheTargetsAnswerVerifiesAFinding(t *testing.T) {
+	ex := []PoCBundleExchange{{
+		TrafficID: "ex-1",
+		Method:    "GET",
+		URL:       "https://app.example.test/search?q=marker-7f3a9c21-reflected",
+		Status:    200,
+		Request:   "GET /search?q=marker-7f3a9c21-reflected HTTP/1.1\nHost: app.example.test\n\n",
+		Response:  "HTTP 200\n\n<html>no results</html>",
+	}}
+	f := &db.DBFinding{ID: 9, VulnClass: "xss", Severity: "medium", Evidence: `The page reflects "marker-7f3a9c21-reflected"`}
+	if got := buildPoCBundle(f, ex); got.VerificationStatus == "verified" {
+		t.Fatalf("a quote found only in the request verified the finding: %s", got.VerificationNote)
+	}
+
+	// The same finding, marked verified by an earlier download.
+	f.VerificationStatus = "verified"
+	got := buildPoCBundle(f, ex)
+	if got.VerificationStatus == "verified" {
+		t.Fatalf("a stored status outlived the evidence: %s", got.VerificationNote)
+	}
+	if strings.Contains(got.VerificationNote, "retest") {
+		t.Fatalf("the note names a retest that never ran: %s", got.VerificationNote)
+	}
+
+	// When the target does say it, the finding is verified.
+	ex[0].Response = "HTTP 200\n\n<html>results for marker-7f3a9c21-reflected</html>"
+	if got := buildPoCBundle(f, ex); got.VerificationStatus != "verified" {
+		t.Fatalf("a quote in the response did not verify: %s (%s)", got.VerificationStatus, got.VerificationNote)
+	}
+}
