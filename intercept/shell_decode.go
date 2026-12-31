@@ -86,7 +86,9 @@ func decodeShellWord(cfg *expand.Config, w *syntax.Word) string {
 		return ""
 	}
 	// Static expansion only: never run command substitutions or touch host env.
-	if !hasDynamicShellPart(w.Parts) {
+	// A word with a brace expansion is left to the loop below, which keeps it as
+	// written: see wordBraceExpands.
+	if !hasDynamicShellPart(w.Parts) && !wordBraceExpands(w) {
 		if fields, err := expand.Fields(cfg, w); err == nil && len(fields) == 1 {
 			return fields[0]
 		}
@@ -107,6 +109,19 @@ func decodeShellWord(cfg *expand.Config, w *syntax.Word) string {
 		}
 	}
 	return b.String()
+}
+
+// wordBraceExpands reports whether a word holds a brace expansion, {a,b} or
+// {1..9}. expand.Fields carries such a word out in full before it returns, and
+// nothing bounds the result: "echo {1..2000000000}" is twenty characters and
+// two billion words, and a row of {a,b} groups doubles with each group. This
+// runs in the server for every Bash and shell_open call, before any rule has
+// decided, so one call could take the console and every running task down.
+// The expansion was never of use here, because a word that expands to more
+// than one field is not taken from expand.Fields anyway.
+func wordBraceExpands(w *syntax.Word) bool {
+	c := *w // SplitBraces replaces the Parts slice, so it gets a copy, as in expand.Fields
+	return syntax.SplitBraces(&c)
 }
 
 func hasDynamicShellPart(parts []syntax.WordPart) bool {
