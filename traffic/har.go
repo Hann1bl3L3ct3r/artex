@@ -270,6 +270,17 @@ VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
 		return err
 	}
+	if assessment, detected := AssessWAF(WAFObservation{
+		StatusCode: entry.Response.Status,
+		Header:     respHdr,
+		Body:       respBody,
+	}); detected {
+		if wafJSON, marshalErr := json.Marshal(assessment); marshalErr == nil {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO exchange_waf(exchange_id,assessment) VALUES(?,?)`, id, string(wafJSON)); err != nil {
+				return err
+			}
+		}
+	}
 	for _, h := range []string{reqB.hash, respB.hash} {
 		if h == "" {
 			continue
@@ -320,7 +331,7 @@ func (t *Traffic) ExportHAR(q PageQuery) (HARExportResult, error) {
 	doc := harDocument{
 		Log: harLog{
 			Version:      "1.2",
-			Creator:      harCreator{Name: "FailSafe ARTEX", Version: "v0.3.32"},
+			Creator:      harCreator{Name: "FailSafe ARTEX", Version: "v0.4.0-failsafe.1"},
 			Entries:      make([]harEntry, 0, len(metas)),
 			TotalMatched: total,
 		},

@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.safe
-    image: failsafe-security/artex:v0.3.32-safe
+    image: failsafe-security/artex:v0.4.0-safe
     depends_on:
       postgres:
         condition: service_healthy

@@ -303,12 +303,13 @@ type CoverageByType struct {
 // NOT a precise metric. Denominator = assets matching any active task_scope row;
 // Tested = those anchored to at least one fact node in the exploration.
 type Coverage struct {
-	Enabled     bool             `json:"enabled"`     // whether the asset coverage feature is on; when false the other fields are zero values
-	ScopeRows   int              `json:"scope_rows"`  // 0 → scope not anchored
-	Denominator int              `json:"denominator"` // number of assets in scope
-	Tested      int              `json:"tested"`      // tested (approx.)
-	Pct         *float64         `json:"pct"`         // coverage; null when the denominator is 0
-	ByType      []CoverageByType `json:"by_type"`     // total/tested per asset type
+	Enabled       bool             `json:"enabled"`                  // whether the asset coverage feature is on; when false the other fields are zero values
+	ScopeRows     int              `json:"scope_rows"`               // 0 → scope not anchored
+	Denominator   int              `json:"denominator"`              // number of assets in scope
+	Tested        int              `json:"tested"`                   // tested (approx.)
+	Pct           *float64         `json:"pct"`                      // coverage; null when the denominator is 0
+	ByType        []CoverageByType `json:"by_type"`                  // total/tested per asset type
+	ClassCoverage *ClassCoverage   `json:"class_coverage,omitempty"` // per-asset problem-domain coverage matrix
 }
 
 // CoverageEnabled reports whether a task has the asset-coverage feature turned on

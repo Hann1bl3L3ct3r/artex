@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -235,12 +236,19 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				ID    int64  `json:"id"`
 				Type  string `json:"type"`
 			}
+			type honeypotWarning struct {
+				Index      int                      `json:"index"`
+				AssetID    int64                    `json:"asset_id"`
+				Assessment guard.HoneypotAssessment `json:"assessment"`
+				Advisory   string                   `json:"advisory"`
+			}
 			type errEntry struct {
 				Index int    `json:"index"`
 				Error string `json:"error"`
 			}
 
 			var results []result
+			var honeypotWarnings []honeypotWarning
 			var errs []errEntry
 
 			// Asset gate rules are loaded once; if reading fails the check is skipped (insertion is not blocked).
@@ -388,6 +396,29 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					}
 				}
 				results = append(results, result{Index: i, ID: id, Type: typ})
+				if typ == "service" || typ == "endpoint" {
+					params := make([]guard.HoneypotParameter, 0, len(item.Params))
+					for _, p := range item.Params {
+						params = append(params, guard.NewHoneypotParameter(p))
+					}
+					hp := guard.AssessHoneypot(guard.HoneypotObservation{
+						URL:          item.URL,
+						Technologies: item.Technologies,
+						ServiceName:  item.ServiceName,
+						Params:       params,
+					})
+					if len(hp.Signals) > 0 {
+						_ = t.as.SetExtraKey(id, "honeypot", hp)
+						if hp.RiskLevel == "high" {
+							honeypotWarnings = append(honeypotWarnings, honeypotWarning{
+								Index:      i,
+								AssetID:    id,
+								Assessment: hp,
+								Advisory:   "Passive deception/honeypot indicators detected. Verify target authenticity and avoid executing downloaded artifacts or trusting lured credentials from this host.",
+							})
+						}
+					}
+				}
 				t.writes.Assets++
 				t.anchorOwner(id)
 				if taskID > 0 {
@@ -415,10 +446,14 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				}
 			}
 
-			return jsonResult(map[string]any{
+			resp := map[string]any{
 				"results": results,
 				"errors":  errs,
-			})
+			}
+			if len(honeypotWarnings) > 0 {
+				resp["honeypot_warnings"] = honeypotWarnings
+			}
+			return jsonResult(resp)
 		},
 	)
 }

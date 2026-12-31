@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+	taint       *Taint                 // tracks untrusted-content prompt-injection taint per task/session
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -44,11 +46,46 @@ func New() *Guard { return newGuard(nil) }
 func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
 
 func newGuard(ic *intercept.Interceptor) *Guard {
-	g := &Guard{attrib: map[string]int{}, interceptor: ic}
+	g := &Guard{
+		attrib:      map[string]int{},
+		interceptor: ic,
+		taint:       NewTaint(15*time.Minute, 128),
+	}
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).
 		On(hook.PostToolUse, g.postToolUse)
 	return g
+}
+
+// Taint returns the untrusted-content taint tracker attached to this Guard.
+func (g *Guard) Taint() *Taint { return g.taint }
+
+func taintKey(ctx context.Context) string {
+	if tid := intercept.TaskIDFromContext(ctx); tid != "" {
+		return "task:" + tid
+	}
+	if cid := intercept.ConvIDFromContext(ctx); cid > 0 {
+		return "conv:" + strconv.FormatInt(cid, 10)
+	}
+	return "default"
+}
+
+func isUntrustedOutputTool(name string) bool {
+	switch name {
+	case "Bash", "WebFetch", "Read", "traffic_get", "traffic_blob", "shell_read", "shell_send", "shell_open":
+		return true
+	default:
+		return len(name) > 4 && name[:4] == "mcp_"
+	}
+}
+
+func isTaintEscalatedTool(name string) bool {
+	switch name {
+	case "Bash", "shell_open", "shell_send", "Write", "Edit", "MultiEdit":
+		return true
+	default:
+		return false
+	}
 }
 
 // Hooks returns the hook registry to attach to an agent session.
@@ -89,6 +126,27 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
+	taintedHit := false
+	key := taintKey(ctx)
+	if !matched {
+		// If recent untrusted tool output carried prompt-injection signals,
+		// escalate high-risk local side-effect calls to operator confirmation
+		// instead of letting a poisoned page silently execute commands or write files.
+		if isTaintEscalatedTool(ev.ToolName) {
+			if active, reason := g.taint.Active(key); active {
+				taintedHit = true
+				dec = intercept.Decision{
+					RuleName:       "Untrusted content taint guard",
+					Action:         "ask",
+					Message:        "Suspected prompt injection detected in earlier tool output (" + reason + "); confirm this call is intentional.",
+					TimeoutEnabled: true,
+					TimeoutSeconds: 300,
+					TimeoutAction:  "deny",
+				}
+				matched = true
+			}
+		}
+	}
 	if !matched {
 		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
 		// or unwired, keep current behavior and allow.
@@ -118,6 +176,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 			return g.block(ev.ToolName, systemBlockMessage("human approval was not granted (user rejected or approval timed out)"), "")
 		}
+		if taintedHit {
+			g.taint.Clear(key)
+		}
 		return hook.Result{}
 	}
 	return hook.Result{}
@@ -142,10 +203,17 @@ func systemBlockMessage(reason string) string {
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)
 
-// postToolUse is the Observer failure-attribution hook (G5): it classifies tool
-// results into blocked / error / ok so the planner can change strategy instead
-// of giving up at a WAF.
-func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
+// postToolUse performs two passive checks:
+//  1. Observer failure-attribution (G5): classifies Bash results into blocked/error/ok.
+//  2. Untrusted-content prompt-injection scan: taints the task/session when tool
+//     output contains agent-directed prompt-injection instructions.
+func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	if isUntrustedOutputTool(ev.ToolName) && len(ev.Result) > 0 {
+		if assessment := ScanUntrustedJSON(ev.Result); assessment.Suspicious {
+			g.taint.Mark(taintKey(ctx), assessment.Reason)
+			g.record(ev.ToolName, "taint", assessment.Reason, "")
+		}
+	}
 	if ev.ToolName != "Bash" {
 		return hook.Result{}
 	}

@@ -76,6 +76,19 @@ scope, rules of engagement, and applicable law.
   signing key is generated on first boot and stored in the `artex_key` volume.
 - **Limit egress.** The agent needs network access to the targets you
   authorize. Egress filtering is recommended for production use.
+- **Hostile-target defenses (`v0.4.0-failsafe.1`).** Built-in rules (`v9`) deny
+  obvious container/host-escape primitives (`/var/run/docker.sock`,
+  `/proc/1/root|ns|fd|environ`, `/proc/*/environ`, `nsenter`, `chroot /`,
+  `mount --bind`) and ARTEX container secrets (`/app/keys/jwt.key`,
+  `/app/config.json`, `.env.safe`); post-tool output scanning (`guard/content.go`)
+  taints a task for 15 minutes on suspected agent-directed prompt injection so
+  subsequent risky shell or file-write calls wait for operator approval; and
+  passive honeypot fingerprinting (`guard/honeypot.go`) warns on deception
+  software or corroborated lure artifacts. Built-in asset blocklist defaults
+  also cover `.gov`, `.edu`, `.mil`, and `.int`, and temporary `allow` rules
+  support `expires_at` so one-off exceptions do not stay open permanently.
+  These controls are pattern-based defense in depth — not a sandbox boundary —
+  and remain operator-editable.
 
 ## Supply chain
 

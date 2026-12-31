@@ -564,6 +564,10 @@ func (t *ToolSet) graphOverviewDataWithOptions(includeCoverage bool) map[string]
 					} else {
 						m["pct"] = cov.Pct
 					}
+					if cc, err := t.as.TaskClassCoverage(t.taskID); err == nil && cc != nil && cc.AssetsTotal > 0 {
+						m["class_coverage"] = cc
+						m["class_coverage_note"] = "class_coverage tracks which vulnerability problem domains (auth/authz/injection/xss/ssrf/file/logic/exposure/service) have a fact or finding anchored to each in-scope asset (including negative results). Missing means not yet examined, not vulnerable; use it to dispatch targeted follow-up intents for genuine gaps."
+					}
 				}
 			}
 			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err == nil {

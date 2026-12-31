@@ -1,5 +1,5 @@
 > [!NOTE]
-> **`v0.3.32-failsafe.3` is live:** built from audited upstream `v0.3.32` source with a full English console, Burp-style Repeater, HAR 1.2 traffic import/export, deterministic `ingest_scan_output` (`nmap`/`nuclei`/`httpx`/`ffuf`), launch scope & engagement credentials (`list_credentials`), `nuclei-scan` skill, multi-model worker pools, optional `/mcp` server, opt-in HTTP OAST callback fabric (`oast_token` / `oast_poll`), and `diff_identity` authorization comparison.
+> **`v0.4.0-failsafe.1` is live:** built from audited upstream `v0.3.32` source with a full English console, pinned in-image offensive toolchain (`hydra`, `sqlmap`, `ffuf`, `httpx`, `nuclei` + 14k baked templates, `impacket`, NetExec, `certipy`, `testssl.sh`, `sslscan`, `dnsx`, `subfinder`, wordlists) with lowered defaults and approval holds, **per-asset problem-domain coverage & gap-driven planning**, **passive WAF classification** in captured traffic, **time-boxed allow exceptions** (`expires_at`), **hostile-target defenses** (container/host-escape rules, passive honeypot assessment, and post-tool prompt-injection tainting), **local model gateway presets & loopback discovery**, Burp-style Repeater, HAR 1.2 import/export, `ingest_scan_output`, launch scope & engagement credentials, opt-in HTTP OAST (`oast_token` / `oast_poll`), and `diff_identity` BOLA comparison.
 
 <div align="center">
 
@@ -167,7 +167,7 @@ cp -R web/out/. server/webui/dist/
 
 CGO_ENABLED=0 go build \
   -trimpath -buildvcs=false -tags embedui \
-  -ldflags="-buildid= -X main.version=v0.3.32-failsafe.3" \
+  -ldflags="-buildid= -X main.version=v0.4.0-failsafe.1" \
   -o artex ./cmd/artex
 ```
 
@@ -188,7 +188,10 @@ Use `Dockerfile.safe` for the full, verified runtime.
 - **Autonomous multi-agent orchestration:** A Goals agent structures objectives, an event-driven Planner maintains the exploration graph, and concurrent Workers (live-scalable 1–50 across a multi-model pool) execute intents. A Main Conversation Agent lets operators steer, pause, resume, or re-steer closed tasks in place.
 - **Full offensive toolchain:** Shell and file tools with per-command resource guards, Playwright MCP/CLI + bundled Chromium, preinstalled locked `api-recon` runtime, custom Python tools, DNS/network recon, and raw SYN scans with `nmap`.
 - **Pinned assessment tools in the image:** `hydra`, `sqlmap`, `ffuf`, `httpx`, `nuclei` with a fixed template set, `impacket`, NetExec, `certipy`, SMB/LDAP/SNMP and SSH/database clients, `testssl.sh`, `sslscan`, `dnsx`, `subfinder`, and ten wordlists including `rockyou.txt`. Agents are told what is installed, the fast tools start at lowered limits, and built-in rules hold runtime installs, relays, password sprays, directory writes and third-party lookups for the operator.
-- **Traffic capture, Repeater & identity diffing:** Embedded MITM recording proxy with SQLite FTS5 trigram search, a Burp-style Repeater preserving raw request targets, and `diff_identity` for deterministic BOLA/IDOR comparison across recorded exchanges.
+- **Traffic capture, Repeater, passive WAF visibility & identity diffing:** Embedded MITM recording proxy with SQLite FTS5 trigram search, HAR 1.2 import/export, zero-I/O passive WAF classification (Cloudflare, AWS WAF, Akamai, Imperva, ModSecurity/CRS, SafeLine, Alibaba Cloud WAF), a Burp-style Repeater preserving raw request targets, and `diff_identity` for deterministic BOLA/IDOR comparison across recorded exchanges.
+- **Problem-domain coverage & gap-driven planning:** Tracks 9 vulnerability problem domains (`auth`, `authz`, `injection`, `xss`, `ssrf`, `file`, `logic`, `exposure`, `service`) per in-scope asset from anchored facts and findings (counting negative test results), feeding gaps directly to the Planner and Task Overview UI.
+- **Hostile-target & operator self-defense:** Built-in container/host-escape and runtime-secret intercept rules (`v9`), passive honeypot target fingerprinting on recorded assets, post-tool untrusted-content prompt-injection detection with per-task taint escalation, startup secret scrubbing, workspace file-tool confinement, and time-boxed `expires_at` allow exceptions.
+- **Local & hosted model routing:** One-click local model gateway presets and safe `127.0.0.1`-only discovery (Ollama, LM Studio, vLLM, LiteLLM, LocalAI, llama.cpp, One API, Jan) in **System → LLM**, alongside Anthropic, OpenAI (Chat/Responses), Gemini, and OpenAI-compatible gateways.
 - **Out-of-band callback fabric (OAST):** Opt-in loopback HTTP callback listener (`ARTEX_OAST=1`) exposing `oast_token` and `oast_poll` for blind SSRF, XXE, and OOB injection confirmation.
 - **Evidence-backed findings, cases & retests:** Findings retain task/asset lineage, bound HTTP traffic, reproduction screenshots, AI auto-merge into unified cases, remarks/editing, IM/email/webhook notifications, and a dedicated retest workflow (`reproduced`, `fixed`, `inconclusive`).
 - **Task intelligence & isolation:** Automatic per-task credential/lead recording, per-task asset isolation by default (`share_global_assets = false`), topology visualization, task file browser, calendar schedules, proxy pool with failover, and one-click backup/restore.
@@ -223,7 +226,7 @@ flowchart TD
 
 ## What Is Different From Upstream
 
-| Area | Upstream `v0.3.32` default | FailSafe ARTEX (`v0.3.32-failsafe.3`) |
+| Area | Upstream `v0.3.32` default | FailSafe ARTEX (`v0.4.0-failsafe.1`) |
 | --- | --- | --- |
 | **Distribution** | Prebuilt images (`tomicdd/artex` had a backdoor in Nov 2026) | Compiled from audited source; digest-pinned base images |
 | **Network exposure** | Console on `0.0.0.0:8787`, proxy published on `8788` | Console on `127.0.0.1:8787`; proxy unpublished by default |
@@ -233,7 +236,7 @@ flowchart TD
 | **Browser MCP & screenshots** | Seeded enabled with `--ignore-https-errors`, screenshots on | Seeded disabled with pinned `playwright-mcp --headless --no-sandbox`; screenshots opt-in |
 | **Export & pause controls** | Markdown ZIP can read arbitrary data-dir paths; models can lift operator pauses | ZIP export confined to `findings/screenshots` (symlink-checked); models cannot lift operator/schedule/proxy pauses |
 | **Online self-update** | Enabled, points upstream | Compiled off (`selfupdate.Enabled = false`); repo fixed to `failsafe-security/artex` |
-| **Extra capabilities** | — | Opt-in HTTP OAST fabric (`oast/`), `diff_identity` BOLA comparison, `ingest_scan_output` (`nmap`/`nuclei`/`httpx`/`ffuf`), HAR 1.2 traffic import/export, `nuclei-scan` skill, launch scope & engagement credentials (`list_credentials`), fail-loop guard & finding fingerprint dedup, startup secret scrubbing & LLM key/redirect pinning |
+| **Extra capabilities** | — | Per-asset problem-domain coverage & gap-driven planning, passive WAF classification in Traffic, time-boxed `expires_at` intercept rules, hostile-target defenses (host-escape rules, passive honeypot assessment, prompt-injection taint guard), local model gateway presets & loopback discovery, opt-in HTTP OAST fabric (`oast/`), `diff_identity` BOLA comparison, `ingest_scan_output` (`nmap`/`nuclei`/`httpx`/`ffuf`), HAR 1.2 traffic import/export, `nuclei-scan` skill, launch scope & engagement credentials (`list_credentials`), fail-loop guard & finding fingerprint dedup, startup secret scrubbing & LLM key/redirect pinning |
 | **Runtime parity** | Root + Node 22 + Playwright + Chromium + `nmap` | Preserved (`no-new-privileges` + container mem/PID caps added in compose) |
 | **Assessment tools** | Prompts and rules name `sqlmap`, `hydra`, `rockyou.txt`, `mysql`, `psql` and `ssh`; the image holds none, so agents install them at run time | Installed at build time from pinned sources, asserted by `make verify`, and listed to the agent ([`image/tool-inventory.txt`](image/tool-inventory.txt)) |
 | **Runtime installs & tool limits** | No rule for `apt`, `pip`, `npx` or `curl \| sh`; tools run at their own defaults | Installs held for the operator; lowered tool defaults with denied ceilings; relay, sprays, directory writes and `subfinder` runs held for the operator |

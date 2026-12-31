@@ -1154,6 +1154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)
 	mux.HandleFunc("POST /api/llm/pool/reset", s.pgLLMPoolReset)
 	mux.HandleFunc("POST /api/llm/models", s.pgListModels)
+	mux.HandleFunc("GET /api/llm/local-gateways", s.llmLocalGateways)
 
 	// intercept rule management
 	mux.HandleFunc("GET /api/intercept/rules", s.interceptListRules)
@@ -2174,6 +2175,9 @@ func (s *Server) taskCoverage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if cc, err := as.TaskClassCoverage(taskID); err == nil && cc != nil && cc.AssetsTotal > 0 {
+		cov.ClassCoverage = cc
 	}
 	cov.Enabled = true
 	writeJSON(w, 200, cov)

@@ -27,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
+import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride, LocalGatewayPreset } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
@@ -352,6 +352,29 @@ function ProfileSheet({
   const [models, setModels] = React.useState<string[]>([]);
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
+  const [localGateways, setLocalGateways] = React.useState<LocalGatewayPreset[]>([]);
+  const [discoveringGateways, setDiscoveringGateways] = React.useState(false);
+
+  const loadLocalGateways = React.useCallback(async (probe: boolean) => {
+    setDiscoveringGateways(true);
+    try {
+      const resp = await api.llmLocalGateways(probe);
+      setLocalGateways(resp.gateways);
+      if (probe) {
+        const found = resp.gateways.filter((g) => g.reachable).length;
+        toast.info(found > 0 ? `Detected ${found} listening local gateway(s)` : "No local gateway detected on 127.0.0.1");
+      }
+    } catch {
+      // ignore transient errors; presets remain optional
+    } finally {
+      setDiscoveringGateways(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!open || !isNew) return;
+    void loadLocalGateways(false);
+  }, [open, isNew, loadLocalGateways]);
 
   // Populate the form from the given profile each time it opens (reset to defaults for a new profile). Closing and reopening
   // the drawer gives a clean start without remnants of the previous profile.
@@ -501,6 +524,45 @@ function ProfileSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+          {isNew && localGateways.length > 0 && (
+            <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">Local gateway presets (127.0.0.1)</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  disabled={discoveringGateways}
+                  onClick={() => void loadLocalGateways(true)}
+                >
+                  {discoveringGateways ? <Loader2Icon className="size-3 animate-spin" /> : <RefreshCwIcon className="size-3" />}
+                  Discover local
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {localGateways.map((gw) => (
+                  <Button
+                    key={gw.id}
+                    type="button"
+                    size="sm"
+                    variant={gw.reachable ? "secondary" : "outline"}
+                    className="h-7 px-2 text-xs"
+                    title={gw.note ? `${gw.base_url} — ${gw.note}` : gw.base_url}
+                    onClick={() => {
+                      if (!name.trim()) setName(gw.name);
+                      setFormat(gw.format);
+                      setBaseUrl(gw.base_url);
+                      if (!model.trim() && gw.model_hint) setModel(gw.model_hint);
+                    }}
+                  >
+                    {gw.reachable ? <span className="mr-1 inline-block size-1.5 rounded-full bg-emerald-500" /> : null}
+                    {gw.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">{ui("screen.d44e9b3d3b31d3")}</Label>

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The matching/enforcement layer for asset intercept rules. asset_intercept.go only stores the rules; this file matches
@@ -39,6 +40,11 @@ func (r AssetInterceptRule) Reason() string {
 		s += " (" + note + ")"
 	}
 	return s
+}
+
+// ActiveAt reports whether the rule is enabled and has not expired at now.
+func (r AssetInterceptRule) ActiveAt(now time.Time) bool {
+	return r.Enabled && (r.ExpiresAt == nil || r.ExpiresAt.After(now))
 }
 
 // matchOne reports whether a single enabled rule matches the given domain/IP/URL candidates, returning the specific value matched.
@@ -100,11 +106,12 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	return "", false
 }
 
-// MatchAssetInterceptRules returns the first enabled rule that matches the given domain/IP/URL candidates, plus the specific value matched.
+// MatchAssetInterceptRules returns the first active rule that matches the given domain/IP/URL candidates, plus the specific value matched.
 // Used by insert_assets to match raw input (an assetInputItem not yet persisted).
 func MatchAssetInterceptRules(rules []AssetInterceptRule, domains, ips, urls []string) (AssetInterceptRule, string, bool) {
+	now := time.Now()
 	for _, r := range rules {
-		if !r.Enabled {
+		if !r.ActiveAt(now) {
 			continue
 		}
 		if v, ok := matchOne(r, domains, ips, urls); ok {
@@ -159,10 +166,11 @@ func (a *Asset) InterceptLabel() string {
 	return fmt.Sprintf("asset#%d[%s] %s", a.ID, a.Type, target)
 }
 
-// hasEnabledRule reports whether the rule set contains any enabled rule.
+// hasEnabledRule reports whether the rule set contains any currently active rule.
 func hasEnabledRule(rules []AssetInterceptRule) bool {
+	now := time.Now()
 	for _, r := range rules {
-		if r.Enabled {
+		if r.ActiveAt(now) {
 			return true
 		}
 	}
