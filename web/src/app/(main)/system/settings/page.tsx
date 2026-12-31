@@ -1207,6 +1207,12 @@ export default function SystemSettingsPage() {
                                   {c.result.via.toUpperCase()}
                                 </span>
                               )}
+                              {c.result.scope && c.result.scope.length > 0 && (
+                                <span className="text-muted-foreground" title={t("settings.hopScopeHint")}>
+                                  {" "}
+                                  · {t("settings.hopScope", { scope: c.result.scope.join(", ") })}
+                                </span>
+                              )}
                             </span>
                           ) : (
                             // Show only the first address's reason: refused = proxy not running, timeout = no

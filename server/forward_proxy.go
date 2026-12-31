@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,10 +16,17 @@ import (
 	"time"
 
 	"golang.org/x/net/proxy"
+
+	"github.com/Autumn-27/artex/hoplink"
 )
 
 // dynamicForwardProxy is a credential-free, stable local proxy. Each request
 // resolves the current upstream, so pool switches do not rebuild agents or MCP.
+//
+// It is also the only way to a hop. A hop's address carries a pin that no
+// ordinary proxy client checks, so nothing else in the program is given that
+// address: the recorder, the agents' tools and the verifier are pointed here,
+// and the pinned connection is made here.
 type dynamicForwardProxy struct {
 	ln      net.Listener
 	addr    string
@@ -29,6 +38,68 @@ type dynamicForwardProxy struct {
 	conns   map[net.Conn]struct{}
 	ctx     context.Context
 	cancel  context.CancelFunc
+	// upstreamFailed hears of a hop that could not be used. The recorder
+	// reports its own upstream failures; behind this forwarder it sees only a
+	// refused tunnel, so the forwarder reports what it saw itself.
+	upstreamFailed func(error)
+	refused        map[string]time.Time
+}
+
+// setUpstreamFailed sets who hears that the hop could not be used.
+func (p *dynamicForwardProxy) setUpstreamFailed(fn func(error)) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.upstreamFailed = fn
+	p.mu.Unlock()
+}
+
+// answerHopError tells the client why the hop opened no tunnel. A destination
+// outside the hop's scope is not a failure of the proxy: it is answered as
+// forbidden, and nothing is told to the code that rotates or pauses on a dead
+// proxy. A target the hop could not reach is the target's failure. Only a hop
+// that cannot be reached, shows another key or does not take the token is
+// reported as a failed upstream.
+func (p *dynamicForwardProxy) answerHopError(w http.ResponseWriter, target string, err error) {
+	var refused *hoplink.Refused
+	if errors.As(err, &refused) {
+		p.noteRefusal(target, refused.Reason)
+		http.Error(w, "outside the scope of the hop: "+refused.Reason, http.StatusForbidden)
+		return
+	}
+	if hoplink.Failed(err) {
+		p.mu.Lock()
+		fn := p.upstreamFailed
+		p.mu.Unlock()
+		if fn != nil {
+			go fn(err)
+		}
+	}
+	http.Error(w, "proxy unavailable", http.StatusBadGateway)
+}
+
+// noteRefusal logs a destination the hop refused, once a minute for each: an
+// agent that keeps trying an address outside the scope would otherwise fill
+// the log.
+func (p *dynamicForwardProxy) noteRefusal(target, reason string) {
+	now := time.Now()
+	p.mu.Lock()
+	if p.refused == nil {
+		p.refused = map[string]time.Time{}
+	}
+	last, seen := p.refused[target]
+	fresh := !seen || now.Sub(last) > time.Minute
+	if fresh {
+		if len(p.refused) >= 512 {
+			clear(p.refused)
+		}
+		p.refused[target] = now
+	}
+	p.mu.Unlock()
+	if fresh {
+		log.Printf("[proxy] the hop refused %s: %s", target, reason)
+	}
 }
 
 func newDynamicForwardProxy(current func() string) (*dynamicForwardProxy, error) {
@@ -89,13 +160,34 @@ func (p *dynamicForwardProxy) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	tr := &http.Transport{Proxy: nil}
+	// The transport dials in a goroutine of its own, which may outlive the
+	// request; what the hop said comes back through a channel.
+	hopErr := make(chan error, 1)
+	viaHop := false
 	if up != "" {
 		u, err := url.Parse(up)
 		if err != nil {
 			http.Error(w, "proxy unavailable", 502)
 			return
 		}
-		if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
+		if hoplink.IsHop(u) {
+			link, err := hoplink.Parse(u)
+			if err != nil {
+				http.Error(w, "proxy unavailable", 502)
+				return
+			}
+			viaHop = true
+			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := link.DialContext(ctx, network, addr)
+				if err != nil {
+					select {
+					case hopErr <- err:
+					default:
+					}
+				}
+				return c, err
+			}
+		} else if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
 			d, err := socksDialer(u)
 			if err != nil {
 				http.Error(w, "proxy unavailable", 502)
@@ -123,6 +215,14 @@ func (p *dynamicForwardProxy) serveHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	resp, err := tr.RoundTrip(rr)
 	if err != nil {
+		if viaHop {
+			select {
+			case said := <-hopErr:
+				p.answerHopError(w, rr.URL.Host, said)
+				return
+			default:
+			}
+		}
 		http.Error(w, "proxy unavailable", 502)
 		return
 	}
@@ -145,12 +245,21 @@ func (p *dynamicForwardProxy) serveConnect(w http.ResponseWriter, r *http.Reques
 	target := r.Host
 	var conn net.Conn
 	var err error
+	viaHop := false
 	if up == "" {
 		conn, err = (&net.Dialer{Timeout: 10 * time.Second}).DialContext(r.Context(), "tcp", target)
 	} else {
 		u, e := url.Parse(up)
 		if e != nil {
 			err = e
+		} else if hoplink.IsHop(u) {
+			// Before the other schemes: an address with a pin never reaches a
+			// client that would not check it.
+			var link *hoplink.Link
+			if link, err = hoplink.Parse(u); err == nil {
+				viaHop = true
+				conn, err = link.Dial(r.Context(), target)
+			}
 		} else if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
 			d, e := socksDialer(u)
 			if e != nil {
@@ -163,6 +272,10 @@ func (p *dynamicForwardProxy) serveConnect(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if err != nil {
+		if viaHop {
+			p.answerHopError(w, target, err)
+			return
+		}
 		http.Error(w, "proxy unavailable", 502)
 		return
 	}

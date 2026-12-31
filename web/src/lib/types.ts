@@ -2181,8 +2181,10 @@ export interface IntelligencePage {
 export interface EgressProbeResult {
   ok: boolean;
   exit_ip?: string;
-  via?: "direct" | "http" | "https" | "socks5";
+  via?: "direct" | "http" | "https" | "socks5" | "hop";
   via_label?: string;
+  // What a hop says it sends to. Only the probe of a hop has it.
+  scope?: string[];
   latency_ms: number;
   error?: string;
   // Per-address details: distinguishes "cannot reach the proxy" from "proxy reachable but no outbound access".

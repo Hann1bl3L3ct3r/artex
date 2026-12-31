@@ -482,7 +482,9 @@ func (s *Server) verifierProxy() *url.URL {
 		raw = strings.TrimSpace(s.m.ProxyAddr())
 	}
 	if raw == "" {
-		raw = strings.TrimSpace(s.m.GlobalProxy())
+		// A hop is reached through the local forwarder, like everything else
+		// that is not the forwarder itself.
+		raw = strings.TrimSpace(s.m.dialableProxy(s.m.GlobalProxy()))
 	}
 	if raw == "" {
 		return nil

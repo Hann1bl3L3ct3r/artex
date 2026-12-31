@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/hoplink"
 	"github.com/Autumn-27/artex/internal/httpidentity"
 	"github.com/Autumn-27/artex/internal/toolguard"
 	"github.com/Autumn-27/norma/permission"
@@ -510,6 +512,18 @@ func (s *Server) httpProxyTransport(spec httpExec) *http.Transport {
 	}
 	if proxyStr == "" {
 		return nil
+	}
+	if hoplink.IsHopAddress(proxyStr) {
+		// A hop is dialled here, with its pin. Handing its address to the
+		// transport as a proxy would have the certificate checked against the
+		// system's authorities, which a hop's never passes.
+		link, err := hoplink.ParseAddress(proxyStr)
+		if err != nil {
+			// Not nil: nil means a direct connection, and an address meant for
+			// a hop must not end as one.
+			return &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, err }}
+		}
+		return &http.Transport{DialContext: link.DialContext}
 	}
 	pu, err := url.Parse(proxyStr)
 	if err != nil {

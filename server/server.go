@@ -223,6 +223,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if m.traffic != nil {
 		m.traffic.SetUpstreamFailureHandler(s.handleProxyTrafficFailure)
 	}
+	// Behind the local forwarder the recorder cannot tell a hop that is gone
+	// from a tunnel that was refused, so the forwarder reports the first itself.
+	m.forwardProxy.setUpstreamFailed(s.handleProxyTrafficFailure)
 	// Wire DB-stored prompt templates into the agents (new design §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
 	if m.pg != nil {

@@ -21,6 +21,7 @@ import (
 	"github.com/Autumn-27/artex/decoy"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/hoplink"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/oast"
 	"github.com/Autumn-27/artex/traffic"
@@ -748,8 +749,8 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	m.initProxyPool()
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			log.Printf("[proxy] global proxy %q is invalid, ignored: %v", m.globalProxy, err)
+		if err := m.traffic.SetUpstreamProxy(m.dialableProxy(m.globalProxy)); err != nil {
+			log.Printf("[proxy] global proxy %q is invalid, ignored: %v", maskSecrets(m.globalProxy), err)
 		}
 	}
 	// Out-of-band callback listener (default off; ARTEX_OAST=1). It binds only to
@@ -1236,13 +1237,40 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 	m.globalProxy = raw
 	m.mu.Unlock()
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(raw); err != nil {
+		if err := m.traffic.SetUpstreamProxy(m.dialableProxy(raw)); err != nil {
 			return err
 		}
 	}
 	m.syncBrowserMCPProxy()
 	return nil
 }
+
+// dialableProxy is the form of the active upstream that an ordinary proxy
+// client may be given. For every proxy but a hop that is the address itself.
+// A hop's address carries a pin such a client does not check, so what is given
+// out in its place is the local forwarder, which follows the active upstream
+// and makes the pinned connection. raw has to be the active upstream, or the
+// one about to become it: the forwarder knows no other.
+func (m *Manager) dialableProxy(raw string) string {
+	if !hoplink.IsHopAddress(raw) {
+		return raw
+	}
+	if m.forwardProxy == nil {
+		noForwarderLogged.Do(func() {
+			log.Printf("[proxy] a hop is configured but the local forwarder is not running: traffic for the targets fails and is not sent from this host's own address")
+		})
+		return noForwarder
+	}
+	return m.forwardProxy.Addr()
+}
+
+// noForwarder stands in for a hop while the local forwarder is not running.
+// Nothing here can reach a hop then, and a recorder left with no upstream
+// connects directly, from the address a hop was configured to keep out of the
+// target's logs. Nothing listens on port 0, so what is sent this way fails.
+const noForwarder = "http://127.0.0.1:0"
+
+var noForwarderLogged sync.Once
 
 func (m *Manager) Close() error {
 	if m.forwardProxy != nil {

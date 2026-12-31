@@ -31,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/hoplink"
 	"github.com/Autumn-27/artex/replay"
 	"github.com/Autumn-27/artex/waf"
 	"github.com/Autumn-27/norma/permission"
@@ -335,6 +336,13 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	if err != nil {
 		return err
 	}
+	if hoplink.IsHop(u) {
+		// go-mitmproxy checks no certificate of an upstream proxy and knows no
+		// pin: given a hop's address it would hand the token to whoever answers.
+		// A hop is reached through the caller's own forwarder, which holds the
+		// pinned connection, and the recorder is pointed at that forwarder.
+		return errors.New("a hop cannot be the recorder's own upstream; it is reached through the local forwarder")
+	}
 	t.upstream.Store(u)
 	return nil
 }
@@ -363,6 +371,8 @@ func (t *Traffic) reportUpstreamFailure(err error) {
 // ValidateProxyURL parses and checks a proxy URL (http/https/socks5, optional
 // user:pass), returning the parsed URL. Exposed so callers can validate a global
 // proxy before persisting it even when the traffic proxy itself is disabled.
+// An address that carries a pin is the address of a hop (package hoplink) and
+// has to be a whole one: https, a port, the token and the pin.
 func ValidateProxyURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -378,6 +388,11 @@ func ValidateProxyURL(raw string) (*url.URL, error) {
 	}
 	if u.Host == "" {
 		return nil, fmt.Errorf("proxy %q is missing a host", raw)
+	}
+	if hoplink.IsHop(u) {
+		if _, err := hoplink.Parse(u); err != nil {
+			return nil, fmt.Errorf("proxy %q is not the address of a hop: %w", raw, err)
+		}
 	}
 	return u, nil
 }

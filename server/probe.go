@@ -128,6 +128,8 @@ func (s *Server) upstreamProxy() *url.URL {
 	if (raw != "" || s.m.proxyPoolConfigured.Load()) && s.m.forwardProxy != nil {
 		raw = s.m.forwardProxy.Addr()
 	}
+	// Only a hop with no forwarder to reach it through is changed by this.
+	raw = s.m.dialableProxy(raw)
 	if raw == "" {
 		return nil
 	}

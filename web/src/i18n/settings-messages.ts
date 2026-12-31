@@ -189,7 +189,7 @@ export const settingsMessages = {
   "settings.proxyUnconfigured": "Not configured · Target traffic connects directly",
   "settings.howProxyWorks": "How the proxy works",
   "settings.howProxyWorksHelp":
-    "With traffic capture enabled, this proxy is upstream of the capture proxy. Otherwise, it is provided to Agent bash / WebFetch requests. HTTP, HTTPS and SOCKS5 are supported, with optional credentials. When capture is disabled, command-line tools must support ALL_PROXY to use SOCKS5; tools such as Python urllib may not support it. Enable traffic capture to avoid this limitation.",
+    "With traffic capture enabled, this proxy is upstream of the capture proxy. Otherwise, it is provided to Agent bash / WebFetch requests. HTTP, HTTPS and SOCKS5 are supported, with optional credentials. The address a hop prints (https with a pin) is taken here as well: a hop sends only to the destinations it was started with, so anything else an agent asks for is refused. When capture is disabled, command-line tools must support ALL_PROXY to use SOCKS5; tools such as Python urllib may not support it. Enable traffic capture to avoid this limitation.",
   "settings.reconnection": "Reconnection after failure",
   "settings.reconnectionHelp":
     "Tasks paused by a proxy failure retry according to this policy. After all attempts are exhausted, tasks remain paused and can be resumed manually.",
@@ -217,6 +217,9 @@ export const settingsMessages = {
   "settings.outboundIpHint": "The public-facing outbound IP returned by the probe service",
   "settings.latencyHint": "Full round-trip time from ARTEX to the response, including the proxy hop when used",
   "settings.viaPrefix": " · via ",
+  "settings.hopScope": "sends only to {{scope}}",
+  "settings.hopScopeHint":
+    "The destinations this hop was started with. It refuses every other one, and the address shown is the one the hop was reached at.",
   "settings.proxyPool": "Proxy pool",
   "settings.currentProxyPrefix": "Current: ",
   "settings.selectedProxy": "Selected proxy",
