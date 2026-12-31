@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -45,7 +44,12 @@ func (s *Server) assetInterceptCreateRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.CreateAssetInterceptRule(req.Kind, req.Pattern, req.Note, req.Enabled, resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes))
+	expiresAt, _, err := resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes, true)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	rule, err := pg.CreateAssetInterceptRule(req.Kind, req.Pattern, req.Note, req.Enabled, expiresAt)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -72,7 +76,12 @@ func (s *Server) assetInterceptUpdateRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.UpdateAssetInterceptRule(id, req.Kind, req.Pattern, req.Note, req.Enabled, resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes))
+	expiry, err := updateRuleExpiry(req.ExpiresAt, req.TTLMinutes)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	rule, err := pg.UpdateAssetInterceptRule(id, req.Kind, req.Pattern, req.Note, req.Enabled, expiry...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -124,12 +133,12 @@ func (s *Server) assetInterceptToggleRule(w http.ResponseWriter, r *http.Request
 // --- helpers ---
 
 type assetInterceptRuleReq struct {
-	Enabled    bool       `json:"enabled"`
-	Kind       string     `json:"kind"`
-	Pattern    string     `json:"pattern"`
-	Note       string     `json:"note"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	TTLMinutes int        `json:"ttl_minutes,omitempty"`
+	Enabled    bool         `json:"enabled"`
+	Kind       string       `json:"kind"`
+	Pattern    string       `json:"pattern"`
+	Note       string       `json:"note"`
+	ExpiresAt  optionalTime `json:"expires_at"`
+	TTLMinutes int          `json:"ttl_minutes,omitempty"`
 }
 
 // validateAssetInterceptRuleReq normalizes and validates a rule. It trims the

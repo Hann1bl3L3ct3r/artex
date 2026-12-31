@@ -3,7 +3,6 @@ package server
 import (
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -12,13 +11,13 @@ import (
 // action=block intercepts (testing forbidden), action=allow permits (allowlist). For the enforcement decision see db.EvaluateAssetGate.
 
 type taskInterceptRuleReq struct {
-	Enabled    bool       `json:"enabled"`
-	Action     string     `json:"action"` // block | allow
-	Kind       string     `json:"kind"`
-	Pattern    string     `json:"pattern"`
-	Note       string     `json:"note"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	TTLMinutes int        `json:"ttl_minutes,omitempty"`
+	Enabled    bool         `json:"enabled"`
+	Action     string       `json:"action"` // block | allow
+	Kind       string       `json:"kind"`
+	Pattern    string       `json:"pattern"`
+	Note       string       `json:"note"`
+	ExpiresAt  optionalTime `json:"expires_at"`
+	TTLMinutes int          `json:"ttl_minutes,omitempty"`
 }
 
 // validateTaskInterceptRuleReq normalizes and validates; it reuses the global rules' kind/pattern validator.
@@ -38,7 +37,9 @@ func validateTaskInterceptRuleReq(req *taskInterceptRuleReq) error {
 }
 
 // buildTaskInterceptRules validates the task-level rules entered at task creation and converts them to the db input shape.
-func buildTaskInterceptRules(reqs []taskInterceptRuleReq) ([]db.TaskInterceptRuleInput, error) {
+// For a task, ttl_minutes becomes an expiry counted from now. For a template (forTemplate) it is stored as it is,
+// so that the clock starts when a task is created from the template and not when the template was saved.
+func buildTaskInterceptRules(reqs []taskInterceptRuleReq, forTemplate bool) ([]db.TaskInterceptRuleInput, error) {
 	if len(reqs) == 0 {
 		return nil, nil
 	}
@@ -48,14 +49,17 @@ func buildTaskInterceptRules(reqs []taskInterceptRuleReq) ([]db.TaskInterceptRul
 		if err := validateTaskInterceptRuleReq(&rq); err != nil {
 			return nil, err
 		}
-		out = append(out, db.TaskInterceptRuleInput{
-			Enabled:   rq.Enabled,
-			Action:    rq.Action,
-			Kind:      rq.Kind,
-			Pattern:   rq.Pattern,
-			Note:      rq.Note,
-			ExpiresAt: resolveRuleExpiry(rq.ExpiresAt, rq.TTLMinutes),
-		})
+		in := db.TaskInterceptRuleInput{Enabled: rq.Enabled, Action: rq.Action, Kind: rq.Kind, Pattern: rq.Pattern, Note: rq.Note}
+		expiresAt, _, err := resolveRuleExpiry(rq.ExpiresAt, rq.TTLMinutes, true)
+		if err != nil {
+			return nil, fmt.Errorf("rule %q: %w", rq.Pattern, err)
+		}
+		if forTemplate && rq.ExpiresAt.Time == nil {
+			in.TTLMinutes = rq.TTLMinutes
+		} else {
+			in.ExpiresAt = expiresAt
+		}
+		out = append(out, in)
 	}
 	return out, nil
 }
@@ -100,7 +104,12 @@ func (s *Server) taskInterceptCreateRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.Assets().CreateTaskInterceptRule(taskID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled, resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes))
+	expiresAt, _, err := resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes, true)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	rule, err := pg.Assets().CreateTaskInterceptRule(taskID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled, expiresAt)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -132,7 +141,12 @@ func (s *Server) taskInterceptUpdateRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.Assets().UpdateTaskInterceptRule(taskID, ruleID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled, resolveRuleExpiry(req.ExpiresAt, req.TTLMinutes))
+	expiry, err := updateRuleExpiry(req.ExpiresAt, req.TTLMinutes)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	rule, err := pg.Assets().UpdateTaskInterceptRule(taskID, ruleID, req.Action, req.Kind, req.Pattern, req.Note, req.Enabled, expiry...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

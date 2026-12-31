@@ -1515,6 +1515,8 @@ export interface AssetInterceptRuleInput {
   note: string;
   enabled: boolean;
   expires_at?: string | null;
+  // Minutes until the rule expires. A task counts them from its creation; a template stores them as they are.
+  ttl_minutes?: number;
 }
 
 export interface AssetInterceptRule {

@@ -1940,7 +1940,7 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 		return nil, &taskCreateError{400, fmt.Sprintf("invalid linked companies: at most %d valid companies can be selected", db.MaxTaskCompanyCount)}
 	}
 	req.CompanyIDs = companyIDs
-	interceptRules, err := buildTaskInterceptRules(req.InterceptRules)
+	interceptRules, err := buildTaskInterceptRules(req.InterceptRules, false)
 	if err != nil {
 		return nil, &taskCreateError{400, "invalid task-level intercept rules: " + err.Error()}
 	}

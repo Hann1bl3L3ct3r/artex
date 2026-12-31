@@ -61,6 +61,10 @@ func scanInterceptRule(row interface{ Scan(...any) error }) (InterceptRule, erro
 	return r, err
 }
 
+// The Update functions of the three rule tables take the expiry as an optional
+// argument. Left out, the stored expiry stays as it is; passed, it replaces the
+// stored one, and nil removes it. firstTimePtr and len(vals) > 0 feed the
+// CASE in their UPDATE statements.
 func firstTimePtr(vals []*time.Time) *time.Time {
 	if len(vals) == 0 {
 		return nil
@@ -103,10 +107,10 @@ UPDATE intercept_rules
    SET name=$2, enabled=$3, priority=$4, match_target=$5,
        match_type=$6, pattern=$7, action=$8, message=$9,
        timeout_enabled=$10, timeout_seconds=$11, timeout_action=$12,
-       expires_at=$13
+       expires_at=CASE WHEN $14::boolean THEN $13::timestamptz ELSE expires_at END
 WHERE id=$1
 RETURNING `+interceptRuleCols,
-		id, name, enabled, priority, matchTarget, matchType, pattern, action, message, timeoutEnabled, timeoutSeconds, timeoutAction, firstTimePtr(expiresAt))
+		id, name, enabled, priority, matchTarget, matchType, pattern, action, message, timeoutEnabled, timeoutSeconds, timeoutAction, firstTimePtr(expiresAt), len(expiresAt) > 0)
 	return scanInterceptRule(row)
 }
 
