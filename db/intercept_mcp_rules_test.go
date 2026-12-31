@@ -109,7 +109,7 @@ func TestMCPActRulePatterns(t *testing.T) {
 			}
 		}
 	}
-	for _, rule := range defaultInterceptRulesV10 {
+	for _, rule := range defaultInterceptRulesV11 {
 		if !seen[rule.name] {
 			t.Errorf("%s has no pattern cases", rule.name)
 		}
@@ -143,7 +143,7 @@ func askRulesOnToolNames(t *testing.T) map[string]*regexp.Regexp {
 		out[rule.name] = re
 	}
 	if len(out) < 4 {
-		t.Fatalf("%d rules hold a tool by its name; the v9 rule and the three of v10 are expected", len(out))
+		t.Fatalf("%d rules hold a tool by its name; the v10 rule and the three of v11 are expected", len(out))
 	}
 	return out
 }
@@ -220,7 +220,7 @@ func TestCatalogueToolsThatReadOrAnnotatePass(t *testing.T) {
 			t.Errorf("%s is held by %v", name, by)
 		}
 	}
-	// Known and accepted: the v9 rule reads the word payload in this name, so
+	// Known and accepted: the v10 rule reads the word payload in this name, so
 	// asking Burp for a Collaborator address waits for the operator too. It is
 	// pinned here so that a change to it is seen.
 	if by := heldBy(rules, "mcp__burp__generate_collaborator_payload"); len(by) != 1 {

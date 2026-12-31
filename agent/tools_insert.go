@@ -749,7 +749,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.submitProof(),
 		// asset management (handlers guard nil store internally).
 		// add_company_scope is not given to workers: defining a company's asset scope is the job of the planner/main agent/Auto, a worker only carries out exploration.
-		t.insertAssets(), t.ingestScanOutput(), t.listAssets(),
+		t.insertAssets(), t.ingestScanOutput(), t.ingestOpenAPISurface(), t.listAssets(),
+		// Deterministic protocol verifiers (JWT audit, GraphQL introspection/suggestions, synchronized race barrier).
+		t.verifyJWT(), t.verifyGraphQL(), t.raceHTTP(),
 		// decoy_check: compare a banner, command output or a found credential with the defaults of
 		// honeypot products and with known canary tokens, before relying on it.
 		t.decoyCheck(),

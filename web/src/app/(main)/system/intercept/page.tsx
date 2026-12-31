@@ -158,6 +158,8 @@ type RuleForm = {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
+  expires_at: string | null;
+  ttl_preset: string;
 };
 
 const defaultForm = (): RuleForm => ({
@@ -172,7 +174,20 @@ const defaultForm = (): RuleForm => ({
   timeout_enabled: true,
   timeout_seconds: 60,
   timeout_action: "deny",
+  expires_at: null,
+  ttl_preset: "never",
 });
+
+function formatRuleExpiry(expiresAt?: string | null): { label: string; expired: boolean } | null {
+  if (!expiresAt) return null;
+  const ts = Date.parse(expiresAt);
+  if (Number.isNaN(ts)) return null;
+  const expired = ts <= Date.now();
+  return {
+    label: expired ? "Expired" : `Expires ${new Date(ts).toLocaleString()}`,
+    expired,
+  };
+}
 
 // ---- small components ----
 
@@ -684,6 +699,8 @@ export default function InterceptPage() {
       timeout_enabled: rule.timeout_enabled,
       timeout_seconds: rule.timeout_seconds,
       timeout_action: rule.timeout_action,
+      expires_at: rule.expires_at ?? null,
+      ttl_preset: rule.expires_at ? "keep" : "never",
     });
     setRegexErr("");
     setOpen(true);
@@ -702,13 +719,22 @@ export default function InterceptPage() {
       toast.error(ui("screen.2e4e9e4fef8f52"));
       return;
     }
+    const { ttl_preset, ...rest } = form;
+    // Only an allow rule is time-boxed. A rule that denies or asks stays in force until it is switched off.
+    const mayExpire = form.action === "allow";
+    const ttlMinutes = !mayExpire || ttl_preset === "never" || ttl_preset === "keep" ? 0 : Number(ttl_preset);
+    const payload = {
+      ...rest,
+      expires_at: mayExpire && ttl_preset === "keep" ? form.expires_at : null,
+      ...(ttlMinutes > 0 ? { ttl_minutes: ttlMinutes } : {}),
+    };
     setSaving(true);
     try {
       if (editing) {
-        await api.updateInterceptRule(editing.id, form);
+        await api.updateInterceptRule(editing.id, payload);
         toast.success(ui("screen.752a9908bb6690"));
       } else {
-        await api.createInterceptRule(form);
+        await api.createInterceptRule(payload);
         toast.success(ui("screen.f89afbf2a0241b"));
       }
       setOpen(false);
@@ -875,7 +901,23 @@ export default function InterceptPage() {
                         <TableCell>
                           <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
                         </TableCell>
-                        <TableCell className="font-medium text-sm">{rule.name}</TableCell>
+                        <TableCell className="font-medium text-sm">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{rule.name}</span>
+                            {(() => {
+                              const exp = formatRuleExpiry(rule.expires_at);
+                              if (!exp) return null;
+                              return (
+                                <Badge
+                                  variant={exp.expired ? "destructive" : "outline"}
+                                  className="px-1.5 py-0 text-[10px] font-normal"
+                                >
+                                  {exp.label}
+                                </Badge>
+                              );
+                            })()}
+                          </div>
+                        </TableCell>
                         <TableCell>
                           <span className="text-xs text-muted-foreground">
                             {rule.match_target === "tool_name"
@@ -1071,6 +1113,36 @@ export default function InterceptPage() {
             )}
 
             <Separator />
+
+            {form.action === "allow" ? (
+              <Field label="Expiration (optional)">
+                <Select value={form.ttl_preset} onValueChange={(v) => set({ ttl_preset: v })}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="never">Never expires</SelectItem>
+                    {form.expires_at ? (
+                      <SelectItem value="keep">
+                        Keep current ({new Date(form.expires_at).toLocaleString()})
+                      </SelectItem>
+                    ) : null}
+                    <SelectItem value="15">15 minutes</SelectItem>
+                    <SelectItem value="60">1 hour</SelectItem>
+                    <SelectItem value="240">4 hours</SelectItem>
+                    <SelectItem value="1440">24 hours</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  A time-boxed allow rule stops matching the moment it expires, without a restart.
+                </p>
+              </Field>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                Only an allow rule can expire. A rule that denies or asks stays in force until it is switched off or
+                removed.
+              </p>
+            )}
 
             <div className="flex items-center gap-3">
               <Switch id="rule-enabled" checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} />

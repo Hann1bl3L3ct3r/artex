@@ -64,6 +64,20 @@ func WithTaskContext(ctx context.Context, taskID, agentName string, emit func(db
 	return ctx
 }
 
+// TaskIDFromContext returns the task ID injected via WithTaskContext ("" if absent).
+func TaskIDFromContext(ctx context.Context) string {
+	info, _ := ctx.Value(taskInfoCtxKey).(taskCtxInfo)
+	return info.taskID
+}
+
+// AgentNameFromContext returns the name of the agent a tool call belongs to, as
+// injected via WithTaskContext ("" if absent). For a worker it names the worker
+// and its intent, so it tells one worker of a task from another.
+func AgentNameFromContext(ctx context.Context) string {
+	info, _ := ctx.Value(taskInfoCtxKey).(taskCtxInfo)
+	return info.agentName
+}
+
 func taskInfoFromCtx(ctx context.Context) (taskID, agentName string) {
 	if v, ok := ctx.Value(taskInfoCtxKey).(taskCtxInfo); ok {
 		return v.taskID, v.agentName
@@ -146,6 +160,10 @@ var defaultEnabledTools = []string{
 	"deepseek_search", "deepseek_fetch",
 	"shell_open", "shell_send",
 	"Write", "Edit", "MultiEdit",
+	// The verifier tools that send requests of the agent's making. Without them
+	// here a request that Bash would have to get past the rules and the judge
+	// goes out through race_http unasked.
+	"verify_graphql", "race_http",
 	"create_custom_tool", "update_custom_tool",
 	"create_mcp", "update_mcp",
 	ClassCustomTools, ClassMCPTools,
@@ -199,9 +217,14 @@ var toolClassAdditionsV1 = []string{
 // deepseek_search and deepseek_fetch; a saved setting that intercepts web_search
 // or WebFetch must keep covering them, otherwise searches and fetches made
 // through that backend would skip the rules and the judge.
+//
+// verify_graphql and race_http are listed under WebFetch for a related reason:
+// a setting saved before those tools existed cannot name them, and an operator
+// who chose to intercept the agent's HTTP requests chose it for every tool that
+// sends one.
 var interceptToolAliases = map[string][]string{
 	"web_search": {"deepseek_search"},
-	"WebFetch":   {"deepseek_fetch"},
+	"WebFetch":   {"deepseek_fetch", "verify_graphql", "race_http"},
 }
 
 // New creates an Interceptor backed by d. The rule cache is lazy-loaded on
@@ -703,9 +726,27 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 	if err != nil || len(rules) == 0 {
 		return Decision{}, false
 	}
-	values := inputStrings(input)
+	// plain is the call as the agent wrote it. values adds the decoded views of a
+	// shell command: each command of it on its own, unquoted. A deny or an ask
+	// rule is tried against all of them, so that quoting or chaining does not
+	// hide a command from it. An allow rule is tried against the call as written
+	// only: matched against one command of "nmap -sV 10.0.0.5; rm -rf ~", an
+	// anchored rule that allows nmap would let the whole line through.
+	plain := inputStrings(input)
+	values := plain
+	if decoded := decodeShellInputs(toolName, input); len(decoded) > 0 {
+		values = append(append(make([]string, 0, len(plain)+len(decoded)), plain...), decoded...)
+	}
+	now := time.Now()
 	for _, r := range rules {
-		if ruleMatches(r, toolName, input, values) {
+		if !r.ActiveAt(now) {
+			continue
+		}
+		candidates := values
+		if r.Action == "allow" {
+			candidates = plain
+		}
+		if ruleMatches(r, toolName, input, candidates) {
 			msg := r.Message
 			if msg == "" {
 				msg = defaultMessage(r.Action, r.Name)

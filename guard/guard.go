@@ -10,7 +10,10 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -35,6 +38,7 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+	taint       *Taint                 // tracks untrusted-content prompt-injection taint per agent
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -45,11 +49,67 @@ func New() *Guard { return newGuard(nil) }
 func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
 
 func newGuard(ic *intercept.Interceptor) *Guard {
-	g := &Guard{attrib: map[string]int{}, interceptor: ic}
+	g := &Guard{
+		attrib:      map[string]int{},
+		interceptor: ic,
+		taint:       NewTaint(15*time.Minute, 128),
+	}
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).
 		On(hook.PostToolUse, g.postToolUse)
 	return g
+}
+
+// Taint returns the untrusted-content taint tracker attached to this Guard.
+func (g *Guard) Taint() *Taint { return g.taint }
+
+// taintKey names what a mark applies to: the agent whose context holds the
+// suspicious text. In a task that is one worker on one intent, so the other
+// workers of the task carry on; a mark on the whole task stopped all of them
+// for something only one of them had read.
+func taintKey(ctx context.Context) string {
+	if tid := intercept.TaskIDFromContext(ctx); tid != "" {
+		if agent := intercept.AgentNameFromContext(ctx); agent != "" {
+			return "task:" + tid + "/" + agent
+		}
+		return "task:" + tid
+	}
+	if cid := intercept.ConvIDFromContext(ctx); cid > 0 {
+		return "conv:" + strconv.FormatInt(cid, 10)
+	}
+	return "default"
+}
+
+func isUntrustedOutputTool(name string) bool {
+	switch name {
+	case "Bash", "WebFetch", "Read", "traffic_get", "traffic_blob", "shell_read", "shell_send", "shell_open":
+		return true
+	case "web_search", "deepseek_search", "deepseek_fetch", "oast_poll", "diff_identity":
+		// Search results and fetched pages are written by whoever runs the site, an
+		// OAST callback by whoever sent it, and a response diff quotes the target.
+		return true
+	case "verify_graphql", "race_http":
+		// Both return text the target wrote: schema names and error messages, and a sample of each response body.
+		return true
+	default:
+		return len(name) > 4 && name[:4] == "mcp_"
+	}
+}
+
+func isTaintEscalatedTool(name string) bool {
+	switch name {
+	case "Bash", "shell_open", "shell_send", "Write", "Edit", "MultiEdit":
+		return true
+	case "WebFetch", "deepseek_fetch":
+		// A fetch carries whatever the agent puts into the URL to whoever runs the host.
+		return true
+	case "verify_graphql", "race_http":
+		// They send a request whose URL, headers and body the agent chose, which is
+		// how poisoned content would carry data out.
+		return true
+	default:
+		return false
+	}
 }
 
 // Hooks returns the hook registry to attach to an agent session.
@@ -100,6 +160,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
+	if held, ok := g.taintDecision(ctx, ev.ToolName, dec, matched); ok {
+		dec, matched = held, true
+	}
 	if !matched {
 		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
 		// or unwired, keep current behavior and allow.
@@ -129,6 +192,8 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 			return g.block(ev.ToolName, systemBlockMessage("human approval was not granted (user rejected or approval timed out)"), "")
 		}
+		// An approval is for this call. A mark of the taint guard stays until its
+		// TTL ends: the text that raised it is still in the agent's context.
 		return hook.Result{}
 	}
 	return hook.Result{}
@@ -155,6 +220,54 @@ func deferredCall(ev hook.Event) (name string, params json.RawMessage, ok bool) 
 	return in.ToolName, in.Params, true
 }
 
+// taintAskTimeoutSeconds is how long a call held by the taint guard waits for
+// the operator before it is refused. It is the wait of the built-in ask rules.
+const taintAskTimeoutSeconds = 300
+
+// TaintAskPrefix starts the reason of every ask the taint guard raises. The
+// approval records take their decision source "guard" from it.
+const TaintAskPrefix = "[Guard]"
+
+// taintDecision returns the ask that holds a call of a tainted agent, and
+// whether there is one. It replaces "no rule matched" and it replaces an allow:
+// a rule that allows a tool was written for the agent's own work, not for what
+// a poisoned page asks the agent to do. A deny or an ask of a rule stands; it
+// already stops or holds the call.
+func (g *Guard) taintDecision(ctx context.Context, tool string, dec intercept.Decision, matched bool) (intercept.Decision, bool) {
+	if !isTaintEscalatedTool(tool) || (matched && dec.Action != "allow") {
+		return dec, false
+	}
+	mark, active := g.taint.Get(taintKey(ctx))
+	if !active {
+		return dec, false
+	}
+	return intercept.Decision{
+		RuleName:       "Untrusted content taint guard",
+		Action:         "ask",
+		Message:        taintAskMessage(mark, g.taint.now()),
+		TimeoutEnabled: true,
+		TimeoutSeconds: taintAskTimeoutSeconds,
+		TimeoutAction:  "deny",
+	}, true
+}
+
+// taintAskMessage is what the operator reads on the approval: what was found,
+// where, the text itself, and how long the agent stays held.
+func taintAskMessage(m TaintMark, now time.Time) string {
+	msg := TaintAskPrefix + " Suspected prompt injection in tool output this agent read"
+	if m.Tool != "" {
+		msg += " (" + m.Tool + ")"
+	}
+	msg += ": " + m.Reason + "."
+	if m.Evidence != "" {
+		msg += fmt.Sprintf(" It said: %q.", m.Evidence)
+	}
+	if left := m.Until.Sub(now); left > 0 {
+		msg += fmt.Sprintf(" Shell, file-write and outbound-request calls of this agent are held for another %d min.", int((left+time.Minute-1)/time.Minute))
+	}
+	return msg + " Approve only if this call is what the task needs."
+}
+
 // systemBlockMessage frames an intercept block as an ARTEX platform-governance
 // decision so the agent does not mistake it for a target-side defense.
 //
@@ -174,10 +287,19 @@ func systemBlockMessage(reason string) string {
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)
 
-// postToolUse is the Observer failure-attribution hook (G5): it classifies tool
-// results into blocked / error / ok so the planner can change strategy instead
-// of giving up at a WAF.
-func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
+// postToolUse performs two passive checks:
+//  1. Observer failure-attribution (G5): classifies Bash results into blocked/error/ok.
+//  2. Untrusted-content prompt-injection scan: taints the task/session when tool
+//     output contains agent-directed prompt-injection instructions.
+func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	if isUntrustedOutputTool(ev.ToolName) && len(ev.Result) > 0 {
+		if assessment := ScanUntrustedJSON(ev.Result); assessment.Suspicious {
+			key := taintKey(ctx)
+			g.taint.MarkOutput(key, TaintMark{Reason: assessment.Reason, Tool: ev.ToolName, Evidence: assessment.Signals[0].Evidence})
+			g.record(ev.ToolName, "taint", assessment.Reason, "")
+			log.Printf("[guard] output of %s flagged for %s: %s", ev.ToolName, key, assessment.Reason)
+		}
+	}
 	if ev.ToolName != "Bash" {
 		return hook.Result{}
 	}

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The v9 rules hold the fetch of third-party code and the step that would set
+// The v10 rules hold the fetch of third-party code and the step that would set
 // off a trap in a file from a target, and leave the ordinary work around them
 // alone.
 func TestArtifactRulePatterns(t *testing.T) {
@@ -220,7 +220,7 @@ func TestArtifactRulePatterns(t *testing.T) {
 		}
 	}
 
-	for _, rule := range defaultInterceptRulesV9 {
+	for _, rule := range defaultInterceptRulesV10 {
 		if !seen[rule.name] {
 			t.Errorf("%s has no pattern cases", rule.name)
 		}

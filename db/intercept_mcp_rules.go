@@ -1,12 +1,12 @@
 package db
 
-// Approval rules for MCP tools that act and whose names the v9 rule does not
+// Approval rules for MCP tools that act and whose names the v10 rule does not
 // read as running something. They were written for the servers of the MCP
 // catalogue (mcpcatalog), where each tool was read in the project's source,
 // and match by the tool's own name, so they hold for a server under any name
 // and for another server that offers a tool of the same name.
 //
-// The v9 rule already stops a tool with exec, run, eval, shell, command,
+// The v10 rule already stops a tool with exec, run, eval, shell, command,
 // spawn, kill, payload, exploit or listener as a part of its name. That
 // leaves three kinds a name does not give away.
 
@@ -34,9 +34,9 @@ const (
 
 const mcpRuleSuffix = " An operator who wants agents to work this way for an engagement can add an allow rule for the server's tools above this one, or disable this rule."
 
-// defaultInterceptRulesV10 is the rule set for MCP tools that act without
+// defaultInterceptRulesV11 is the rule set for MCP tools that act without
 // saying so in their name.
-var defaultInterceptRulesV10 = []interceptSeedRule{
+var defaultInterceptRulesV11 = []interceptSeedRule{
 	{
 		name:     "[Built-in] MCP tool that sends a request from another machine",
 		target:   "tool_name",
@@ -66,7 +66,7 @@ var defaultInterceptRulesV10 = []interceptSeedRule{
 	},
 }
 
-// seedDefaultInterceptRulesV10 adds the rules once, under its own flag.
-func (d *DB) seedDefaultInterceptRulesV10() error {
-	return d.seedToolRules("intercept_default_rules_v10", defaultInterceptRulesV10)
+// seedDefaultInterceptRulesV11 adds the rules once, under its own flag.
+func (d *DB) seedDefaultInterceptRulesV11() error {
+	return d.seedToolRules("intercept_default_rules_v11", defaultInterceptRulesV11)
 }

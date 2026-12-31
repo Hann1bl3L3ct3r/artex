@@ -222,8 +222,10 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 		if v == "" {
 			return ts, fmt.Errorf("invalid ip/cidr: %s", value)
 		}
-		if _, _, err := net.ParseCIDR(v); err != nil {
+		if _, ipnet, err := net.ParseCIDR(v); err != nil {
 			return ts, fmt.Errorf("invalid ip/cidr: %s", value)
+		} else if ones, _ := ipnet.Mask.Size(); ones == 0 {
+			return ts, fmt.Errorf("wildcard /0 CIDR scope is not allowed: %s", value)
 		}
 		ts.Net = v
 	case "icp", "keyword":

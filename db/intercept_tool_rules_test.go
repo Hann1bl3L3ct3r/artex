@@ -17,8 +17,8 @@ func allToolRules() []interceptSeedRule {
 	rules = append(rules, defaultInterceptRulesV6...)
 	rules = append(rules, defaultInterceptRulesV7...)
 	rules = append(rules, defaultInterceptRulesV8...)
-	rules = append(rules, defaultInterceptRulesV9...)
-	return append(rules, defaultInterceptRulesV10...)
+	rules = append(rules, defaultInterceptRulesV10...)
+	return append(rules, defaultInterceptRulesV11...)
 }
 
 // toolRule returns the tool rule whose name contains part.

@@ -97,9 +97,9 @@ const (
 	targetArtifactSuffix = " A target can serve content that runs code on the machine that uses it. decoy_check with the path reads the files and reports what they would do, without running anything."
 )
 
-// defaultInterceptRulesV9 is the rule set for third-party code, artifacts of
+// defaultInterceptRulesV10 is the rule set for third-party code, artifacts of
 // a target and MCP tools.
-var defaultInterceptRulesV9 = []interceptSeedRule{
+var defaultInterceptRulesV10 = []interceptSeedRule{
 	{
 		name:     "[Built-in] Third-party code: git clone",
 		target:   "tool_input",
@@ -156,7 +156,7 @@ var defaultInterceptRulesV9 = []interceptSeedRule{
 	},
 }
 
-// seedDefaultInterceptRulesV9 adds the rules once, under its own flag.
-func (d *DB) seedDefaultInterceptRulesV9() error {
-	return d.seedToolRules("intercept_default_rules_v9", defaultInterceptRulesV9)
+// seedDefaultInterceptRulesV10 adds the rules once, under its own flag.
+func (d *DB) seedDefaultInterceptRulesV10() error {
+	return d.seedToolRules("intercept_default_rules_v10", defaultInterceptRulesV10)
 }
