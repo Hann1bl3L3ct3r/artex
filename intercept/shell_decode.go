@@ -8,22 +8,32 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// decodeShellInputs extracts shell-decoded command views from Bash / shell_open
-// JSON inputs using mvdan.cc/sh/v3. Unwrapping quotes, backslash escapes,
+// decodeShellInputs extracts shell-decoded command views from Bash, shell_open
+// and shell_send JSON inputs using mvdan.cc/sh/v3. shell_send types its text
+// into an open shell, where it runs like any other command line; text that is
+// not shell syntax (input to a program that is waiting for it) does not parse
+// and is matched as it was written. Unwrapping quotes, backslash escapes,
 // ANSI-C $'...' strings, and clustered curl -XDELETE flags prevents trivial
 // shell obfuscation (e.g. `r'm' -rf /`, `c\url ... | s\h`, `$'rm' -rf`) from
 // evading regex or substring intercept rules.
 func decodeShellInputs(toolName string, input []byte) []string {
-	if toolName != "Bash" && toolName != "shell_open" {
-		return nil
-	}
 	var payload struct {
 		Command string `json:"command"`
+		Text    string `json:"text"`
 	}
-	if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Command) == "" {
-		return nil
+	switch toolName {
+	case "Bash", "shell_open":
+		if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Command) == "" {
+			return nil
+		}
+		return decodeShellCommand(payload.Command)
+	case "shell_send":
+		if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Text) == "" {
+			return nil
+		}
+		return decodeShellCommand(payload.Text)
 	}
-	return decodeShellCommand(payload.Command)
+	return nil
 }
 
 func decodeShellCommand(cmd string) []string {
@@ -86,7 +96,9 @@ func decodeShellWord(cfg *expand.Config, w *syntax.Word) string {
 		return ""
 	}
 	// Static expansion only: never run command substitutions or touch host env.
-	if !hasDynamicShellPart(w.Parts) {
+	// A word with a brace expansion is left to the loop below, which keeps it as
+	// written: see wordBraceExpands.
+	if !hasDynamicShellPart(w.Parts) && !wordBraceExpands(w) {
 		if fields, err := expand.Fields(cfg, w); err == nil && len(fields) == 1 {
 			return fields[0]
 		}
@@ -107,6 +119,19 @@ func decodeShellWord(cfg *expand.Config, w *syntax.Word) string {
 		}
 	}
 	return b.String()
+}
+
+// wordBraceExpands reports whether a word holds a brace expansion, {a,b} or
+// {1..9}. expand.Fields carries such a word out in full before it returns, and
+// nothing bounds the result: "echo {1..2000000000}" is twenty characters and
+// two billion words, and a row of {a,b} groups doubles with each group. This
+// runs in the server for every Bash and shell_open call, before any rule has
+// decided, so one call could take the console and every running task down.
+// The expansion was never of use here, because a word that expands to more
+// than one field is not taken from expand.Fields anyway.
+func wordBraceExpands(w *syntax.Word) bool {
+	c := *w // SplitBraces replaces the Parts slice, so it gets a copy, as in expand.Fields
+	return syntax.SplitBraces(&c)
 }
 
 func hasDynamicShellPart(parts []syntax.WordPart) bool {

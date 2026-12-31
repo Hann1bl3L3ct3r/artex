@@ -25,12 +25,16 @@ export default function SetupPage() {
   // the setup form to an instance that already has a password, and submitting it would overwrite the existing password.
   // In that case, close off the entry point.
   const [unavailable, setUnavailable] = useState(false);
+  // An instance started with ARTEX_SETUP_TOKEN takes its first password only together with that token.
+  const [setupTokenRequired, setSetupTokenRequired] = useState(false);
+  const [setupToken, setSetupToken] = useState("");
 
   useEffect(() => {
     api
       .authStatus()
-      .then(({ initialized }) => {
+      .then(({ initialized, setup_token_required }) => {
         if (initialized) router.replace("/login");
+        setSetupTokenRequired(Boolean(setup_token_required));
       })
       .catch((err) => {
         setError(err);
@@ -52,8 +56,9 @@ export default function SetupPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.initPassword(password);
-      auth.setToken(token);
+      const res = await api.initPassword(password, setupTokenRequired ? setupToken.trim() : undefined);
+      auth.setToken(res.token);
+      if (res.device_token) auth.setDeviceToken(res.device_token);
       router.replace("/function/tasks");
     } catch (err) {
       setError(err);
@@ -120,8 +125,26 @@ export default function SetupPage() {
                   autoComplete="new-password"
                 />
               </div>
+              {setupTokenRequired && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="setup-token">{t("auth.setupToken")}</Label>
+                  <Input
+                    id="setup-token"
+                    type="password"
+                    value={setupToken}
+                    onChange={(e) => setSetupToken(e.target.value)}
+                    placeholder={t("auth.setupTokenPlaceholder")}
+                    autoComplete="off"
+                  />
+                  <p className="text-muted-foreground text-xs">{t("auth.setupTokenHint")}</p>
+                </div>
+              )}
               {Boolean(error) && <p className="text-sm text-destructive">{localizedError(error, t)}</p>}
-              <Button type="submit" className="w-full" disabled={loading || !password || !confirm}>
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={loading || !password || !confirm || (setupTokenRequired && !setupToken.trim())}
+              >
                 {loading ? t("auth.saving") : t("auth.setupAndLogin")}
               </Button>
             </form>

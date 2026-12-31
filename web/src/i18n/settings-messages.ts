@@ -27,6 +27,25 @@ export const settingsMessages = {
   "llm.local.detected": "Answering now, {{n}} models listed",
   "llm.local.notDetected": "Not answering at {{url}}",
   "llm.local.custom": "Any other OpenAI-compatible server works too: fill in the address below.",
+  "mcp.tokenMissing": "Write the token after Bearer in the Authorization header, or remove the header.",
+  "mcp.catalog.title": "From the catalogue",
+  "mcp.catalog.hint":
+    "Servers of programs used next to this one. An entry fills in the form below. Its server runs where the program runs and you start it there; it is added switched off.",
+  "mcp.catalog.listening": "Something is listening at {{url}}",
+  "mcp.catalog.notListening": "Nothing is listening at {{url}} yet",
+  "mcp.catalog.added": "A server named {{name}} exists already",
+  "mcp.catalog.runs": "Where it runs",
+  "mcp.catalog.start": "Start it with",
+  "mcp.catalog.address": "ADDRESS is an address of that machine this host can reach.",
+  "mcp.catalog.notes": "Before you switch it on",
+  "mcp.catalog.gateway": "Needs a gateway",
+  "mcp.catalog.risk.changes": "Changes the analysis",
+  "mcp.catalog.risk.acts": "Acts on systems",
+  "mcp.catalog.actTools": "Held for your approval",
+  "mcp.catalog.source":
+    "Written against {{project}} at {{commit}} ({{license}}). Nothing of it is shipped or fetched here.",
+  "mcp.catalog.savedOff":
+    "{{name}} added, switched off. Start its server, switch it on, then choose the agents that see it.",
   "settings.category.traffic": "Traffic and security",
   "settings.category.trafficHint": "Traffic, proxies, screenshots and OPSEC",
   "settings.category.agent": "Agent behavior",
@@ -170,7 +189,7 @@ export const settingsMessages = {
   "settings.proxyUnconfigured": "Not configured · Target traffic connects directly",
   "settings.howProxyWorks": "How the proxy works",
   "settings.howProxyWorksHelp":
-    "With traffic capture enabled, this proxy is upstream of the capture proxy. Otherwise, it is provided to Agent bash / WebFetch requests. HTTP, HTTPS and SOCKS5 are supported, with optional credentials. When capture is disabled, command-line tools must support ALL_PROXY to use SOCKS5; tools such as Python urllib may not support it. Enable traffic capture to avoid this limitation.",
+    "With traffic capture enabled, this proxy is upstream of the capture proxy. Otherwise, it is provided to Agent bash / WebFetch requests. HTTP, HTTPS and SOCKS5 are supported, with optional credentials. The address a hop prints (https with a pin) is taken here as well: a hop sends only to the destinations it was started with, so anything else an agent asks for is refused. When capture is disabled, command-line tools must support ALL_PROXY to use SOCKS5; tools such as Python urllib may not support it. Enable traffic capture to avoid this limitation.",
   "settings.reconnection": "Reconnection after failure",
   "settings.reconnectionHelp":
     "Tasks paused by a proxy failure retry according to this policy. After all attempts are exhausted, tasks remain paused and can be resumed manually.",
@@ -198,6 +217,9 @@ export const settingsMessages = {
   "settings.outboundIpHint": "The public-facing outbound IP returned by the probe service",
   "settings.latencyHint": "Full round-trip time from ARTEX to the response, including the proxy hop when used",
   "settings.viaPrefix": " · via ",
+  "settings.hopScope": "sends only to {{scope}}",
+  "settings.hopScopeHint":
+    "The destinations this hop was started with. It refuses every other one, and the address shown is the one the hop was reached at.",
   "settings.proxyPool": "Proxy pool",
   "settings.currentProxyPrefix": "Current: ",
   "settings.selectedProxy": "Selected proxy",
@@ -515,6 +537,21 @@ export const settingsMessages = {
   "settings.keywords.autoTitles": "automatic titles task names conversations chat",
   "settings.keywords.intelligence": "task intelligence credentials leads sensitive data",
   "settings.keywords.webSearch": "web search Brave Tavily DuckDuckGo DeepSeek SearXNG searx self-hosted web_search",
+  "settings.keywords.cveLookup": "CVE lookup NVD vulnerability database EPSS KEV known exploited API key cve_lookup",
+  "settings.cveLookup": "CVE lookup",
+  "settings.cveLookupOverview":
+    "Lets agents ask the National Vulnerability Database which CVEs are published for a product and version they observed (the cve_lookup tool). Results are ordered by known exploitation, public exploits and CVSS score, with the EPSS score added. They are candidates to confirm on the target, not findings.",
+  "settings.cveLookupOn": "On: agents can look up CVEs",
+  "settings.cveLookupOff": "Off: the cve_lookup tool is not offered",
+  "settings.nvdKey": "NVD API key (optional)",
+  "settings.nvdKeyPlaceholder": "Paste an NVD API key",
+  "settings.nvdKeyHelp":
+    "Without a key NVD allows 5 requests in 30 seconds, so lookups are spaced about 7 seconds apart. A key (free, requested at nvd.nist.gov) raises the limit tenfold. The key stays on the server: it is sent only to NVD and never shown to an agent.",
+  "settings.cveLookupEgressHelp":
+    "Only product names, versions and CVE IDs are sent, to services.nvd.nist.gov and api.first.org. A query that names a host, an address or the company of the task's scope is refused. Requests use the web search proxy when one is set.",
+  "settings.nvdKeySaved": "NVD API key saved",
+  "settings.nvdKeyCleared": "NVD API key removed",
+  "settings.nvdKeyClear": "Remove",
   "settings.keywords.python": "Python interpreter custom scripts script",
   "settings.keywords.workers": "Worker concurrency model pools parallel",
   "settings.keywords.chatSend": "chat input send shortcut keyboard Enter Shift Ctrl",
@@ -551,4 +588,8 @@ export const settingsMessages = {
   "settings.egressCheck.direct": "① Direct outbound IP",
   "settings.egressCheck.global": "② Global proxy outbound IP",
   "settings.noGlobalProxy": "No global proxy configured",
+  "settings.interceptScope.classes": "Tool classes",
+  "settings.interceptScope.custom":
+    "Every custom tool (command, script, HTTP), including ones added later and ones an agent defines",
+  "settings.interceptScope.mcp": "Every tool of an attached MCP server, except the built-in browser",
 } satisfies Record<string, string>;

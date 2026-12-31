@@ -37,7 +37,13 @@ below. Because every shipped string and comment is translated, the files are
 not byte-identical to upstream; compare behaviour, not bytes. `go.mod` and
 `go.sum` are upstream `v0.3.32` after `go mod tidy`, which drops three modules
 nothing imports any more (`satori/go.uuid`, `go.uber.org/atomic`, `kr/pretty`)
-and the stale checksum lines upstream left behind.
+and the stale checksum lines upstream left behind. Two modules are added,
+`hirochachacha/go-smb2` v1.1.0 and its indirect `geoffgarside/ber` v1.1.0, for
+the finding verifier's `smb` login oracle; both are pinned in `go.sum` and
+checked by `go mod verify` like the rest. `go-smb2` indexes a server's message
+before it checks the length, so the verifier reads each message itself first
+(`verify/oracle_auth_smbguard.go`) and the library never sees one that is
+malformed.
 
 ## What changed
 
@@ -264,6 +270,35 @@ in the form the fork had them. This tree keeps the rewritten ones and does not
 carry the release's `AssessWAF` classifier in `traffic/waf.go`,
 `db/class_coverage.go`, `server/local_gateways.go` or `guard/honeypot.go`. The
 rest of that release and of `v0.5.0-failsafe.1` is merged as released.
+
+## Third-party add-ons
+
+A toolkit that installs into ARTEX is treated like a fork: read, recorded in `audit/`, and what is
+wanted is written again here. Nothing is installed from one.
+
+| Add-on | Reviewed | Record | Taken |
+|---|---|---|---|
+| `JoasASantos/artex-arsenal-kit` | head `413aab2`, 682 files | `audit/artex-arsenal-kit-audit.md` | so far, each rewritten: custom and MCP tools under the approval rules (a prerequisite this tree lacked), trap detection (`docs/decoy-detection.md`, section 3.7) and six approval rules; then the CVE lookup, four offline helpers and seven surface checks with five new verifier oracles (`docs/agent-helper-tools.md`); then nine playbook skills, one for each family of claims the verifier proves (`docs/playbook-skills.md`); then a catalogue of seven MCP servers in place of seven of the kit's twelve presets, with three approval rules (`docs/mcp-catalog.md`). The record lists what is planned, what is left out and why. |
+
+### Projects the MCP catalogue names
+
+The catalogue (`mcpcatalog/`, `docs/mcp-catalog.md`) says how to connect the MCP server of seven programs. Each entry was written
+from a read of the project's source at the commit below. None of the projects is in this tree or in the image, none is a
+dependency, and nothing of them is fetched at build time or at run time: the operator installs and runs them. Their licences
+therefore do not reach this tree.
+
+| Program | Project | Read at | Licence |
+|---|---|---|---|
+| Ghidra | `LaurieWired/GhidraMCP` | `1e980252087b` | Apache-2.0 |
+| IDA Pro | `mrexodia/ida-pro-mcp` | `127f4da7aaad` | MIT |
+| radare2 | `radareorg/radare2-mcp` | `2b431cdd20ca` | MIT |
+| Binary Ninja | `fosdickio/binary_ninja_mcp` | `8c5134ee46e2` | GPL-3.0 |
+| Frida | `dnakov/frida-mcp` | `f8003c7de69c` | MIT |
+| Burp Suite | `PortSwigger/mcp-server` | `9ad4384b74cc` | GPL-3.0 |
+| Metasploit Framework | `GH05TCREW/MetasploitMCP` | `afc792d9ee17` | Apache-2.0 |
+
+Two start commands of the catalogue put `sparfenyuk/mcp-proxy` (MIT) in front of a server that speaks stdio only. It is named,
+not shipped, and any gateway that does the same will do.
 
 ## Upstream links
 

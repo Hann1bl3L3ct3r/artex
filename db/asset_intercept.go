@@ -61,10 +61,11 @@ RETURNING `+assetInterceptRuleCols,
 func (d *DB) UpdateAssetInterceptRule(id int64, kind, pattern, note string, enabled bool, expiresAt ...*time.Time) (AssetInterceptRule, error) {
 	row := d.QueryRow(`
 UPDATE asset_intercept_rules
-   SET enabled=$2, kind=$3, pattern=$4, note=$5, expires_at=$6
+   SET enabled=$2, kind=$3, pattern=$4, note=$5,
+       expires_at=CASE WHEN $7::boolean THEN $6::timestamptz ELSE expires_at END
 WHERE id=$1
 RETURNING `+assetInterceptRuleCols,
-		id, enabled, kind, pattern, note, firstTimePtr(expiresAt))
+		id, enabled, kind, pattern, note, firstTimePtr(expiresAt), len(expiresAt) > 0)
 	return scanAssetInterceptRule(row)
 }
 

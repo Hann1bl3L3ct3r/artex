@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/hoplink"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -316,7 +317,7 @@ func (m *Manager) applyActiveProxyLockedWithHealth(id, reason string, allowUnhea
 	from := m.globalProxy
 	m.mu.RUnlock()
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(next); err != nil {
+		if err := m.traffic.SetUpstreamProxy(m.dialableProxy(next)); err != nil {
 			return err
 		}
 	}
@@ -853,15 +854,29 @@ func mergeMaskedProxyURL(raw, old string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	nu, err := traffic.ValidateProxyURL(raw)
+	// The address is judged after the stored credentials are put back and not
+	// before: what the console shows of a hop has no token, and the address of
+	// a hop without its token is not a whole address.
+	nu, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("%s", maskSecrets(err.Error()))
+		_, verr := traffic.ValidateProxyURL(raw)
+		if verr == nil {
+			verr = err
+		}
+		return "", fmt.Errorf("%s", maskSecrets(verr.Error()))
 	}
 	if ou, _ := traffic.ValidateProxyURL(old); ou != nil && nu.User != nil && ou.User != nil {
 		newUser := nu.User.Username()
 		newPW, hasNewPW := nu.User.Password()
 		maskedUser := newUser == "***" || newUser == "******"
 		maskedPW := hasNewPW && (strings.Contains(newPW, "***") || strings.Contains(newPW, "******"))
+		if (maskedUser || maskedPW) && (hoplink.IsHop(nu) || hoplink.IsHop(ou)) && !hoplink.SamePin(nu, ou) {
+			// The token of a hop goes only to the key it was made for. With
+			// another pin, or with the pin taken off, the stored token would be
+			// sent to whoever answers there; and the password of a proxy is no
+			// token of a hop.
+			return "", errors.New("the pin is not the one this entry was saved with: enter the whole address again, with its token or password")
+		}
 		if maskedUser {
 			oldPW, hasOldPW := ou.User.Password()
 			if hasOldPW {
@@ -877,7 +892,11 @@ func mergeMaskedProxyURL(raw, old string) (string, error) {
 			}
 		}
 	}
-	return nu.String(), nil
+	out := nu.String()
+	if _, err := traffic.ValidateProxyURL(out); err != nil {
+		return "", fmt.Errorf("%s", maskSecrets(err.Error()))
+	}
+	return out, nil
 }
 
 func (s *Server) updateProxyPool(w http.ResponseWriter, r *http.Request) {

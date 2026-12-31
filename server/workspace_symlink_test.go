@@ -75,3 +75,39 @@ func TestWorkspaceConfinementBlocksSymlinkEscapes(t *testing.T) {
 		t.Fatalf("expected 400 on absolute wsPreview path, got %d", w.Code)
 	}
 }
+
+// The data directory is often reached through a symlink (a mounted volume, a
+// relocated data root). The guard that keeps the workspace root from being
+// deleted has to hold there as well.
+func TestTheWorkspaceRootIsNotDeletableThroughASymlinkedDataDir(t *testing.T) {
+	real := t.TempDir()
+	if err := os.WriteFile(filepath.Join(real, "keep.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "data")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks are not available here: %v", err)
+	}
+	s := &Server{m: &Manager{dir: link}}
+
+	abs, ok := s.wsResolve("")
+	if !ok {
+		t.Fatal("the empty path did not resolve")
+	}
+	if !s.wsIsRoot(abs) {
+		t.Fatalf("the workspace root %q, reached through the symlink %q, is not recognised as the root", abs, link)
+	}
+	if sub, ok := s.wsResolve("keep.txt"); !ok || s.wsIsRoot(sub) {
+		t.Fatalf("a file inside the root: %q ok=%v", sub, ok)
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path=", nil)
+	rec := httptest.NewRecorder()
+	s.wsDelete(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("deleting the root answered %d", rec.Code)
+	}
+	if _, err := os.Stat(filepath.Join(real, "keep.txt")); err != nil {
+		t.Fatalf("the data root was removed: %v", err)
+	}
+}

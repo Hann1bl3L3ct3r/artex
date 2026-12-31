@@ -3,6 +3,7 @@ package server
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,8 +47,8 @@ type PoCBundle struct {
 	CVSSScore          *float64            `json:"cvss_score,omitempty"`
 	CVSSRating         string              `json:"cvss_rating,omitempty"`
 	VerificationStatus string              `json:"verification_status"`
-	VerificationNote   string              `json:"verification_note"`
 	Proof              *PoCBundleProof     `json:"proof,omitempty"`
+	VerificationNote   string              `json:"verification_note"`
 	Summary            string              `json:"summary"`
 	Evidence           string              `json:"evidence"`
 	Remark             string              `json:"remark,omitempty"`
@@ -164,8 +165,19 @@ func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func buildPoCBundle(f *db.DBFinding, exchanges []PoCBundleExchange) PoCBundle {
+// exchangeResponses is what the quote check reads: the responses of the bound
+// exchanges. Only what the target answered can bear out the evidence. The
+// request is text the agent wrote itself: matched as well, a finding was
+// "verified" by a quote the agent had put into its own request.
+func exchangeResponses(exchanges []PoCBundleExchange) []string {
 	bodies := make([]string, 0, len(exchanges))
+	for i := range exchanges {
+		bodies = append(bodies, exchanges[i].Response)
+	}
+	return bodies
+}
+
+func buildPoCBundle(f *db.DBFinding, exchanges []PoCBundleExchange) PoCBundle {
 	for i := range exchanges {
 		combined := exchanges[i].Request + "\n\n" + exchanges[i].Response
 		sum := sha256.Sum256([]byte(combined))
@@ -173,14 +185,14 @@ func buildPoCBundle(f *db.DBFinding, exchanges []PoCBundleExchange) PoCBundle {
 		if exchanges[i].CurlCommand == "" {
 			exchanges[i].CurlCommand = buildCurlFromRawHTTP(exchanges[i].Method, exchanges[i].URL, exchanges[i].Request)
 		}
-		bodies = append(bodies, combined)
 	}
+	bodies := exchangeResponses(exchanges)
+	// The status is what the evidence and the bound exchanges say now. An
+	// earlier "verified" is not carried over: nothing but this function ever
+	// wrote one, so keeping it, under the note "verified by retest verdict",
+	// left a finding verified after its exchanges had changed, by a retest
+	// that had never run.
 	vStatus, vNote := EvaluateFindingVerification(f.Evidence, bodies)
-	if f.VerificationStatus == "verified" && vStatus != "verified" {
-		// Preserve explicit retest-upgraded verification.
-		vStatus = "verified"
-		vNote = "verified by retest verdict"
-	}
 	// A verdict of the proof layer outranks the quote check; see proofVerification.
 	if status, note, ok := proofVerification(f); ok {
 		vStatus, vNote = status, note
@@ -197,8 +209,8 @@ func buildPoCBundle(f *db.DBFinding, exchanges []PoCBundleExchange) PoCBundle {
 		CVSSVector:         f.CVSSVector,
 		CVSSScore:          f.CVSSScore,
 		VerificationStatus: vStatus,
-		VerificationNote:   vNote,
 		Proof:              bundleProof(f),
+		VerificationNote:   vNote,
 		Summary:            f.Summary,
 		Evidence:           f.Evidence,
 		Remark:             f.Remark,
@@ -215,6 +227,37 @@ func buildPoCBundle(f *db.DBFinding, exchanges []PoCBundleExchange) PoCBundle {
 	}
 	bundle.ManifestSHA256 = hex.EncodeToString(h.Sum(nil))
 	return bundle
+}
+
+// findingExchanges loads the exchanges bound to a finding, with the full
+// request and response where the traffic store still has them and the recorded
+// heads otherwise.
+func (s *Server) findingExchanges(ctx context.Context, pg *db.DB, id int64) ([]PoCBundleExchange, error) {
+	ft, err := pg.GetFindingTraffic(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	tr := s.m.Traffic()
+	exchanges := make([]PoCBundleExchange, 0, len(ft.Bindings))
+	for _, b := range ft.Bindings {
+		ex := PoCBundleExchange{
+			TrafficID: b.Snapshot.SourceTrafficID,
+			Role:      b.Role,
+			Method:    b.Snapshot.Method,
+			URL:       b.Snapshot.URL,
+			Status:    b.Snapshot.Status,
+			Request:   b.Snapshot.ReqHead,
+			Response:  b.Snapshot.RespHead,
+		}
+		if tr != nil && b.Snapshot.SourceTrafficID != "" {
+			if req, resp, gerr := tr.Get(b.Snapshot.SourceTrafficID); gerr == nil {
+				ex.Request = req
+				ex.Response = resp
+			}
+		}
+		exchanges = append(exchanges, ex)
+	}
+	return exchanges, nil
 }
 
 // GET /api/exploration/findings/{id}/poc-bundle — exports a proof-carrying PoC
@@ -240,37 +283,15 @@ func (s *Server) findingPoCBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ft, err := pg.GetFindingTraffic(r.Context(), id)
+	exchanges, err := s.findingExchanges(r.Context(), pg, id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	tr := s.m.Traffic()
-	exchanges := make([]PoCBundleExchange, 0, len(ft.Bindings))
-	for _, b := range ft.Bindings {
-		ex := PoCBundleExchange{
-			TrafficID: b.Snapshot.SourceTrafficID,
-			Role:      b.Role,
-			Method:    b.Snapshot.Method,
-			URL:       b.Snapshot.URL,
-			Status:    b.Snapshot.Status,
-			Request:   b.Snapshot.ReqHead,
-			Response:  b.Snapshot.RespHead,
-		}
-		if tr != nil && b.Snapshot.SourceTrafficID != "" {
-			if req, resp, gerr := tr.Get(b.Snapshot.SourceTrafficID); gerr == nil {
-				ex.Request = req
-				ex.Response = resp
-			}
-		}
-		exchanges = append(exchanges, ex)
-	}
-
+	// The bundle states the status as it is now. It is not written back from
+	// here: a GET changes nothing, and the stored status is kept current where
+	// the evidence and the bindings change (refreshFindingVerification).
 	bundle := buildPoCBundle(f, exchanges)
-	// Persist freshly evaluated verification status when it improves clarity.
-	if bundle.VerificationStatus != "" && bundle.VerificationStatus != f.VerificationStatus {
-		_, _ = pg.SetFindingVerificationStatus(id, bundle.VerificationStatus)
-	}
 
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "zip") {
 		data, err := renderPoCBundleZIP(bundle)

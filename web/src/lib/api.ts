@@ -74,6 +74,7 @@ import type {
   LLMRetryPolicy,
   LLMTask,
   LocalRuntime,
+  MCPCatalogEntry,
   MCPServer,
   MCPTool,
   MissingSkill,
@@ -468,11 +469,23 @@ export const api = {
     }),
 
   // ---- auth ----
-  authStatus: () => get<{ initialized: boolean }>("/auth/status"),
-  login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
-  initPassword: (password: string) => post<{ token: string }>("/auth/init", { password }),
+  authStatus: () => get<{ initialized: boolean; setup_token_required?: boolean }>("/auth/status"),
+  login: (username: string, password: string, deviceToken?: string) =>
+    post<{ token: string; device_token?: string }>("/auth/login", {
+      username,
+      password,
+      ...(deviceToken ? { device_token: deviceToken } : {}),
+    }),
+  initPassword: (password: string, setupToken?: string) =>
+    post<{ token: string; device_token?: string }>("/auth/init", {
+      password,
+      ...(setupToken ? { setup_token: setupToken } : {}),
+    }),
   changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+    post<{ ok: boolean; token?: string }>("/auth/change-password", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    }),
 
   // ---- tasks ----
   tasks: () =>
@@ -1658,6 +1671,7 @@ export const api = {
   deleteMcpServer: (id: number) => del<{ deleted: number }>(`/mcp/${id}`),
   mcpTools: (id: number) => get<{ tools: MCPTool[] }>(`/mcp/${id}/tools`).then((r) => arr(r.tools)),
   refreshMcpServer: (id: number) => post<{ tools: MCPTool[] }>(`/mcp/${id}/refresh`, {}).then((r) => arr(r.tools)),
+  mcpCatalog: () => get<{ entries: MCPCatalogEntry[] | null }>("/mcp/catalog").then((r) => arr(r.entries)),
 
   // ---- asset sync (ScopeSentry data source) ----
   ssStatus: () =>

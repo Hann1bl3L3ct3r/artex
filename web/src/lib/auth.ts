@@ -1,4 +1,7 @@
 const TOKEN_KEY = "artex_token";
+// Marks this browser as one that has signed in before. It is no session: the server only uses it to count
+// failed logins of this browser apart from those of everything else behind the same address.
+const DEVICE_KEY = "artex_device";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (seconds)
 
 export interface CurrentUser {
@@ -23,6 +26,16 @@ export const auth = {
     document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
   },
 
+  getDeviceToken(): string | null {
+    if (typeof window === "undefined") return null;
+    return localStorage.getItem(DEVICE_KEY);
+  },
+
+  setDeviceToken(token: string): void {
+    localStorage.setItem(DEVICE_KEY, token);
+  },
+
+  // Signing out keeps the device token: it is what lets this browser sign in again while the address is throttled.
   clearToken(): void {
     localStorage.removeItem(TOKEN_KEY);
     document.cookie = `${TOKEN_KEY}=; path=/; max-age=0`;

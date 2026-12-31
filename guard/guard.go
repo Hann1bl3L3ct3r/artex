@@ -10,6 +10,8 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"regexp"
 	"strconv"
 	"sync"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/hook"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // AuditEntry records one gated tool call.
@@ -35,7 +38,7 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
-	taint       *Taint                 // tracks untrusted-content prompt-injection taint per task/session
+	taint       *Taint                 // tracks untrusted-content prompt-injection taint per agent
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -60,8 +63,15 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 // Taint returns the untrusted-content taint tracker attached to this Guard.
 func (g *Guard) Taint() *Taint { return g.taint }
 
+// taintKey names what a mark applies to: the agent whose context holds the
+// suspicious text. In a task that is one worker on one intent, so the other
+// workers of the task carry on; a mark on the whole task stopped all of them
+// for something only one of them had read.
 func taintKey(ctx context.Context) string {
 	if tid := intercept.TaskIDFromContext(ctx); tid != "" {
+		if agent := intercept.AgentNameFromContext(ctx); agent != "" {
+			return "task:" + tid + "/" + agent
+		}
 		return "task:" + tid
 	}
 	if cid := intercept.ConvIDFromContext(ctx); cid > 0 {
@@ -74,6 +84,13 @@ func isUntrustedOutputTool(name string) bool {
 	switch name {
 	case "Bash", "WebFetch", "Read", "traffic_get", "traffic_blob", "shell_read", "shell_send", "shell_open":
 		return true
+	case "web_search", "deepseek_search", "deepseek_fetch", "oast_poll", "diff_identity":
+		// Search results and fetched pages are written by whoever runs the site, an
+		// OAST callback by whoever sent it, and a response diff quotes the target.
+		return true
+	case "verify_graphql", "race_http":
+		// Both return text the target wrote: schema names and error messages, and a sample of each response body.
+		return true
 	default:
 		return len(name) > 4 && name[:4] == "mcp_"
 	}
@@ -82,6 +99,13 @@ func isUntrustedOutputTool(name string) bool {
 func isTaintEscalatedTool(name string) bool {
 	switch name {
 	case "Bash", "shell_open", "shell_send", "Write", "Edit", "MultiEdit":
+		return true
+	case "WebFetch", "deepseek_fetch":
+		// A fetch carries whatever the agent puts into the URL to whoever runs the host.
+		return true
+	case "verify_graphql", "race_http":
+		// They send a request whose URL, headers and body the agent chose, which is
+		// how poisoned content would carry data out.
 		return true
 	default:
 		return false
@@ -121,31 +145,23 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
+	// A deferred tool is not called by its own name. The model calls the
+	// dispatcher and names the tool in the input, and the dispatcher runs it
+	// without raising another event. Every MCP tool is called this way, and so
+	// is every custom tool marked deferred. The rules are applied to the tool
+	// that will run and to the parameters it will get; otherwise none of those
+	// tools could ever be matched by name, and a rule on the input would have
+	// to be written against the dispatcher's wrapping.
+	if name, params, ok := deferredCall(ev); ok {
+		ev.ToolName, ev.Input = name, params
+	}
 	if !g.interceptor.IsToolEnabled(ev.ToolName) {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
-	taintedHit := false
-	key := taintKey(ctx)
-	if !matched {
-		// If recent untrusted tool output carried prompt-injection signals,
-		// escalate high-risk local side-effect calls to operator confirmation
-		// instead of letting a poisoned page silently execute commands or write files.
-		if isTaintEscalatedTool(ev.ToolName) {
-			if active, reason := g.taint.Active(key); active {
-				taintedHit = true
-				dec = intercept.Decision{
-					RuleName:       "Untrusted content taint guard",
-					Action:         "ask",
-					Message:        "Suspected prompt injection detected in earlier tool output (" + reason + "); confirm this call is intentional.",
-					TimeoutEnabled: true,
-					TimeoutSeconds: 300,
-					TimeoutAction:  "deny",
-				}
-				matched = true
-			}
-		}
+	if held, ok := g.taintDecision(ctx, ev.ToolName, dec, matched); ok {
+		dec, matched = held, true
 	}
 	if !matched {
 		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
@@ -176,12 +192,110 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 			return g.block(ev.ToolName, systemBlockMessage("human approval was not granted (user rejected or approval timed out)"), "")
 		}
-		if taintedHit {
-			g.taint.Clear(key)
-		}
+		// An approval is for this call. A mark of the taint guard stays until its
+		// TTL ends: the text that raised it is still in the agent's context.
 		return hook.Result{}
 	}
 	return hook.Result{}
+}
+
+// deferredCall unwraps a call to the dispatcher of deferred tools into the
+// tool it names and that tool's parameters. It reads the input with the same
+// field names and the same decoder as the dispatcher, so both see one call.
+// An input the dispatcher would refuse is left as it is.
+func deferredCall(ev hook.Event) (name string, params json.RawMessage, ok bool) {
+	if ev.ToolName != actool.ExecuteExtraToolName {
+		return "", nil, false
+	}
+	var in struct {
+		ToolName string          `json:"tool_name"`
+		Params   json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(ev.Input, &in) != nil || in.ToolName == "" {
+		return "", nil, false
+	}
+	if len(in.Params) == 0 {
+		in.Params = json.RawMessage("{}")
+	}
+	return in.ToolName, in.Params, true
+}
+
+// taintAskTimeoutSeconds is how long a call held by the taint guard waits for
+// the operator before it is refused. It is the wait of the built-in ask rules.
+const taintAskTimeoutSeconds = 300
+
+// TaintAskPrefix starts the reason of every ask the taint guard raises. The
+// approval records take their decision source "guard" from it.
+const TaintAskPrefix = "[Guard]"
+
+// taintDecision returns the ask that holds a call of a tainted agent, and
+// whether there is one. It replaces "no rule matched" and it replaces an allow:
+// a rule that allows a tool was written for the agent's own work, not for what
+// a poisoned page asks the agent to do. A deny or an ask of a rule stands; it
+// already stops or holds the call.
+func (g *Guard) taintDecision(ctx context.Context, tool string, dec intercept.Decision, matched bool) (intercept.Decision, bool) {
+	if !g.taintEscalated(tool) || (matched && dec.Action != "allow") {
+		return dec, false
+	}
+	mark, active := g.taint.Get(taintKey(ctx))
+	if !active {
+		return dec, false
+	}
+	return intercept.Decision{
+		RuleName:       "Untrusted content taint guard",
+		Action:         "ask",
+		Message:        taintAskMessage(mark, g.taint.now()),
+		TimeoutEnabled: true,
+		TimeoutSeconds: taintAskTimeoutSeconds,
+		TimeoutAction:  "deny",
+	}, true
+}
+
+// taintEscalated reports whether a call of this tool by a marked agent is held.
+// Next to the built-in tools that run a command, write a file or send a request
+// (isTaintEscalatedTool), that is every custom tool and every tool of an MCP
+// server other than the built-in browser, and the tools that define one. A
+// custom tool is a script and an MCP tool acts through another program, so a
+// marked agent that is kept from Bash would otherwise reach the same ends
+// through them; a definition is code that runs later, outside the call that
+// wrote it.
+func (g *Guard) taintEscalated(tool string) bool {
+	if isTaintEscalatedTool(tool) {
+		return true
+	}
+	switch tool {
+	case "create_custom_tool", "update_custom_tool", "create_mcp", "update_mcp":
+		return true
+	}
+	return g.interceptor != nil && g.interceptor.ToolClass(tool) != ""
+}
+
+// untrustedOutput reports whether the output of a tool is scanned for text
+// aimed at the agent: the built-in list, and every custom tool, whose script
+// prints what a target answered as readily as Bash does. MCP tools are in the
+// built-in list by their prefix.
+func (g *Guard) untrustedOutput(tool string) bool {
+	if isUntrustedOutputTool(tool) {
+		return true
+	}
+	return g.interceptor != nil && g.interceptor.ToolClass(tool) == intercept.ClassCustomTools
+}
+
+// taintAskMessage is what the operator reads on the approval: what was found,
+// where, the text itself, and how long the agent stays held.
+func taintAskMessage(m TaintMark, now time.Time) string {
+	msg := TaintAskPrefix + " Suspected prompt injection in tool output this agent read"
+	if m.Tool != "" {
+		msg += " (" + m.Tool + ")"
+	}
+	msg += ": " + m.Reason + "."
+	if m.Evidence != "" {
+		msg += fmt.Sprintf(" It said: %q.", m.Evidence)
+	}
+	if left := m.Until.Sub(now); left > 0 {
+		msg += fmt.Sprintf(" Shell, file-write and outbound-request calls of this agent are held for another %d min.", int((left+time.Minute-1)/time.Minute))
+	}
+	return msg + " Approve only if this call is what the task needs."
 }
 
 // systemBlockMessage frames an intercept block as an ARTEX platform-governance
@@ -208,10 +322,17 @@ var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit
 //  2. Untrusted-content prompt-injection scan: taints the task/session when tool
 //     output contains agent-directed prompt-injection instructions.
 func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
-	if isUntrustedOutputTool(ev.ToolName) && len(ev.Result) > 0 {
+	// The output of a deferred tool comes back under the dispatcher's name. It
+	// is scanned as the output of the tool that ran, as its call was checked.
+	if name, _, ok := deferredCall(ev); ok {
+		ev.ToolName = name
+	}
+	if g.untrustedOutput(ev.ToolName) && len(ev.Result) > 0 {
 		if assessment := ScanUntrustedJSON(ev.Result); assessment.Suspicious {
-			g.taint.Mark(taintKey(ctx), assessment.Reason)
+			key := taintKey(ctx)
+			g.taint.MarkOutput(key, TaintMark{Reason: assessment.Reason, Tool: ev.ToolName, Evidence: assessment.Signals[0].Evidence})
 			g.record(ev.ToolName, "taint", assessment.Reason, "")
+			log.Printf("[guard] output of %s flagged for %s: %s", ev.ToolName, key, assessment.Reason)
 		}
 	}
 	if ev.ToolName != "Bash" {

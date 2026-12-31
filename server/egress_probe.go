@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/artex/hoplink"
 	"github.com/Autumn-27/artex/internal/httpidentity"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -158,11 +159,13 @@ type egressAttempt struct {
 type egressProbeResult struct {
 	OK        bool            `json:"ok"`
 	ExitIP    string          `json:"exit_ip,omitempty"` // exit IP as seen from outside
-	Via       string          `json:"via,omitempty"`     // direct / http / https / socks5
+	Via       string          `json:"via,omitempty"`     // direct / http / https / socks5 / hop
 	ViaLabel  string          `json:"via_label,omitempty"`
 	LatencyMS int64           `json:"latency_ms"`
 	Error     string          `json:"error,omitempty"`
 	Probes    []egressAttempt `json:"probes"` // per-address details, for troubleshooting
+	// Scope is what a hop says it sends to. Only a hop has one.
+	Scope []string `json:"scope,omitempty"`
 }
 
 // egressCheck is one row of the report, for one connection path.
@@ -203,6 +206,9 @@ func probeEgress(ctx context.Context, proxyRaw, caPEMPath string, probes []strin
 				// An empty slice, not nil: nil serializes to JSON null and breaks the frontend, which treats it as an array.
 				Probes: []egressAttempt{},
 			}
+		}
+		if hoplink.IsHop(u) {
+			return probeHop(ctx, u, timeout)
 		}
 		proxyURL = u
 	}
@@ -259,6 +265,41 @@ func probeEgress(ctx context.Context, proxyRaw, caPEMPath string, probes []strin
 		LatencyMS: time.Since(start).Milliseconds(),
 		Probes:    attempts,
 	}
+}
+
+// probeHop checks a hop by asking the hop itself. The other paths are checked
+// by asking an outside service which address the request arrived from; a hop
+// would refuse that request, because no such service is in the scope of an
+// engagement. What the hop is asked instead proves the three things that can
+// be wrong with it: that it is reachable, that it shows the pinned key, and
+// that it takes the token. Nothing is sent to any target.
+//
+// The address reported is the one the hop was reached at. A hop that listens
+// on one address and leaves from another shows the first.
+func probeHop(ctx context.Context, u *url.URL, timeout time.Duration) egressProbeResult {
+	start := time.Now()
+	res := egressProbeResult{Via: "hop", ViaLabel: "Hop", Probes: []egressAttempt{}}
+	link, err := hoplink.Parse(u)
+	if err != nil {
+		res.Error = maskSecrets(err.Error())
+		res.LatencyMS = time.Since(start).Milliseconds()
+		return res
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	st, err := link.Status(reqCtx)
+	attempt := egressAttempt{URL: "https://" + link.Addr() + hoplink.StatusPath, LatencyMS: time.Since(start).Milliseconds()}
+	res.LatencyMS = attempt.LatencyMS
+	if err != nil {
+		attempt.Error = maskSecrets(err.Error())
+		res.Error = attempt.Error
+		res.Probes = append(res.Probes, attempt)
+		return res
+	}
+	attempt.OK, attempt.IP = true, st.Addr
+	res.OK, res.ExitIP, res.Scope = true, st.Addr, st.Scope
+	res.Probes = append(res.Probes, attempt)
+	return res
 }
 
 // schemeLabel turns a scheme name into a readable label ("http" → "HTTP proxy").
@@ -355,6 +396,11 @@ func probeOne(ctx context.Context, client *http.Client, target string) (string, 
 func egressTarget(cfg string, capture, pending bool, agentProxy, agentCA string) (addr, ca string, viaMITM bool) {
 	if cfg == "" {
 		return "", "", false
+	}
+	if hoplink.IsHopAddress(cfg) {
+		// A hop is asked itself, capture or not: the outside services the
+		// probe through the recorder would ask are not in a hop's scope.
+		return cfg, "", false
 	}
 	if capture && !pending && agentProxy != "" {
 		return agentProxy, agentCA, true

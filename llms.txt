@@ -24,6 +24,7 @@ Use this file as a concise entry point for AI agents and LLMs working with this 
 ## Codebase Map
 
 - `cmd/artex/`: Main Go entrypoint, flags, signal handling, and update bootstrap.
+- `cmd/artex-hop/`, `hop/` & `hoplink/`: The hop, a forwarder the operator runs on another host so that traffic for the targets leaves from that host (`docs/hop-egress.md`). `hop/` is the forwarder (scope decided on the resolved address, token, record), `cmd/artex-hop/` the program, `hoplink/` this installation's end: the address form with its pin and the pinned connection. An address with a pin is dialled only by `server/forward_proxy.go`; the recorder refuses it.
 - `agent/`: Multi-agent runtime (Goals, Planner, Worker, MainAgent, Retester, provider routing, prompt templates, tool catalog).
 - `server/`: HTTP API, JWT + optional Basic Auth, optional `/mcp` server, task engine/scheduler/orchestration, Repeater, backup/restore, compressed static UI delivery.
 - `db/`: PostgreSQL schema (`schema.sql`), shared/isolated asset store, exploration graph, findings/cases/retests, schedules, intelligence, notifications, OAST persistence.
@@ -37,9 +38,11 @@ Use this file as a concise entry point for AI agents and LLMs working with this 
 - `internal/englishguard/`: CI test enforcing English-only shipped source (`ci/english_allowlist.txt`).
 - `internal/toolguard/`: Per-command memory, timeout, and PID limits for Bash and script tools.
 - `internal/toolinventory/`: Reads `image/tool-inventory.txt` and `image/tool-defaults.txt`, builds the note that tells agents what the image holds, and fails the tests when shipped text names a tool the inventory lacks.
+- `mcpcatalog/`: Seven entries that say how to connect the MCP server of a program the operator runs elsewhere (Ghidra, IDA Pro, radare2, Binary Ninja, Frida, Burp Suite, Metasploit), each written against its project's source at a recorded commit. Data only: nothing is shipped or fetched, a server added from an entry starts switched off, and `Check` holds every entry to the rules in `docs/mcp-catalog.md`.
+- `internal/skillcheck/`: Reads `skills/` the way the server does and fails the tests when a skill does not load, or a playbook shows a claim the finding verifier rejects or names a tool this build does not have (`docs/playbook-skills.md`).
 - `image/`: What `Dockerfile.safe` installs beyond the application: the tool inventory, the tool wrapper and its defaults, Python lockfiles, wordlist and nuclei template hashes, and `artex-verify-tools`.
 - `web/`: Next.js 16 / React 19 static-exported console embedded into the Go binary via `-tags embedui`.
-- `skills/`: Agent skills (`api-recon`, `nuclei-scan`, `playwright-cli`, `scopesentry`).
+- `skills/`: Agent skills (`api-recon`, `nuclei-scan`, `playwright-cli`, `scopesentry`) and the thirteen `playbook-*` skills: nine for the families of flaws the finding verifier proves, and four (`playbook-ad-*`) for the phases of an Active Directory engagement, each ending in an `auth_check` claim over `ldap` or `smb`.
 - `Dockerfile.safe`, `docker-compose.safe.yml`, `Makefile`: Source-built, digest-pinned container distribution and `make verify` checks.
 
 ## Non-Negotiable Repository Invariants

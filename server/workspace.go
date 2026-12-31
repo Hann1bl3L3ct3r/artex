@@ -150,6 +150,20 @@ func resolveConfinedWorkspacePath(resolvedBase, rawBase, abs string) (string, bo
 	return cur, true
 }
 
+// wsIsRoot reports whether abs, as wsResolve returned it, is the work dir
+// itself. wsResolve answers with a path under the resolved work dir, so the
+// work dir has to be resolved for the comparison too. Compared with the
+// unresolved one, a work dir with a symlink anywhere in its path never matched,
+// and a delete of the empty path went on to remove the whole data root.
+func (s *Server) wsIsRoot(abs string) bool {
+	base := filepath.Clean(s.m.dir)
+	if abs == base {
+		return true
+	}
+	eval, err := filepath.EvalSymlinks(base)
+	return err == nil && abs == eval
+}
+
 // wsRel renders an absolute path back as a workspace-relative path (forward slashes).
 func (s *Server) wsRel(abs string) string {
 	base := filepath.Clean(s.m.dir)
@@ -264,7 +278,7 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	abs, ok := s.wsResolve(req.Path)
-	if !ok || abs == filepath.Clean(s.m.dir) {
+	if !ok || s.wsIsRoot(abs) {
 		writeErr(w, 400, "invalid path")
 		return
 	}
@@ -293,7 +307,7 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	abs, ok := s.wsResolve(req.Path)
-	if !ok || abs == filepath.Clean(s.m.dir) {
+	if !ok || s.wsIsRoot(abs) {
 		writeErr(w, 400, "invalid path")
 		return
 	}
@@ -312,7 +326,7 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid path")
 		return
 	}
-	if abs == filepath.Clean(s.m.dir) {
+	if s.wsIsRoot(abs) {
 		writeErr(w, 400, "cannot delete the workspace root directory")
 		return
 	}

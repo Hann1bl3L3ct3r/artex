@@ -30,8 +30,16 @@ type InterceptRule struct {
 
 // ActiveAt reports whether the rule is enabled and has not expired at now.
 // An expired rule stops matching immediately without waiting for a cache reload.
+//
+// Only an allow rule expires. A rule that denies or asks is a guard, and a guard
+// that takes itself away at a set time leaves what it guarded open with nothing
+// on screen to say so. The server takes no expiry for such a rule; should a row
+// carry one all the same, it is not honored here and the rule stays in force.
 func (r InterceptRule) ActiveAt(now time.Time) bool {
-	return r.Enabled && (r.ExpiresAt == nil || r.ExpiresAt.After(now))
+	if !r.Enabled {
+		return false
+	}
+	return r.Action != "allow" || r.ExpiresAt == nil || r.ExpiresAt.After(now)
 }
 
 // InterceptPending is one row of intercept_pending.
@@ -61,6 +69,10 @@ func scanInterceptRule(row interface{ Scan(...any) error }) (InterceptRule, erro
 	return r, err
 }
 
+// The Update functions of the three rule tables take the expiry as an optional
+// argument. Left out, the stored expiry stays as it is; passed, it replaces the
+// stored one, and nil removes it. firstTimePtr and len(vals) > 0 feed the
+// CASE in their UPDATE statements.
 func firstTimePtr(vals []*time.Time) *time.Time {
 	if len(vals) == 0 {
 		return nil
@@ -103,10 +115,10 @@ UPDATE intercept_rules
    SET name=$2, enabled=$3, priority=$4, match_target=$5,
        match_type=$6, pattern=$7, action=$8, message=$9,
        timeout_enabled=$10, timeout_seconds=$11, timeout_action=$12,
-       expires_at=$13
+       expires_at=CASE WHEN $14::boolean THEN $13::timestamptz ELSE expires_at END
 WHERE id=$1
 RETURNING `+interceptRuleCols,
-		id, name, enabled, priority, matchTarget, matchType, pattern, action, message, timeoutEnabled, timeoutSeconds, timeoutAction, firstTimePtr(expiresAt))
+		id, name, enabled, priority, matchTarget, matchType, pattern, action, message, timeoutEnabled, timeoutSeconds, timeoutAction, firstTimePtr(expiresAt), len(expiresAt) > 0)
 	return scanInterceptRule(row)
 }
 
@@ -332,6 +344,10 @@ func interceptSource(ruleID int64, reason string) string {
 	}
 	if strings.HasPrefix(reason, "[Model]") || strings.HasPrefix(reason, "[模型]") {
 		return "model"
+	}
+	// The taint guard holds a call on its own account, with no rule behind it.
+	if strings.HasPrefix(reason, "[Guard]") {
+		return "guard"
 	}
 	return "unknown"
 }

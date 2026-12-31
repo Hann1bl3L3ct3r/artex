@@ -1107,7 +1107,7 @@ export interface DomainCoverage {
 /** One reason a host looks like a decoy. The wording is the server's own; it never repeats what the target sent. */
 export interface DecoySignal {
   id: string;
-  family: "product" | "scanner" | "control" | "lure" | "profile" | "canary";
+  family: "product" | "scanner" | "control" | "lure" | "profile" | "trap" | "canary";
   product?: string;
   weight: number;
   evidence: string;
@@ -1125,6 +1125,8 @@ export interface DecoyHost {
   score: number;
   product?: string;
   canary?: boolean;
+  /** Content from the host runs code when it is used; true whether or not the host is a decoy. */
+  trap?: boolean;
   summary: string;
   signals: DecoySignal[];
   verdict?: "decoy" | "genuine";
@@ -1205,6 +1207,11 @@ export interface Settings {
   deepseek_search_api_key?: string;
   // Base URL of the operator's SearXNG instance (not a secret, returned as saved). empty=not configured.
   searxng_url?: string;
+  // CVE lookup (the cve_lookup tool). nvd_api_key_set says whether a key is stored; the key is never returned.
+  cve_lookup_enabled?: boolean;
+  nvd_api_key_set?: boolean;
+  // write-only: only sent on PUT to store/clear the key.
+  nvd_api_key?: string;
   // Dedicated egress proxy (http/https/socks5) used to reach search endpoints; unrelated to the traffic-recording MITM proxy. empty=direct.
   web_search_proxy?: string;
   // Global egress proxy (http/https/socks5, may include user:pass); all target traffic goes through it. Used as the
@@ -1511,6 +1518,38 @@ export interface MCPTool {
   description: string;
 }
 
+/** An entry of the MCP catalogue: what is needed to connect the server of a program that runs next to this one. */
+export interface MCPCatalogEntry {
+  id: string;
+  /** The name the server gets here; its tools are called mcp__<name>__<tool>. */
+  name: string;
+  title: string;
+  summary: string;
+  project: string;
+  license: string;
+  reviewed: string;
+  transport: "http" | "sse";
+  port: number;
+  path: string;
+  /** The address the server would have from here. */
+  url: string;
+  headers: Record<string, string>;
+  auth: "none" | "bearer" | "host";
+  runs: string;
+  start: string;
+  /** The project speaks stdio only, so the start command puts a gateway in front of it. */
+  gateway: boolean;
+  notes: string[];
+  risk: "changes" | "acts";
+  risk_note: string;
+  /** Tools a built-in approval rule holds for the operator. */
+  act_tools: string[];
+  /** Something accepts a connection at the address now. */
+  listening: boolean;
+  /** A server of this name is configured already. */
+  added: boolean;
+}
+
 // ---- Skills ----
 // Fields align with the agentskills.io open specification.
 // description covers both "what the skill does" and "when to use it".
@@ -1635,6 +1674,8 @@ export interface AssetInterceptRuleInput {
   note: string;
   enabled: boolean;
   expires_at?: string | null;
+  // Minutes until the rule expires. A task counts them from its creation; a template stores them as they are.
+  ttl_minutes?: number;
 }
 
 export interface AssetInterceptRule {
@@ -2149,8 +2190,10 @@ export interface IntelligencePage {
 export interface EgressProbeResult {
   ok: boolean;
   exit_ip?: string;
-  via?: "direct" | "http" | "https" | "socks5";
+  via?: "direct" | "http" | "https" | "socks5" | "hop";
   via_label?: string;
+  // What a hop says it sends to. Only the probe of a hop has it.
+  scope?: string[];
   latency_ms: number;
   error?: string;
   // Per-address details: distinguishes "cannot reach the proxy" from "proxy reachable but no outbound access".

@@ -1130,6 +1130,12 @@ CREATE TABLE IF NOT EXISTS intercept_rules (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE intercept_rules ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- Only an allow rule is time-boxed. v0.5.0 took an expiry on a deny or ask rule as
+-- well, and such a rule opened what it guarded when its time ran out. A rule that
+-- has already run out is switched off, so that it shows as off instead of coming
+-- back into force; one that has not stays in force and loses its end date.
+UPDATE intercept_rules SET enabled = (enabled AND expires_at > NOW()), expires_at = NULL
+ WHERE action <> 'allow' AND expires_at IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_intercept_rules_upd ON intercept_rules;
 CREATE TRIGGER trg_intercept_rules_upd BEFORE UPDATE ON intercept_rules
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -1442,6 +1448,9 @@ CREATE TABLE IF NOT EXISTS asset_intercept_rules (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE asset_intercept_rules ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- Every global rule blocks, so none is time-boxed (see intercept_rules above).
+UPDATE asset_intercept_rules SET enabled = (enabled AND expires_at > NOW()), expires_at = NULL
+ WHERE expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_asset_intercept_enabled ON asset_intercept_rules(enabled);
 DROP TRIGGER IF EXISTS trg_asset_intercept_rules_upd ON asset_intercept_rules;
 CREATE TRIGGER trg_asset_intercept_rules_upd BEFORE UPDATE ON asset_intercept_rules
@@ -1474,6 +1483,9 @@ CREATE INDEX IF NOT EXISTS idx_task_intercept_task ON task_intercept_rules(task_
 -- Backfill for old databases (the table was created earlier without the action column): add the column (with IF NOT EXISTS).
 ALTER TABLE task_intercept_rules ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'block';
 ALTER TABLE task_intercept_rules ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- A task's block rules are not time-boxed either; its allow rules are.
+UPDATE task_intercept_rules SET enabled = (enabled AND expires_at > NOW()), expires_at = NULL
+ WHERE action <> 'allow' AND expires_at IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_task_intercept_rules_upd ON task_intercept_rules;
 CREATE TRIGGER trg_task_intercept_rules_upd BEFORE UPDATE ON task_intercept_rules
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();

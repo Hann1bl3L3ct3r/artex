@@ -1,8 +1,11 @@
 package server
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"math/big"
@@ -32,6 +35,9 @@ const (
 	loginFailWindow = 5 * time.Minute
 	loginFailLimit  = 20
 
+	// How long a browser that has signed in keeps its own login bucket.
+	deviceTokenTTL = 90 * 24 * time.Hour
+
 	// The lower bound matches the frontend validation on the setup page: validating only
 	// in the frontend is no validation at all, since hitting the API directly bypasses
 	// it. The upper bound is bcrypt's hard limit: beyond 72 bytes GenerateFromPassword
@@ -55,6 +61,9 @@ type loginRateLimiter struct {
 }
 
 func (l *loginRateLimiter) bucketKey(remoteAddr string) string {
+	if strings.HasPrefix(remoteAddr, "device:") {
+		return remoteAddr
+	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
 	if err != nil {
 		host = strings.TrimSpace(remoteAddr)
@@ -125,6 +134,69 @@ func (l *loginRateLimiter) reset(remoteAddr string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.buckets, key)
+}
+
+// A device token marks a browser that has signed in to this instance before.
+// It is not a session and opens nothing. Its one use is the login limiter:
+// failed logins are counted per address, and an address is often shared. Every
+// request that reaches the container through the Docker bridge comes from the
+// gateway address, and the agent's own shell shares 127.0.0.1 with the operator
+// on a bare install. Twenty bad passwords from anything behind that address
+// locked the operator out as well, for as long as they kept coming. A browser
+// that presents a device token is counted on its own, so it can still sign in.
+type deviceClaims struct {
+	jwt.RegisteredClaims
+	Typ string `json:"typ"`
+}
+
+// deviceTokenKey derives the signing key of device tokens from the JWT key. With
+// a key of its own, a device token never verifies as a session token.
+func deviceTokenKey(jwtKey []byte) []byte {
+	mac := hmac.New(sha256.New, jwtKey)
+	mac.Write([]byte("artex device token v1"))
+	return mac.Sum(nil)
+}
+
+func signDeviceToken(jwtKey []byte, now time.Time) (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, deviceClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        hex.EncodeToString(id[:]),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(deviceTokenTTL)),
+		},
+		Typ: "device",
+	}).SignedString(deviceTokenKey(jwtKey))
+}
+
+// deviceTokenID returns the id of a valid device token, or "".
+func deviceTokenID(jwtKey []byte, token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" || len(token) > 1024 {
+		return ""
+	}
+	var claims deviceClaims
+	parsed, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) {
+		return deviceTokenKey(jwtKey), nil
+	}, jwt.WithValidMethods([]string{"HS256"}))
+	if err != nil || !parsed.Valid || claims.Typ != "device" || claims.ID == "" {
+		return ""
+	}
+	return claims.ID
+}
+
+// loginBucket is what a login attempt is counted against: the device, when the
+// request carries a valid device token, and the address otherwise. The device
+// bucket has the same limit, so a stolen token buys no more guesses than an
+// address does.
+func (s *Server) loginBucket(remoteAddr, deviceToken string) string {
+	if id := deviceTokenID(s.jwtKey, deviceToken); id != "" {
+		return "device:" + id
+	}
+	return remoteAddr
 }
 
 // errDataSourceUnavailable is the uniform reply when a password-related read fails.
@@ -282,7 +354,9 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 503, "data_unavailable", errDataSourceUnavailable, nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"initialized": hash != ""})
+	// setup_token_required tells the setup page to ask for the token. Whether a
+	// token is configured is no secret; its value is.
+	writeJSON(w, 200, map[string]any{"initialized": hash != "", "setup_token_required": hash == "" && s.setupToken != ""})
 }
 
 // POST /api/auth/init — sets the password for the first time; rejected if already set.
@@ -350,7 +424,11 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 500, "token_failed", "token generation failed", nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"token": tok})
+	out := map[string]any{"token": tok}
+	if device, err := signDeviceToken(s.jwtKey, time.Now()); err == nil {
+		out["device_token"] = device
+	}
+	writeJSON(w, 200, out)
 }
 
 // POST /api/auth/change-password — changes the admin password. Requires a valid
@@ -400,16 +478,26 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 500, "password_hash_failed", "password hashing failed", nil)
 		return
 	}
-	if err := pg.SetSetting(authPassKey, string(newHash)); err != nil {
+	// Bump the monotonic password version so every token issued before is
+	// revoked, and store it in the same transaction as the new hash. Stored
+	// apart, a failed write of the version was only logged: the tokens stayed
+	// revoked until the next restart and were valid again after it. Now the
+	// password does not change unless the revocation is on disk with it.
+	nextVer := s.authPassVer.Load() + 1
+	if err := pg.SetSettingsAtomic(r.Context(), map[string]string{
+		authPassKey:        string(newHash),
+		authPassVersionKey: strconv.FormatInt(nextVer, 10),
+	}); err != nil {
 		writeProductError(w, 500, "save_failed", "save failed: "+err.Error(), nil)
 		return
 	}
-	// Bump monotonic password version so all previously issued JWTs are
-	// immediately revoked; return a fresh token so the active caller can rotate.
-	nextVer := s.authPassVer.Add(1)
-	if err := pg.SetSetting(authPassVersionKey, strconv.FormatInt(nextVer, 10)); err != nil {
-		log.Printf("[auth] persist password_version %d: %v", nextVer, err)
+	for {
+		cur := s.authPassVer.Load()
+		if cur >= nextVer || s.authPassVer.CompareAndSwap(cur, nextVer) {
+			break
+		}
 	}
+	// Return a fresh token so the caller's own session carries on.
 	newTok, _ := signJWTWithVersion(s.jwtKey, nextVer)
 	writeJSON(w, 200, map[string]any{"ok": true, "token": newTok})
 }
@@ -421,20 +509,28 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	if !s.loginLimiter.allowed(r.RemoteAddr, now) {
+	var req struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		DeviceToken string `json:"device_token"`
+	}
+	// The body is read before the limiter is asked, because the device token in
+	// it decides which bucket this attempt is counted against. It is bounded, so
+	// that a client the limiter is about to refuse cannot make the server read
+	// an arbitrary amount first.
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decodeErr := decode(r, &req)
+	bucket := s.loginBucket(r.RemoteAddr, req.DeviceToken)
+	if !s.loginLimiter.allowed(bucket, now) {
 		writeProductError(w, 429, "too_many_requests", "too many failed login attempts; try again later", nil)
 		return
 	}
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := decode(r, &req); err != nil {
+	if decodeErr != nil {
 		writeProductError(w, 400, "invalid_request", "malformed request", nil)
 		return
 	}
 	if req.Username != "ARTEX" {
-		s.loginLimiter.recordFailure(r.RemoteAddr, now)
+		s.loginLimiter.recordFailure(bucket, now)
 		writeProductError(w, 401, "invalid_credentials", "incorrect username or password", nil)
 		return
 	}
@@ -448,17 +544,22 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
-		s.loginLimiter.recordFailure(r.RemoteAddr, now)
+		s.loginLimiter.recordFailure(bucket, now)
 		writeProductError(w, 401, "invalid_credentials", "incorrect username or password", nil)
 		return
 	}
-	s.loginLimiter.reset(r.RemoteAddr)
+	s.loginLimiter.reset(bucket)
 	tok, err := signJWTWithVersion(s.jwtKey, s.authPassVer.Load())
 	if err != nil {
 		writeProductError(w, 500, "token_failed", "token generation failed", nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"token": tok})
+	out := map[string]any{"token": tok}
+	// The browser keeps this and sends it with its next login.
+	if device, err := signDeviceToken(s.jwtKey, now); err == nil {
+		out["device_token"] = device
+	}
+	writeJSON(w, 200, out)
 }
 
 func passwordValidationCode(password string) (string, map[string]any) {

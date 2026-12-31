@@ -15,6 +15,10 @@ type TaskInterceptRuleInput struct {
 	Pattern   string     `json:"pattern"`
 	Note      string     `json:"note"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// TTLMinutes is kept only in a task template: the rule of a task created
+	// from it expires that long after the task starts, not after the template
+	// was saved. A rule that reaches a task has it resolved into ExpiresAt.
+	TTLMinutes int `json:"ttl_minutes,omitempty"`
 }
 
 const taskInterceptRuleCols = `id, enabled, action, kind, pattern, note, expires_at, created_at, updated_at`
@@ -87,10 +91,11 @@ RETURNING `+taskInterceptRuleCols,
 func (s *AssetStore) UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool, expiresAt ...*time.Time) (AssetInterceptRule, error) {
 	row := s.db.QueryRow(`
 UPDATE task_intercept_rules
-   SET enabled=$3, action=$4, kind=$5, pattern=$6, note=$7, expires_at=$8
+   SET enabled=$3, action=$4, kind=$5, pattern=$6, note=$7,
+       expires_at=CASE WHEN $9::boolean THEN $8::timestamptz ELSE expires_at END
 WHERE id=$1 AND task_id=$2
 RETURNING `+taskInterceptRuleCols,
-		ruleID, taskID, enabled, normalizeRuleAction(action), kind, pattern, note, firstTimePtr(expiresAt))
+		ruleID, taskID, enabled, normalizeRuleAction(action), kind, pattern, note, firstTimePtr(expiresAt), len(expiresAt) > 0)
 	return scanTaskInterceptRule(row)
 }
 
@@ -115,8 +120,8 @@ func (s *AssetStore) ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool)
 func insertTaskInterceptRules(tx *sql.Tx, taskID int64, rules []TaskInterceptRuleInput) error {
 	for _, r := range rules {
 		if _, err := tx.Exec(`
-INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note)
-VALUES ($1,$2,$3,$4,$5,$6)`, taskID, r.Enabled, normalizeRuleAction(r.Action), r.Kind, r.Pattern, r.Note); err != nil {
+INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7)`, taskID, r.Enabled, normalizeRuleAction(r.Action), r.Kind, r.Pattern, r.Note, r.ExpiresAt); err != nil {
 			return fmt.Errorf("insert task intercept rule %q: %w", r.Pattern, err)
 		}
 	}

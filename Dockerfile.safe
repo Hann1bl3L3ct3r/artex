@@ -79,6 +79,18 @@ RUN CGO_ENABLED=0 go build \
       -tags embedui \
       -ldflags="-buildid= -X main.version=v0.5.0-failsafe.1" \
       -o /out/artex ./cmd/artex
+# The hop (docs/hop-egress.md) does not run in this image: the operator copies
+# it to the host the engagement's traffic is to leave from. It is built here so
+# that it comes from the same audited source as the server, for the two
+# architectures such a host usually has, and it links nothing outside the Go
+# standard library.
+RUN for arch in amd64 arm64; do \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build \
+        -trimpath \
+        -buildvcs=false \
+        -ldflags="-buildid= -X main.version=v0.3.32-failsafe.3" \
+        -o "/out/hop/artex-hop-linux-$arch" ./cmd/artex-hop || exit 1; \
+    done
 
 # ffuf and the ProjectDiscovery tools (the httpx probe, the nuclei scanner,
 # dnsx and subfinder), built from source at exact versions. `go install
@@ -397,6 +409,7 @@ RUN set -eu; \
 
 WORKDIR /app
 COPY --from=go-builder /out/artex /app/artex
+COPY --from=go-builder /out/hop/ /app/hop/
 COPY start.sh /app/start.sh
 COPY skills/ /app/skills/
 RUN chmod +x /app/artex /app/start.sh \

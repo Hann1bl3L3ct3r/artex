@@ -28,7 +28,7 @@ func TestAnOldArchiveGetsEveryLaterFindingColumn(t *testing.T) {
 			t.Errorf("findings.%s is NOT NULL and an archive from before it would restore it as NULL", m[1])
 		}
 	}
-	for key, want := range map[string]any{"cwe_id": "", "cvss_vector": "", "verification_status": "unverified", "report_held": float64(0), "status": FindingPending} {
+	for key, want := range map[string]any{"cwe_id": "", "cvss_vector": "", "verification_status": "unverified", "report_held": float64(0), "status": FindingPending, "evidence_version": float64(0)} {
 		if rows[0][key] != want {
 			t.Errorf("%s restored as %v, want %v", key, rows[0][key], want)
 		}

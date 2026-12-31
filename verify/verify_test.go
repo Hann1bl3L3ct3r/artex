@@ -172,7 +172,7 @@ func TestClassPolicy(t *testing.T) {
 		{"script payload that calls no verifier function", Claim{Class: "xss_reflected", Oracle: OracleBrowserExec, ProofTrafficID: "1", Inject: &Inject{Find: "x", Template: "<script>alert(1)</script>"}}, ReasonInvalidClaim},
 		{"stored script without the page that shows it", Claim{Class: "xss_stored", Oracle: OracleBrowserExec, ProofTrafficID: "1", Inject: &Inject{Find: "x", Template: "<script>${XSS_FN}()</script>"}}, ReasonInvalidClaim},
 		{"fragment outside the DOM class", Claim{Class: "xss_reflected", Oracle: OracleBrowserExec, ProofTrafficID: "1", Fragment: "<img src=x onerror=${XSS_FN}()>"}, ReasonInvalidClaim},
-		{"login to a service the oracle cannot speak", Claim{Class: "default_credentials", Oracle: OracleAuthCheck, Service: "smb", Target: "192.0.2.10", Username: "admin", Password: "admin"}, ReasonInvalidClaim},
+		{"login to a service the oracle cannot speak", Claim{Class: "default_credentials", Oracle: OracleAuthCheck, Service: "mysql", Target: "192.0.2.10", Username: "admin", Password: "admin"}, ReasonInvalidClaim},
 		{"login target with a scheme", Claim{Class: "default_credentials", Oracle: OracleAuthCheck, Service: "ssh", Target: "ssh://192.0.2.10", Username: "admin", Password: "admin"}, ReasonInvalidClaim},
 		{"login without a password", Claim{Class: "weak_credentials", Oracle: OracleAuthCheck, Service: "ftp", Target: "192.0.2.10:21", Username: "admin"}, ReasonInvalidClaim},
 		{"line break in a user name", Claim{Class: "weak_credentials", Oracle: OracleAuthCheck, Service: "ftp", Target: "192.0.2.10", Username: "a\r\nDELE x", Password: "p"}, ReasonInvalidClaim},

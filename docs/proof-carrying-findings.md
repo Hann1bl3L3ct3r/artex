@@ -210,7 +210,8 @@ fingerprint dedup. The schema is defined once, in `verify.Schema`.
   | `${OAST_URL}` `${OAST_HOST}` | a callback the verifier minted for this trial | `oast_callback` |
   | `${REDIRECT_URL}` `${REDIRECT_HOST}` | `https://<12 random characters>.example.org/` and its host | `redirect_target` |
   | `${XSS_FN}` | a function name of 18 characters, new for every run | `browser_exec` |
-  | `${NONCE}` | 12 random characters | `browser_exec` |
+  | `${ORIGIN_HOST}` | `<12 random characters>.example.org` | `cors_grant` |
+  | `${NONCE}` | 12 random characters | `browser_exec`, `cors_grant`, `schema_introspection`, `bucket_listing` |
 
   The primes stop at 46337 so that their product fits signed 32-bit
   arithmetic; several expression languages evaluate integers that way and
@@ -225,9 +226,15 @@ fingerprint dedup. The schema is defined once, in `verify.Schema`.
   the page that shows the payload) and `fragment` (a payload that sits in the
   URL fragment, which no recorded request carries).
 - `auth_check` uses `service`, `target` (`host` or `host:port`), `username`,
-  `password` and, for PostgreSQL, `database`; or `service: "http_basic"` with
-  the `proof_traffic_id` of the request that carries the credentials. A field
-  that belongs to another oracle is rejected.
+  `password` and, for PostgreSQL, `database`; for a domain login, `domain` and,
+  in place of `password`, `nt_hash` to pass a recovered hash; or
+  `service: "http_basic"` with the `proof_traffic_id` of the request that
+  carries the credentials. A field that belongs to another oracle is rejected.
+- `zone_transfer` uses `zone` and `target`, the name server (`host` or
+  `host:port`, port 53 when none is given). `tls_handshake` uses `target`
+  (`host` or `host:port`, port 443 when none is given) and `protocol`,
+  `tls1.0` or `tls1.1`. Both open a connection of their own; a recorded
+  request or a payload in such a claim is rejected.
 
 What changes on a replay, besides the substitution: `Content-Length` is
 recomputed; hop-by-hop headers and `Proxy-Authorization` are dropped;
@@ -249,6 +256,11 @@ request target is sent byte for byte as recorded. Redirects are never followed.
 | `bola`, `idor`, `broken_access_control` | `identity_diff` |
 | `xss_reflected`, `xss_stored`, `xss_dom` | `browser_exec` |
 | `default_credentials`, `weak_credentials`, `credential_reuse` | `auth_check` |
+| `cors_misconfiguration` | `cors_grant` |
+| `graphql_introspection` | `schema_introspection` |
+| `public_bucket_listing` | `bucket_listing` |
+| `dns_zone_transfer` | `zone_transfer` |
+| `deprecated_tls` | `tls_handshake` |
 
 A finding of any other kind is reported without a claim. A class is
 "callback-capable" when `oast_callback` is among its oracles
@@ -331,8 +343,11 @@ two assumptions for the reviewer: the two sessions belong to different users
 (two sessions of one user would pass), and the object is not co-owned.
 
 **`redirect_target`** (level 2). Two trials [one]. Proven when the `Location`
-or `Refresh` header points at exactly the host the verifier rendered.
-Backslashes are read as slashes, as browsers do.
+or `Refresh` header points at the host the verifier rendered or at a name
+under it, so a payload that passes a check of how the address starts
+(`https://app.example.com.${REDIRECT_HOST}/`) can be proven. The rendered host
+as a label of another domain does not count. Backslashes are read as slashes,
+as browsers do.
 
 **`browser_exec`** (level 2). The payload template calls `${XSS_FN}`, a name
 the verifier makes up for the run, for example `<img src=x
@@ -363,13 +378,17 @@ Playwright or Chromium is missing the verdict is `unverifiable` with reason
 
 **`auth_check`** (level 2). The server logs in itself, in Go, without an
 installed client. Services: `ssh` (password and keyboard-interactive),
-`ftp`, `postgres`, `redis`, and `http_basic` for a recorded request that
-carries `Authorization: Basic`. Three steps: the claimed login, the same
+`ftp`, `postgres`, `redis`, `http_basic` for a recorded request that
+carries `Authorization: Basic`, and `ldap` and `smb` for a Windows domain
+login. Three steps: the claimed login, the same
 account with a random password, the claimed login again. Proven when both
 claimed logins are accepted and the random password is rejected. The control
 catches a service that lets anyone in (`accepts_any_password`: anonymous FTP,
 Redis without `requirepass`, `trust` authentication), which is a different
-finding. A rejected login is `refuted` with `credentials_rejected`.
+finding. A rejected login is `refuted` with `credentials_rejected`. A service
+that answers with the state of the account instead (locked out, disabled,
+expired) has decided nothing: the verdict is `unverifiable` with
+`account_cannot_log_in`.
 
 For PostgreSQL an answer that the database does not exist counts as an
 accepted login, since the server only says so after authentication, and a
@@ -377,10 +396,94 @@ server that demands TLS gets a second attempt over TLS without certificate
 checks. For `http_basic` the control is the recorded request with the password
 replaced.
 
+For `ldap` the server sends a simple bind to the domain controller (port 389,
+or 636 for LDAPS), hand-rolled in BER so no client is installed; `username` is
+a user principal name or a bind DN. For `smb` it runs an NTLM session setup and
+stops there, so it authenticates and connects no share; the claim gives the
+account's `domain`, or writes the user name as `DOMAIN\user`, and `nt_hash` in
+place of `password` proves a recovered hash by passing it, so a dump need not
+be cracked. The control of a hash login is a random hash. An account that is
+disabled, locked or expired answers with a status, or over LDAP with an Active
+Directory sub-code, that is read as no decision and not as a wrong password: a
+lockout is answered whatever the secret is. A transport error leaves the trial
+`unverifiable` in the same way.
+
+The SMB library is not given the server's bytes as they come. It indexes a
+message before it checks its length, in a goroutine whose panic would end the
+server, so a guard (`verify/oracle_auth_smbguard.go`) reads each message first
+and hands on only a negotiate or session-setup answer whose framing it has
+checked, and nothing after the answer that ends the session setup. The verdict
+is the status in the header of that answer.
+
 The verdict carries the assumption that one login with a wrong password was
 sent. An agent is told to leave the claim out where a single failed login
-locks the account. Form logins, SMB, MySQL, RDP and other services have no
+locks the account. Form logins, MySQL, RDP and other services have no
 oracle and stay `asserted`.
+
+The five oracles below prove what the first-look checks of `surface_check`
+find (`docs/agent-helper-tools.md`). A check returns the claim ready to file;
+an agent can also write one by hand.
+
+**`cors_grant`** (level 2). `inject.find` is the `Origin` value of the
+recorded request, or a part of it; a payload anywhere else in the request is
+rejected. The template holds `${ORIGIN_HOST}` or `${NONCE}`, so each of the
+two trials [one] sends an origin nobody has seen before. Proven when the
+response carries exactly one `Access-Control-Allow-Origin`, equal to the
+origin sent, together with `Access-Control-Allow-Credentials: true`: the pair
+a browser needs before it hands a response read with the user's cookies to a
+foreign page. A wildcard, a reflected origin without the credentials header
+and a fixed allow list are `refuted` with `no_credentialed_grant`. A template
+whose rendered origin stays inside the target's own registrable domain
+(`https://${NONCE}.example.com` against `app.example.com`) is stopped before
+anything is sent, with `origin_is_the_targets_own_site`: trusting one's own
+subdomains is a policy, not this flaw. The template `null` claims the null
+origin, which a sandboxed frame sends: the recorded request must carry
+`Origin: null` and is sent once as it is. When the recorded request had no
+cookie and no `Authorization` header, the verdict carries the assumption that
+the grant matters only where the application authenticates by something the
+browser attaches.
+
+**`schema_introspection`** (level 2). `inject.find` is the alias the recorded
+query gave `__schema`, the template exactly `${NONCE}`. The verifier sends the
+query under a fresh alias, twice for a query in the URL and once for a POST,
+which needs `replay_safe`. Proven when the answer is JSON whose `data` holds
+the type list under that alias and the list contains `__Schema`. A schema
+file served as it is cannot answer under an alias it has never seen, and a
+type list without the introspection types is not an introspection answer;
+both are `refuted` with `introspection_not_answered`.
+
+**`bucket_listing`** (level 2). `inject.find` is the value of the `prefix`
+parameter of the recorded list request, the template exactly `${NONCE}`. The
+verifier strips cookies and the `Authorization` header, asks for a prefix of
+its own, twice, and reads the XML: proven when the status is 200 and the
+document is an S3 or Google Cloud Storage `ListBucketResult` or an Azure
+`EnumerationResults` whose own `Prefix` element repeats the prefix sent. An
+object that merely looks like a listing does not repeat a prefix it has never
+seen, and a listing that needs the owner's credentials is refused without
+them; both are `refuted` with `anonymous_listing_refused`. The verdict notes
+when the recorded request carried credentials the verifier left out.
+
+**`zone_transfer`** (level 2). No recorded request. The verifier connects to
+the name server in `target`, asks for a transfer (AXFR) of `zone` and reads
+the answer to the closing SOA record, up to 20000 records and 8 MiB. It then
+asks the same server for a zone it made up under `.invalid`. Proven when the
+claimed zone came back with records beyond its SOA and the made-up one was
+refused. A server that hands out the made-up zone as well is `refuted` with
+`transfers_any_zone`: it answers anything and proves nothing about this zone.
+A refusal, a closed connection and an answer of the SOA record alone are
+`refuted` with `zone_transfer_refused`. The records are not stored with the
+verdict; a trial keeps their count by type.
+
+**`tls_handshake`** (level 2). No recorded request. The verifier offers the
+service in `target` the claimed protocol version and no other, with every
+cipher suite the Go library has, the retired ones included, and no
+certificate check. Proven when the handshake completes at that version. When
+it fails, a second handshake that offers TLS 1.0 to 1.3 decides what the
+failure means: if that one completes, the service speaks TLS and refused the
+version, which is `refuted` with `protocol_refused`; if not, the verdict is
+`unverifiable` with `target_unreachable`. Only `tls1.0` and `tls1.1` can be
+claimed. SSL 3.0 and the cipher-level findings have no oracle, because the Go
+library cannot offer them; those stay with `testssl.sh` and the operator.
 
 ## 7. Storage
 
@@ -492,6 +595,18 @@ checks by other means:
   guard as a URL would, the three logins are paced with the task's other
   verifier requests, and the connection uses the same egress. One step is one
   connection.
+- **`zone_transfer`.** The zone is what is tested: it is held to the block
+  rules and to the task's allow list. The name server is where the question is
+  asked and often belongs to a DNS provider under another name: it is held to
+  the block rules and the local-address guard, not to the allow list. The
+  connection is paced and uses the same egress as `auth_check`; the recording
+  proxy passes it as a tunnel, so a transfer is not in the traffic store.
+- **`tls_handshake`.** The address goes through the scope gate. The
+  connection does not pass the recording proxy, which would answer the
+  handshake in the target's place with its own certificate and versions. It
+  leaves through the operator's egress without the recording: the local
+  forwarder when a global proxy or a proxy pool is configured, and a guarded
+  direct connection otherwise.
 
 ## 9. Consumers
 
@@ -551,6 +666,7 @@ is already running; the task's overview page changes them, at once.
 | --- | --- | --- |
 | 1 (built) | `verify/` with seven oracles; schema; verification inside the tool call; `submit_proof`; `annotate` mode; API and the panel. | Each oracle passes its true-positive test and every false-positive test in section 11. |
 | 2 (built) | `enforce` mode and its gates; `browser_exec`; `auth_check`; oracle-backed retest; per-task options for DELETE and out-of-band proof. | A task whose only finding is refuted cannot complete a goal that requires a finding (`agent.TestEnforcedTaskCannotCloseAGoalWithARefutedFinding`). |
+| Surface oracles (built) | `cors_grant`, `schema_introspection`, `bucket_listing`, `zone_transfer` and `tls_handshake`, for the checks of `surface_check`. | Each passes its true-positive test and the false-positive tests in section 11, and a claim a check produces is proven through a listening recording proxy (`server/probe_test.go`). |
 | 3 | Scheduled re-verification; an evaluation runner that scores a task by proven findings against an expected list. | The runner reports proven, refuted and unverifiable counts and tokens per proven finding for a lab target. |
 
 ## 11. Tests
@@ -569,6 +685,11 @@ not (`verify/oracles_test.go`). The second group is the point:
 | `redirect_target` | A redirect to a fixed host; a same-site redirect that carries the address in its query; a page that only links to it; the address as user info or as a subdomain label of the site's own host. |
 | `browser_exec` | A page that returns the payload as text; a call from a frame in another origin or from a sandboxed frame; a stored payload shown as text; a store request not declared safe to repeat; a view that is not a GET; a page out of scope or one that leads off the target; no browser. |
 | `auth_check` | A wrong password, for each service; a service that accepts any password; Redis without a password; an address outside scope; a service that is down; an HTTP page that never checks the header; a request without Basic credentials. |
+| `cors_grant` | A reflected origin without the credentials header; a wildcard; a fixed allow list; no CORS headers; a target that grants only the origin that was recorded; a payload outside the `Origin` header; an origin inside the target's own domain; a session that expired. |
+| `schema_introspection` | Introspection switched off; a schema file served as it is; a type list without the introspection types; an answer that is not JSON. |
+| `bucket_listing` | A bucket that refuses; one that lists only for its owner; a file that looks like a listing; a listing document under an error status; a page that repeats the prefix; a prefix repeated deeper in the document. |
+| `zone_transfer` | A server that refuses, hangs up, answers with the SOA record alone or with nothing; a server that hands out any name; a zone outside scope; a server that is down. |
+| `tls_handshake` | A service that refuses the version; TLS 1.1 where only 1.0 is on; a service that does not speak TLS; an address outside scope; a service that is down. |
 
 Also covered: `inject.find` with zero matches, two matches, a match in a
 header and in a multipart body; a substitution that tries to reach the `Host`
@@ -581,8 +702,15 @@ guard, evidence binding, the claim limit, a task paused in the middle of a
 run, a paused task after a restart and the tool schema upgrade
 (`server/finding_verify_test.go`).
 
-Phase 2. `auth_check` runs against in-process SSH, FTP, Redis and PostgreSQL
-servers, and `browser_exec` against a stand-in browser
+The five surface oracles are in `verify/oracles_surface_test.go`, against
+`httptest` targets, an in-process name server and TLS services limited to
+chosen versions. `probe/probe_test.go` hands every claim a check produces to
+the real verifier, and `server/probe_test.go` sends a check through a
+listening recording proxy, reads the exchange back from the traffic store and
+has the verifier prove the claim.
+
+Phase 2. `auth_check` runs against in-process SSH, FTP, Redis, PostgreSQL, LDAP
+and SMB servers, and `browser_exec` against a stand-in browser
 (`verify/oracles_service_test.go`). The gates on goals, the planner's counts
 and the trigger text are in `agent/finding_proof_test.go`; the policy at task
 creation, the rule for "established", report holds per trigger kind, held
@@ -599,6 +727,11 @@ query, a POST body, behind a session cookie and in the fragment; an escaped
 payload; requests to another host; a frame from another origin; a paused task;
 and one claim end to end. It needs node, the Playwright module and Chromium,
 so it runs only with `ARTEX_TEST_BROWSER=1` and is skipped otherwise.
+
+The claims an agent is taught to write are checked as well: every claim shown in a
+playbook skill passes `ParseClaim` and `Validate`, every class in the table of
+section 6.2 is named by a playbook and every oracle has an example
+(`internal/skillcheck`, `docs/playbook-skills.md`).
 
 ## 12. Known limits
 
@@ -651,7 +784,18 @@ so it runs only with `ARTEX_TEST_BROWSER=1` and is skipped otherwise.
   script or image the page loads from that path of its own host over HTTPS. A
   rule on the host or address holds in both cases.
 - **`auth_check` sends one login with a wrong password,** and covers SSH, FTP,
-  PostgreSQL, Redis and HTTP Basic only. SSH host keys are not checked.
+  PostgreSQL, Redis, HTTP Basic, an LDAP simple bind and an SMB session setup
+  with NTLM only. SSH host keys and LDAPS certificates are not checked, LDAPS
+  is spoken on port 636 only, and Kerberos has no oracle.
+- **`cors_grant` proves the grant, not the damage.** It shows that a foreign
+  page may read the response with the user's credentials. What that response
+  holds, and whether the session cookie's `SameSite` attribute lets a browser
+  attach it, is for the finding's text.
+- **`zone_transfer` and `tls_handshake` leave no exchange in the traffic
+  store.** Their evidence is the verification record: the trials, the record
+  counts by type, the negotiated version and cipher suite.
+- **`tls_handshake` covers TLS 1.0 and 1.1 only.** A certificate problem, a
+  weak cipher suite and SSL 3.0 are reported without a claim.
 - **A refuted finding in an enforcing task is not announced** and gets no
   report until someone accepts it or a corrected claim is proven. It is on the
   findings page with its state the whole time.

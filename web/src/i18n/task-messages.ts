@@ -661,7 +661,7 @@ export const taskMessages = {
   "coverage.domains.noRecord": "no record of",
   "coverage.domains.more": "Showing the {{shown}} assets with the widest gaps, of {{total}} with a gap.",
   "decoys.title": "Possible decoys",
-  "decoys.subtitle": "honeypots and canary tokens",
+  "decoys.subtitle": "honeypots, canary tokens and traps",
   "decoys.description":
     "Hosts of this task that show signs of deception. These are signals, not proof: a badly kept real server can look like this, and a target can imitate a honeypot to be left alone. Nothing is stopped because of them. Agents are told to treat results from such a host with care; they leave a host alone only after you confirm it as a decoy.",
   "decoys.loadFailed": "Could not load the decoy signals: {{message}}",
@@ -669,6 +669,9 @@ export const taskMessages = {
   "decoys.level.medium": "possible decoy",
   "decoys.level.low": "weak signs",
   "decoys.canary": "canary token",
+  "decoys.trap": "code-execution trap",
+  "decoys.trapHint":
+    "Content from this host runs code on the machine that uses it: a git configuration that names a command, a serialized object that calls one when loaded. This holds whether or not the host is a decoy.",
   "decoys.verdict.decoy": "confirmed decoy",
   "decoys.verdict.genuine": "cleared as genuine",
   "decoys.score": "score {{score}}",
@@ -680,7 +683,8 @@ export const taskMessages = {
   "decoys.confirm": "Confirm decoy",
   "decoys.confirmHint": "Agents are told to leave this host alone and findings on it should be read as a decoy's",
   "decoys.clear": "Host is genuine",
-  "decoys.clearHint": "The signals are kept and no longer shown to agents",
+  "decoys.clearHint":
+    "The signals are kept and no longer shown to agents, except a code-execution trap, which agents are still warned about",
   "decoys.withdraw": "Withdraw decision",
   "decoys.saved": "Decision saved for {{host}}",
   "decoys.saveFailed": "Could not save the decision: {{message}}",

@@ -21,6 +21,7 @@ type RunInfo struct {
 	IntentID      int64  // worker's intent node; 0 for planner/mainagent/chat
 	SessionID     string // chat conversation id; empty for task runs
 	WorkDir       string // active agent run working directory; used for stdio MCP CWD
+	TaskRoot      string // directory the run's file tools are confined to; "" when the run has none
 	TmpDir        string // active agent run isolated temp directory (local mode)
 }
 

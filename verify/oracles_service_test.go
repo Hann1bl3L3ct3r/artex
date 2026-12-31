@@ -132,6 +132,69 @@ func redisServer(t *testing.T, log *loginLog, reply func(args []string) string) 
 	})
 }
 
+// ldapServer runs a fake LDAP server that answers a simple bind the way an
+// Active Directory domain controller does: success, or invalid-credentials
+// with an AD "data 52e" diagnostic.
+func ldapServer(t *testing.T, log *loginLog, accept func(user, pass string) bool) string {
+	return ldapServerAnswering(t, log, func(user, pass string) (byte, string) {
+		if accept(user, pass) {
+			return ldapResultSuccess, ""
+		}
+		return ldapResultInvalidCredentials, ldapDiagnostic("52e")
+	})
+}
+
+// ldapDiagnostic is the message an Active Directory server puts in a failed
+// bind, with the given sub-code.
+func ldapDiagnostic(subcode string) string {
+	return "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data " + subcode + ", v4563"
+}
+
+// ldapServerAnswering runs a fake LDAP server that answers each simple bind
+// with the result code and the diagnostic that answer returns.
+func ldapServerAnswering(t *testing.T, log *loginLog, answer func(user, pass string) (code byte, diag string)) string {
+	return serve(t, func(c net.Conn) {
+		br := bufio.NewReader(c)
+		for {
+			tag, content, err := readBERElement(br)
+			if err != nil || tag != berTagSequence {
+				return
+			}
+			_, _, rest, err := nextBER(content) // messageID
+			if err != nil {
+				return
+			}
+			op, body, _, err := nextBER(rest) // BindRequest
+			if err != nil || op != berTagBindReq {
+				return
+			}
+			_, _, afterVer, err := nextBER(body) // version
+			if err != nil {
+				return
+			}
+			_, nameB, afterName, err := nextBER(afterVer) // name
+			if err != nil {
+				return
+			}
+			_, passB, _, err := nextBER(afterName) // simple-auth password
+			if err != nil {
+				return
+			}
+			name, pass := string(nameB), string(passB)
+			log.add(name, pass)
+			code, diag := answer(name, pass)
+			respBody := berTLV(berTagEnumerated, []byte{code})
+			respBody = append(respBody, berTLV(berTagOctet, nil)...)          // matchedDN
+			respBody = append(respBody, berTLV(berTagOctet, []byte(diag))...) // errorMessage
+			msg := berTLV(berTagInteger, []byte{0x01})
+			msg = append(msg, berTLV(berTagBindResp, respBody)...)
+			if _, err := c.Write(berTLV(berTagSequence, msg)); err != nil {
+				return
+			}
+		}
+	})
+}
+
 func sshServer(t *testing.T, log *loginLog, accept func(user, pass string) bool) string {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(crand.Reader)
@@ -239,6 +302,7 @@ func TestAuthCheckServices(t *testing.T) {
 	services := []service{
 		{AuthServiceSSH, sshServer},
 		{AuthServiceFTP, ftpServer},
+		{AuthServiceLDAP, ldapServer},
 		{AuthServicePostgres, func(t *testing.T, log *loginLog, accept func(string, string) bool) string {
 			return postgresServer(t, log, func(user, pass, _ string) string {
 				if accept(user, pass) {

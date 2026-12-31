@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -326,8 +328,20 @@ WHERE name='browser' AND command='npx'
 	if err := d.seedDefaultInterceptRulesV8(); err != nil {
 		return fmt.Errorf("seed intercept rules v8: %w", err)
 	}
+	if err := d.renumberInterceptRuleFlags(); err != nil {
+		return fmt.Errorf("renumber intercept rule flags: %w", err)
+	}
 	if err := d.seedDefaultInterceptRulesV9(); err != nil {
 		return fmt.Errorf("seed intercept rules v9: %w", err)
+	}
+	if err := d.seedDefaultInterceptRulesV10(); err != nil {
+		return fmt.Errorf("seed intercept rules v10: %w", err)
+	}
+	if err := d.seedDefaultInterceptRulesV11(); err != nil {
+		return fmt.Errorf("seed intercept rules v11: %w", err)
+	}
+	if err := d.upgradeHostProtectionRules(); err != nil {
+		return fmt.Errorf("upgrade host protection rules: %w", err)
 	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
@@ -404,25 +418,111 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // default — the user turns them on per-agent when needed. scopesentry additionally
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
+//
+// The playbook-* skills are the curated set of docs/playbook-skills.md: one per
+// family of claims the finding verifier proves. They go to the two agents that
+// test and report; a planner or an assistant has no use for them.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"auto", "pentest", "worker"},
+	"api-recon":                        {"auto", "pentest", "worker"},
+	"playbook-access-control":          {"pentest", "worker"},
+	"playbook-ad-credential-access":    {"pentest", "worker"},
+	"playbook-ad-enumeration":          {"pentest", "worker"},
+	"playbook-ad-password-attacks":     {"pentest", "worker"},
+	"playbook-ad-privilege-escalation": {"pentest", "worker"},
+	"playbook-code-execution":          {"pentest", "worker"},
+	"playbook-credentials":             {"pentest", "worker"},
+	"playbook-exposed-surface":         {"pentest", "worker"},
+	"playbook-file-read":               {"pentest", "worker"},
+	"playbook-known-cve":               {"pentest", "worker"},
+	"playbook-query-injection":         {"pentest", "worker"},
+	"playbook-ssrf-xxe":                {"pentest", "worker"},
+	"playbook-xss":                     {"pentest", "worker"},
 }
 
+// BuiltinSkillVisibility returns a copy of the default bindings: the agent keys
+// of each skill directory name.
+func BuiltinSkillVisibility() map[string][]string {
+	out := make(map[string][]string, len(builtinSkillVisibility))
+	for name, keys := range builtinSkillVisibility {
+		out[name] = append([]string(nil), keys...)
+	}
+	return out
+}
+
+// settingSkillVisibilitySeeded holds the bindings that were seeded already, as a
+// JSON list of "skill:agent". Switching a skill off for an agent deletes the
+// row, so "insert if absent" alone would switch it back on at the next start.
+const settingSkillVisibilitySeeded = "builtin_skill_visibility_seeded"
+
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
-// agents. Insert-if-absent (ON CONFLICT DO NOTHING) so a user's later toggle-off is
-// never resurrected on restart — matches the browser-MCP / intercept-rule seed policy.
+// agents.
 func (d *DB) seedBuiltinSkillVisibility() error {
-	for skillName, agentKeys := range builtinSkillVisibility {
-		for _, key := range agentKeys {
-			if _, err := d.Exec(`
-INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
-SELECT id, $2, true FROM agents WHERE key=$1
-ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
-				return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
+	return d.seedSkillVisibility(builtinSkillVisibility)
+}
+
+// seedSkillVisibility binds each skill to its agents once. A binding that was
+// seeded before is left as the operator has it now, switched off included; a
+// skill that a later version adds to bindings is bound at the next start.
+func (d *DB) seedSkillVisibility(bindings map[string][]string) error {
+	seeded := map[string]bool{}
+	if raw, ok, err := d.GetSetting(settingSkillVisibilitySeeded); err != nil {
+		return err
+	} else if ok {
+		var list []string
+		// A value nobody can read is treated as empty: seeding again is harmless.
+		if json.Unmarshal([]byte(raw), &list) == nil {
+			for _, pair := range list {
+				seeded[pair] = true
 			}
 		}
 	}
-	return nil
+	names := make([]string, 0, len(bindings))
+	for name := range bindings {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	added := false
+	for _, skillName := range names {
+		for _, key := range bindings[skillName] {
+			pair := skillName + ":" + key
+			if seeded[pair] {
+				continue
+			}
+			res, err := d.Exec(`
+INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
+SELECT id, $2, true FROM agents WHERE key=$1
+ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName)
+			if err != nil {
+				return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				// Either the binding is there already or the agent is not. Only the
+				// first is done; an agent that does not exist yet is tried again.
+				var exists bool
+				if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE key=$1)`, key).Scan(&exists); err != nil {
+					return fmt.Errorf("skill %s: look up agent %s: %w", skillName, key, err)
+				}
+				if !exists {
+					continue
+				}
+			}
+			seeded[pair] = true
+			added = true
+		}
+	}
+	if !added {
+		return nil
+	}
+	list := make([]string, 0, len(seeded))
+	for pair := range seeded {
+		list = append(list, pair)
+	}
+	sort.Strings(list)
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return d.SetSetting(settingSkillVisibilitySeeded, string(raw))
 }
 
 // interceptSeedRule is one built-in intercept rule of the v1 seed.

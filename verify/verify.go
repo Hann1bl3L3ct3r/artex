@@ -146,12 +146,19 @@ type Deps struct {
 	// present; such claims are then unverifiable.
 	Browser Browser
 
-	// Dial opens a TCP connection for auth_check. nil when the caller offers
-	// none; only the http_basic service can be checked then.
+	// Dial opens a TCP connection for auth_check, zone_transfer and
+	// tls_handshake. nil when the caller offers none; of those only the
+	// http_basic service of auth_check can be checked then. For tls_handshake
+	// the connection must reach the service itself, not a proxy that answers
+	// the handshake in its place.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 	// GateAddr is Gate for a TCP service: it is called before every connection
-	// auth_check opens, and a non-nil error stops the verification.
+	// those oracles open, and a non-nil error stops the verification.
 	GateAddr func(ctx context.Context, host string, port int) error
+	// GateZone is the gate of zone_transfer: zone is what is being tested,
+	// host and port are the name server it is asked at. GateAddr is used when
+	// it is nil.
+	GateZone func(ctx context.Context, zone, host string, port int) error
 
 	MaxRequests int           // per verification; 20 when zero
 	OASTWait    time.Duration // how long to wait for a callback; 30 s when zero
@@ -257,6 +264,16 @@ func (r *run) execute(ctx context.Context) Result {
 		return r.oracleIdentity(ctx)
 	case OracleRedirectTarget:
 		return r.oracleRedirect(ctx)
+	case OracleCORSGrant:
+		return r.oracleCORS(ctx)
+	case OracleSchemaIntrospection:
+		return r.oracleIntrospection(ctx)
+	case OracleBucketListing:
+		return r.oracleListing(ctx)
+	case OracleZoneTransfer:
+		return r.oracleZone(ctx)
+	case OracleTLSHandshake:
+		return r.oracleTLS(ctx)
 	}
 	return Result{Verdict: Unverifiable, Reason: ReasonOracleNotBuilt, Detail: "oracle " + r.claim.Oracle + " is not available in this build"}
 }

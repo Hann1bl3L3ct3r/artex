@@ -180,3 +180,58 @@ func TestDecoySignalsAndVerdicts(t *testing.T) {
 		t.Fatalf("a host with no signals: %+v (%v)", none, err)
 	}
 }
+
+// A trap marks a host without making it a decoy, and the operator's decision
+// about the host leaves the mark in place.
+func TestDecoyTrapMarksAHost(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer d.Close()
+	task, err := d.CreateTaskWithOptions("decoy detection, traps", "goal", TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UnixNano()
+	host := fmt.Sprintf("trap-%d.decoy.invalid", stamp)
+	weak := fmt.Sprintf("weak-%d.decoy.invalid", stamp)
+	t.Cleanup(func() {
+		for _, h := range []string{host, weak} {
+			_, _ = d.Exec(`DELETE FROM decoy_signals WHERE host=$1`, h)
+			_, _ = d.Exec(`DELETE FROM decoy_verdicts WHERE host=$1`, h)
+		}
+		_ = d.DeleteTask(task.ID)
+	})
+	as := d.Assets()
+	fsmonitor := decoy.Signal{ID: "trap.git.fsmonitor", Family: decoy.FamilyTrap, Weight: 0.75, Evidence: "a command"}
+	hooksPath := decoy.Signal{ID: "trap.git.hookspath", Family: decoy.FamilyTrap, Weight: 0.15, Evidence: "a directory"}
+	for h, signals := range map[string][]decoy.Signal{host: {fsmonitor, hooksPath}, weak: {hooksPath}} {
+		if err := as.RecordDecoySignals(DecoyObservation{Host: h, TaskID: task.ID, Source: DecoySourceTraffic, Ref: "17-0003", Signals: signals}); err != nil {
+			t.Fatalf("record on %s: %v", h, err)
+		}
+	}
+	got, err := as.DecoyHost(host)
+	if err != nil || got == nil {
+		t.Fatalf("the host is not stored: %v", err)
+	}
+	if !got.Trap || got.Level != decoy.LevelNone || got.Score != 0 || got.Canary || got.Summary != "code-execution trap" || len(got.Signals) != 2 || got.Version != decoy.Version {
+		t.Fatalf("trap host: %+v", got)
+	}
+	if got.Signals[0].Family != decoy.FamilyTrap || got.Signals[0].ID != fsmonitor.ID {
+		t.Errorf("first signal: %+v", got.Signals[0])
+	}
+	if w, err := as.DecoyHost(weak); err != nil || w == nil || w.Trap || w.Summary != "" {
+		t.Fatalf("a hooks directory alone: %+v (%v)", w, err)
+	}
+	listed, err := as.TaskDecoys(task.ID)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("the task lists %d hosts (%v)", len(listed), err)
+	}
+	if err := as.SetDecoyVerdict(host, DecoyVerdictGenuine, "the client's server", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = as.DecoyHost(host); err != nil || got == nil || got.Verdict != DecoyVerdictGenuine || !got.Trap {
+		t.Fatalf("after the host was cleared as genuine: %+v (%v)", got, err)
+	}
+}

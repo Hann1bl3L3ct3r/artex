@@ -159,6 +159,17 @@ func readUint(path string) (uint64, error) {
 	}
 	return strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
 }
+
+// diskFreeBytes returns the bytes an unprivileged process can still write to
+// the filesystem that holds path.
+func diskFreeBytes(path string) (uint64, bool) {
+	var st syscall.Statfs_t
+	if path == "" || syscall.Statfs(path, &st) != nil {
+		return 0, false
+	}
+	return st.Bavail * uint64(st.Bsize), true
+}
+
 func diskMetric(path string) metricValue {
 	var st syscall.Statfs_t
 	if path == "" || syscall.Statfs(path, &st) != nil {

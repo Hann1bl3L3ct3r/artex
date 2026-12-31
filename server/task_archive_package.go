@@ -22,9 +22,63 @@ import (
 const (
 	archiveDirMode  = 0o700
 	archiveFileMode = 0o600
+	// The ceiling against archive bombs, for a package that is not known to be
+	// one this server wrote.
 	maxArchiveFiles = 200_000
-	maxArchiveBytes = int64(16) << 30 // 16 GiB safety ceiling against archive bombs.
+	maxArchiveBytes = int64(16) << 30 // 16 GiB
+	// maxOwnArchiveFiles is the number of entries a task archive may hold. The
+	// writer refuses to make a larger one and the reader accepts up to it, so
+	// every archive that can be made can be restored.
+	maxOwnArchiveFiles = 1_000_000
+	// maxUnmeasuredArchiveBytes stands in where neither a recorded size nor the
+	// free disk space is known. It only stops a corrupt header.
+	maxUnmeasuredArchiveBytes = int64(1) << 47
+	// archiveDiskReserve is what an upload leaves free on the data volume.
+	archiveDiskReserve = uint64(1) << 30
 )
+
+// extractLimits bounds what one extraction may write.
+type extractLimits struct {
+	files int   // entries, directories included
+	bytes int64 // sum of the sizes of the regular files
+}
+
+// taskArchiveLimits returns the limits for unpacking a task archive. A package
+// whose checksum matches the one recorded when this server wrote it is held to
+// the size recorded with it: it cannot unpack to more than it was packed from,
+// and a task of any size that was archived can be restored. A fixed ceiling
+// here made every archive above it impossible to restore after it had been
+// made and the live data compacted. A package without a checksum keeps the
+// fixed ceiling.
+func taskArchiveLimits(verified bool, recordedSize int64) extractLimits {
+	limits := extractLimits{files: maxArchiveFiles, bytes: maxArchiveBytes}
+	if verified {
+		limits.files = maxOwnArchiveFiles
+		if recordedSize > 0 {
+			limits.bytes = recordedSize
+		}
+	}
+	return limits
+}
+
+// uploadExtractLimits returns the limits for unpacking an uploaded system
+// backup into dir. A backup holds the whole instance and its size is not known
+// before it is unpacked, so the bound is what a bomb would be after: the free
+// space of the volume, less a reserve.
+func uploadExtractLimits(dir string, maxFiles int) extractLimits {
+	free, ok := diskFreeBytes(dir)
+	switch {
+	case !ok:
+		return extractLimits{files: maxFiles, bytes: maxUnmeasuredArchiveBytes}
+	case free <= archiveDiskReserve:
+		return extractLimits{files: maxFiles}
+	}
+	budget := free - archiveDiskReserve
+	if budget > uint64(maxUnmeasuredArchiveBytes) {
+		budget = uint64(maxUnmeasuredArchiveBytes)
+	}
+	return extractLimits{files: maxFiles, bytes: int64(budget)}
+}
 
 type archiveFileMove struct {
 	Source   string `json:"source"`
@@ -565,6 +619,7 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 		return 0, 0, "", err
 	}
 	tarWriter := tar.NewWriter(encoder)
+	entries := 0
 	walkErr := filepath.WalkDir(payloadDir, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -572,6 +627,9 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 		relative, err := filepath.Rel(payloadDir, current)
 		if err != nil || relative == "." {
 			return err
+		}
+		if entries++; entries > maxOwnArchiveFiles {
+			return fmt.Errorf("the task holds more than %d files and directories; an archive that large could not be restored, so none was made", maxOwnArchiveFiles)
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -656,7 +714,9 @@ func unsupportedArchiveEntryKind(mode fs.FileMode) string {
 	}
 }
 
-func extractTaskArchivePackage(path, expectedSHA, destination string) error {
+// extractTaskArchivePackage unpacks a task archive. recordedSize is the size
+// the archive was recorded with when it was written (0 = not known).
+func extractTaskArchivePackage(path, expectedSHA, destination string, recordedSize int64) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -674,12 +734,13 @@ func extractTaskArchivePackage(path, expectedSHA, destination string) error {
 			return err
 		}
 	}
-	return extractTarZst(file, destination, maxArchiveFiles)
+	return extractTarZst(file, destination, taskArchiveLimits(expectedSHA != "", recordedSize))
 }
 
 // extractTarZst unpacks a zstd-compressed tar stream of plain files and
-// directories into destination, refusing entries that would escape it.
-func extractTarZst(input io.Reader, destination string, maxFiles int) error {
+// directories into destination, refusing entries that would escape it and
+// stopping at limits.
+func extractTarZst(input io.Reader, destination string, limits extractLimits) error {
 	decoder, err := zstd.NewReader(input)
 	if err != nil {
 		return err
@@ -700,8 +761,11 @@ func extractTarZst(input io.Reader, destination string, maxFiles int) error {
 			return err
 		}
 		entries++
-		if entries > maxFiles || header.Size < 0 || total+header.Size > maxArchiveBytes {
-			return errors.New("archive exceeds extraction safety limits")
+		if entries > limits.files {
+			return fmt.Errorf("archive exceeds extraction safety limits: more than %d entries", limits.files)
+		}
+		if header.Size < 0 || header.Size > limits.bytes-total {
+			return fmt.Errorf("archive exceeds extraction safety limits: more than %d bytes", limits.bytes)
 		}
 		total += header.Size
 		clean := filepath.Clean(filepath.FromSlash(header.Name))
