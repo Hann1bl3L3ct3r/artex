@@ -300,6 +300,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		s.localizeSeededDefaults() // databases seeded by a Chinese-language build: switch stored prompts/tool text/rule names to English (one-shot)
 		go s.evidenceStore().RunGC(s.ctx)
+		// One pass over the findings written before the verification status was kept current.
+		go s.backfillFindingVerification()
 		s.seedPythonInterpreter() // custom script tools: detect the python interpreter at startup and persist it (only when empty)
 		// Calendar scheduler starts after persisted tasks are restored.
 		// Finding IM notification delivery engine. It runs alongside the Scheduler but is
@@ -2913,6 +2915,7 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "finding not found")
 			return
 		}
+		s.refreshFindingVerification(r.Context(), id)
 	}
 	if body.Report != nil {
 		rep := *body.Report
