@@ -609,16 +609,27 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 	if err != nil || len(rules) == 0 {
 		return Decision{}, false
 	}
-	values := inputStrings(input)
+	// plain is the call as the agent wrote it. values adds the decoded views of a
+	// shell command: each command of it on its own, unquoted. A deny or an ask
+	// rule is tried against all of them, so that quoting or chaining does not
+	// hide a command from it. An allow rule is tried against the call as written
+	// only: matched against one command of "nmap -sV 10.0.0.5; rm -rf ~", an
+	// anchored rule that allows nmap would let the whole line through.
+	plain := inputStrings(input)
+	values := plain
 	if decoded := decodeShellInputs(toolName, input); len(decoded) > 0 {
-		values = append(values, decoded...)
+		values = append(append(make([]string, 0, len(plain)+len(decoded)), plain...), decoded...)
 	}
 	now := time.Now()
 	for _, r := range rules {
 		if !r.ActiveAt(now) {
 			continue
 		}
-		if ruleMatches(r, toolName, input, values) {
+		candidates := values
+		if r.Action == "allow" {
+			candidates = plain
+		}
+		if ruleMatches(r, toolName, input, candidates) {
 			msg := r.Message
 			if msg == "" {
 				msg = defaultMessage(r.Action, r.Name)

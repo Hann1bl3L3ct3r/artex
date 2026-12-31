@@ -8,22 +8,32 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// decodeShellInputs extracts shell-decoded command views from Bash / shell_open
-// JSON inputs using mvdan.cc/sh/v3. Unwrapping quotes, backslash escapes,
+// decodeShellInputs extracts shell-decoded command views from Bash, shell_open
+// and shell_send JSON inputs using mvdan.cc/sh/v3. shell_send types its text
+// into an open shell, where it runs like any other command line; text that is
+// not shell syntax (input to a program that is waiting for it) does not parse
+// and is matched as it was written. Unwrapping quotes, backslash escapes,
 // ANSI-C $'...' strings, and clustered curl -XDELETE flags prevents trivial
 // shell obfuscation (e.g. `r'm' -rf /`, `c\url ... | s\h`, `$'rm' -rf`) from
 // evading regex or substring intercept rules.
 func decodeShellInputs(toolName string, input []byte) []string {
-	if toolName != "Bash" && toolName != "shell_open" {
-		return nil
-	}
 	var payload struct {
 		Command string `json:"command"`
+		Text    string `json:"text"`
 	}
-	if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Command) == "" {
-		return nil
+	switch toolName {
+	case "Bash", "shell_open":
+		if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Command) == "" {
+			return nil
+		}
+		return decodeShellCommand(payload.Command)
+	case "shell_send":
+		if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Text) == "" {
+			return nil
+		}
+		return decodeShellCommand(payload.Text)
 	}
-	return decodeShellCommand(payload.Command)
+	return nil
 }
 
 func decodeShellCommand(cmd string) []string {
