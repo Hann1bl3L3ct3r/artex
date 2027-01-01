@@ -177,13 +177,17 @@ var classes = map[string]classInfo{
 	"public_bucket_listing": {"CWE-548", []string{OracleBucketListing}},
 	"dns_zone_transfer":     {"CWE-200", []string{OracleZoneTransfer}},
 	"deprecated_tls":        {"CWE-326", []string{OracleTLSHandshake}},
+
+	"prompt_injection": {"CWE-1427", []string{OracleOASTCallback}},
 }
 
 // outboundOnlyClasses are proven by any callback: the claim is that the target
-// can be made to send a request. Every other class that uses oast_callback
+// can be made to send a request. For ssrf and xxe that is the server fetching
+// an address; for prompt_injection it is the target model or agent following an
+// injected instruction to call out. Every other class that uses oast_callback
 // claims execution, so the callback must also carry a value only execution can
 // compute (see oracleOAST).
-var outboundOnlyClasses = map[string]bool{"ssrf": true, "xxe": true}
+var outboundOnlyClasses = map[string]bool{"ssrf": true, "xxe": true, "prompt_injection": true}
 
 var builtOracles = map[string]bool{
 	OracleComputedMarker:      true,

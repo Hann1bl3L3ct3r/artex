@@ -1,6 +1,6 @@
 ---
 name: playbook-access-control
-description: Test authorization with two identities - object references (IDOR, BOLA), function-level access, mass assignment, forced browsing and token tampering - and prove a cross-user read with an identity_diff claim. Use when an endpoint returns or changes data that belongs to a user, a tenant or a role.
+description: Test authorization with two identities - object references (IDOR, BOLA), function-level access, mass assignment, forced browsing, token tampering - and prove a cross-user read with an identity_diff claim. Use when an endpoint returns data belonging to a user or tenant.
 ---
 
 # Access control

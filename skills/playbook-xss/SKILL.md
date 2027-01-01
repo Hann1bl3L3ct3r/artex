@@ -1,6 +1,6 @@
 ---
 name: playbook-xss
-description: Test for cross-site scripting - reflected, stored and DOM-based - by context, filter and content security policy, and prove it with a browser_exec claim the server runs in a headless browser. Use when input is written into a page, an attribute, a script or the DOM.
+description: Test for cross-site scripting - reflected, stored and DOM-based - by context, filter and CSP, and prove it with a browser_exec claim the server runs in a headless browser. Use when input is written into a page, attribute, script or the DOM.
 ---
 
 # Cross-site scripting

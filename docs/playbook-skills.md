@@ -1,6 +1,6 @@
 # Playbook skills
 
-Thirteen skills that tell an agent how to test for one family of flaws, or one
+Fourteen skills that tell an agent how to test for one family of flaws, or one
 phase of an Active Directory engagement, and how to end the test in a claim the
 server proves (`docs/proof-carrying-findings.md`). They are the curated set
 taken from the review of a third-party toolkit
@@ -17,6 +17,7 @@ instructions with the `Skill` tool when the work in front of it matches.
 | `playbook-code-execution` | `ssti`, `command_injection`, `code_injection`, `rce` | `computed_marker`, `oast_callback` |
 | `playbook-query-injection` | `sqli`, `nosqli`, `xpath_injection`, `ldap_injection` | `computed_marker`, `boolean_differential`, `timing_differential` |
 | `playbook-ssrf-xxe` | `ssrf`, `xxe` | `oast_callback`, `content_match` |
+| `playbook-prompt-injection` | `prompt_injection` | `oast_callback` |
 | `playbook-file-read` | `path_traversal`, `lfi`, `file_read` | `content_match` |
 | `playbook-access-control` | `bola`, `idor`, `broken_access_control` | `identity_diff` |
 | `playbook-xss` | `xss_reflected`, `xss_stored`, `xss_dom` | `browser_exec` |
@@ -72,7 +73,7 @@ detail that decides whether a claim is proven. Some examples:
 
 ## 3. Who sees them
 
-The thirteen playbooks are visible to the **worker** and to the **pentest**
+The fourteen playbooks are visible to the **worker** and to the **pentest**
 agent in a new installation, and on an existing one from the first start after
 the upgrade. Other agents do not get them: a planner plans, and an assistant
 has no use for a test method.

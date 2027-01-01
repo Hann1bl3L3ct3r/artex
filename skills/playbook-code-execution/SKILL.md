@@ -1,6 +1,6 @@
 ---
 name: playbook-code-execution
-description: Test for server-side code execution - template injection (SSTI), OS command injection, expression and code evaluation, unsafe deserialization - and prove it with a computed_marker or oast_callback claim. Use when input reaches a template, a shell, an interpreter or an object decoder.
+description: Test for server-side code execution - template injection (SSTI), OS command injection, expression or code evaluation, unsafe deserialization - and prove it with a computed_marker or oast_callback claim. Use when input reaches a template, shell or interpreter.
 ---
 
 # Server-side code execution

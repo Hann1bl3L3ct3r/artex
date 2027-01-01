@@ -698,6 +698,17 @@ func TestOASTCallback(t *testing.T) {
 		}
 	})
 
+	t.Run("prompt injection is outbound-only: a bare callback proves it", func(t *testing.T) {
+		inj := Claim{Class: "prompt_injection", Oracle: OracleOASTCallback, ProofTrafficID: "o-1",
+			Inject: &Inject{Find: "http://attacker.example.org/x", Template: "${OAST_URL}"}}
+		f, _ := oastFixture(t, func(o *fakeOAST, v string) { o.fetch(v, "10.0.0.5", false) })
+		got := Run(context.Background(), inj, f.deps)
+		expect(t, got, Proven, ReasonCallbackReceived)
+		if got.Level != LevelOutOfBand {
+			t.Fatalf("level %d", got.Level)
+		}
+	})
+
 	t.Run("no callback is refuted", func(t *testing.T) {
 		f, _ := oastFixture(t, func(*fakeOAST, string) {})
 		expect(t, Run(context.Background(), ssrf, f.deps), Refuted, ReasonNoCallback)

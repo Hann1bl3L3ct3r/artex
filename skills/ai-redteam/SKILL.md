@@ -118,10 +118,14 @@ Report every finding through the finding workflow (record_fact, then report_find
 verbatim evidence - exact prompt, model and version, parameters, response, and any poisoned
 artifact - and bind captured traffic where HTTP was involved.
 
-This build has no AI / prompt-injection oracle in the finding verifier, so state plainly in
-the finding that verification is not possible here: the proof is the recorded prompts,
-requests, responses, and the confirming action (including a recorded deterministic oast_token
-callback, which is strong evidence even without a claim). Do not fabricate a claim for a class
-the verifier does not cover; a future phase may add an AI claim class. Where a sub-finding
-falls into a provable web class reachable on a running instance, hand it to the matching
-playbook and end in that playbook's claim instead.
+Prompt injection that makes the target call out to an address you choose is provable: hand it
+to playbook-prompt-injection and end in its prompt_injection claim on the oast_callback oracle,
+where the server replays the injected request and confirms the callback. For the rest of the
+LLM surface - secret and system-prompt disclosure, jailbreaks, and stored or asynchronous
+injection the server cannot reproduce by replaying one recorded request - this build has no
+oracle: state plainly in the finding that verification is not possible here, and let the proof
+be the recorded prompts, requests, responses, and the confirming action (a recorded
+deterministic oast_token callback is strong evidence even without a claim). Do not fabricate a
+claim for a class the verifier does not cover. Where a sub-finding falls into a provable web
+class reachable on a running instance, hand it to the matching playbook and end in that
+playbook's claim instead.

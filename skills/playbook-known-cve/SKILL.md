@@ -1,6 +1,6 @@
 ---
 name: playbook-known-cve
-description: Turn a product and version you fingerprinted into a confirmed finding - look up its published CVEs with cve_lookup, pick the ones worth trying, trigger the flaw with a minimal request, and prove it with the claim of its class. Use when a banner, a header or a file names software and a version.
+description: Turn a product and version you fingerprinted into a confirmed finding - look up its CVEs with cve_lookup, pick the ones worth trying, trigger the flaw with a minimal request, and prove it with the claim of its class. Use when a banner or header names software and a version.
 ---
 
 # Known vulnerabilities of a fingerprinted product

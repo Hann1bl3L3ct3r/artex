@@ -434,6 +434,7 @@ var builtinSkillVisibility = map[string][]string{
 	"playbook-exposed-surface":         {"pentest", "worker"},
 	"playbook-file-read":               {"pentest", "worker"},
 	"playbook-known-cve":               {"pentest", "worker"},
+	"playbook-prompt-injection":        {"pentest", "worker"},
 	"playbook-query-injection":         {"pentest", "worker"},
 	"playbook-ssrf-xxe":                {"pentest", "worker"},
 	"playbook-xss":                     {"pentest", "worker"},

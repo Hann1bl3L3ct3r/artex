@@ -31,7 +31,7 @@ This skill produces recon, not findings. Everything below yields leads - hosts, 
 ## 3. Port scanning
 - `nmap -Pn -n -sS --top-ports 1000 --min-rate 1000 -oA ports_<host> <host>` - fast top-ports TCP.
 - `nmap -Pn -n -sV -sC -p <ports> -oA svc_<host> <host>` - version and default scripts on the open ports.
-- For a very wide scope, a rate-capped `masscan -p1-65535 --rate 1000 <CIDR> -oL masscan.txt`, then feed the open ports to nmap for versioning. Never uncapped.
+- For a very wide scope, a rate-capped nmap sweep `nmap -Pn -n -sS --top-ports 100 --min-rate 1000 -oA wide_sweep <CIDR>`, then feed the open ports back to the version scan above. Never uncapped.
 
 ## 4. URL and JS collection
 - `curl -sS https://<host>/ | rg -oi 'href="[^"]+"|src="[^"]+"'` - pull links and script sources from a page.
