@@ -1,6 +1,6 @@
 ---
 name: redirector-operations
-description: "Route authorized ARTEX traffic through a scoped egress hop; use when a target needs a source inside a segmented or geo-specific network, or a consistent origin, while ARTEX stays on its own network. A hop is a scope-limited TLS tunnel that forwards only to approved destinations and sits behind the recording proxy, so with capture on proof, replay and decoy signals keep working."
+description: "Egress through a scoped hop: when to ask for one, what it carries and what it does not. Use when a target must see another source address."
 ---
 
 # Redirector Operations (Scoped Egress Hop)

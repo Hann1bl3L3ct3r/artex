@@ -39,6 +39,11 @@ const (
 	MaxDescription = 500
 	MaxListing     = 8000
 
+	// ListingReserve is how much of an agent's listing the default bindings
+	// leave free for skills the operator adds, before a description is
+	// dropped for the first time.
+	ListingReserve = 1000
+
 	// MaxPlaybookBytes bounds one playbook. A loaded skill stays in the
 	// conversation as a message of its own and is put back after every
 	// compaction, so its size is paid for on each turn that follows.

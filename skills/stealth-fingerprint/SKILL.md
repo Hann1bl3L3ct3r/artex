@@ -1,6 +1,6 @@
 ---
 name: stealth-fingerprint
-description: "Reduce obvious tool and default-client fingerprints during an authorized engagement; use when testing should not announce itself through scanner defaults or bursty traffic. Covers User-Agent and header hygiene, request pacing, overriding nuclei and ffuf default signatures, proxy and DNS discipline, and verifying your own outgoing fingerprint. Changes how you test, never what you are allowed to test."
+description: "Keep tools from announcing themselves: User-Agent, headers, pacing, scanner signatures. Use when testing should not stand out."
 ---
 
 # Stealth and Fingerprint Reduction (Authorized)

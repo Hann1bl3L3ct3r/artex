@@ -1,6 +1,6 @@
 ---
 name: recon-oneliners
-description: "Fast authorized recon building blocks - subdomain and DNS, HTTP probing, port scanning, URL and JS collection, content discovery, TLS and certificate recon, cloud-storage and surface checks, screenshots - using allowed tools with safe defaults and rate caps. Use to enumerate an in-scope target before handing leads to the class playbooks."
+description: "Rate-capped recon commands: subdomains, DNS, HTTP probing, ports, URLs, content discovery, TLS. Use to enumerate a target in scope."
 ---
 
 # Recon one-liners

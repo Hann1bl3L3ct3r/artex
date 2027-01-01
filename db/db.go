@@ -422,6 +422,12 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // The playbook-* skills are the curated set of docs/playbook-skills.md: one per
 // family of claims the finding verifier proves. They go to the two agents that
 // test and report; a planner or an assistant has no use for them.
+//
+// The eighteen operational skills (section 7 of the same document) go to the
+// same two agents. end-to-end-pentest plans a whole engagement, which a worker
+// that executes one intent does not do, so only the solo pentest agent has it.
+// What an agent is bound to by default must fit the Skill tool's listing with
+// room left for the operator's own skills; internal/skillcheck holds that.
 var builtinSkillVisibility = map[string][]string{
 	"api-recon":                        {"auto", "pentest", "worker"},
 	"playbook-access-control":          {"pentest", "worker"},
@@ -438,6 +444,25 @@ var builtinSkillVisibility = map[string][]string{
 	"playbook-query-injection":         {"pentest", "worker"},
 	"playbook-ssrf-xxe":                {"pentest", "worker"},
 	"playbook-xss":                     {"pentest", "worker"},
+
+	"ai-redteam":               {"pentest", "worker"},
+	"bugbounty-hunter":         {"pentest", "worker"},
+	"c2-operations":            {"pentest", "worker"},
+	"cloud-infra-security":     {"pentest", "worker"},
+	"code-audit":               {"pentest", "worker"},
+	"container-security":       {"pentest", "worker"},
+	"decoy-honeypot-detection": {"pentest", "worker"},
+	"end-to-end-pentest":       {"pentest"},
+	"exploit-development":      {"pentest", "worker"},
+	"mobile-security":          {"pentest", "worker"},
+	"pentest-internal-network": {"pentest", "worker"},
+	"pentest-web-methodology":  {"pentest", "worker"},
+	"post-exploitation":        {"pentest", "worker"},
+	"recon-oneliners":          {"pentest", "worker"},
+	"red-team-operations":      {"pentest", "worker"},
+	"redirector-operations":    {"pentest", "worker"},
+	"reverse-engineering":      {"pentest", "worker"},
+	"stealth-fingerprint":      {"pentest", "worker"},
 }
 
 // BuiltinSkillVisibility returns a copy of the default bindings: the agent keys

@@ -1,6 +1,6 @@
 ---
 name: reverse-engineering
-description: "Authorized reverse engineering of binaries and packages: native executables, mobile apps, WASM, Electron and minified JS bundles, firmware, and protocol or serialization recovery. Use to understand closed artifacts, recover behavior, find embedded secrets, or diff a patch, in an isolated lab."
+description: "Reverse-engineer binaries, mobile packages, JS bundles, firmware and protocols in a lab. Use to understand a closed artifact or diff a patch."
 ---
 
 # Reverse Engineering and Binary Analysis

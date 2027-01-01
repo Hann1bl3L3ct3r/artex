@@ -1,6 +1,6 @@
 ---
 name: red-team-operations
-description: "Authorized adversary simulation - confirm ROE, boundaries, prohibited actions, change windows and emergency contacts first, then operate with OPSEC, measured execution depth, chained exploitation, detection awareness and a cleanup ledger. Use to plan and run a red-team engagement where stealth and a realistic attack path matter."
+description: "Adversary simulation: rules of engagement, OPSEC, measured depth, chained attack paths, cleanup. Use in a red-team engagement."
 ---
 
 # Red team operations

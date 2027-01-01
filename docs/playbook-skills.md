@@ -78,13 +78,17 @@ agent in a new installation, and on an existing one from the first start after
 the upgrade. Other agents do not get them: a planner plans, and an assistant
 has no use for a test method.
 
-The listing costs each of those agents about 3.9 KB of prompt on every turn,
-the earlier `api-recon` entry included. That is close to the ceiling the Skill
-tool sets for a default listing (half of `MaxListing`, 4 KB), which a test
-holds (section 4); adding another default skill for these agents, or widening a
-description, means trimming one first. A playbook itself is between 5 and 7 KB
-and is loaded only when the agent asks for it; once loaded it stays in the
-conversation.
+The listing of the playbooks costs each of those agents about 4.0 KB of prompt
+on every turn, the earlier `api-recon` entry included. The operational skills
+of section 7 add 2.6 to 2.7 KB, which makes 6.6 KB for the worker and 6.7 KB
+for the pentest agent. The `Skill` tool lists 8 KB in full (`MaxListing`) and
+shows every skill past that by name only, so that the agent no longer knows
+when to use it. A test therefore holds the default listing of every agent to
+7 KB (`MaxListing` less `ListingReserve`, section 4), which leaves 1 KB, four
+or five skills, for what the operator adds. Adding another default skill for
+these agents, or widening a description, means trimming one first. A playbook
+itself is between 5 and 7 KB and is loaded only when the agent asks for it;
+once loaded it stays in the conversation.
 
 To switch one off, open the **Skills** page of the console, select the skill
 and switch it off for the agent. The choice is kept: default
@@ -124,8 +128,8 @@ Across the set:
 - every class of `verify.Classes()` is named and every oracle of
   `verify.BuiltOracles()` has a claim;
 - every skill bound by default exists, every playbook is bound to the worker
-  and the pentest agent, and the default listing of an agent takes at most
-  half of what the `Skill` tool shows before it drops descriptions.
+  and the pentest agent, and the default listing of an agent leaves 1 KB of
+  what the `Skill` tool shows before it drops descriptions.
 
 `internal/toolinventory` already reads the Markdown under `skills/` and fails
 when it names a program the image does not hold.
@@ -202,13 +206,21 @@ for that class. For everything else it tells the agent to report through the
 finding workflow and to say in the finding that the server could not check it:
 the evidence is the recorded commands, requests and responses, not a verdict.
 
-**Who sees them.** Nobody, until the operator says so: they are bound to no
-agent. Switch on the ones an engagement needs on the **Skills** page. All
-eighteen do not fit one agent at once. Their descriptions come to 6.4 KB, the
-default skills of the worker and the pentest agent already take about 4 KB,
-and the Skill tool lists 8 KB in full: past that a skill is shown by name only
-and the agent no longer knows when to use it. About ten of them fit beside the
-playbooks.
+**Who sees them.** The worker and the pentest agent, like the playbooks: in a
+new installation, and on an existing one from the first start after the
+upgrade. `end-to-end-pentest` plans a whole engagement and goes to the pentest
+agent only, because a worker executes one intent. The planner gets none. To
+let it plan from a route map, switch `pentest-web-methodology`,
+`pentest-internal-network` or `end-to-end-pentest` on for it on the **Skills**
+page; that is left to the operator because it changes how every task is
+planned and no live run stands behind it.
+
+Each description is one short sentence and a trigger, 117 to 141 bytes. It was
+longer as first written, and all eighteen did not fit beside the playbooks:
+the listing is paid for on every turn and now holds thirty-two skills for the
+worker and thirty-three for the pentest agent (section 3). A skill an
+installation has no use for can be switched off for an agent on the same page,
+and stays off.
 
 **Programs that are not in the image.** Several skills name programs this
 image does not ship: `adb`, `frida`, `objection`, `jadx` and `apktool`

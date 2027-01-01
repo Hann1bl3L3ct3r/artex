@@ -1,6 +1,6 @@
 ---
 name: mobile-security
-description: "Authorized Android (primary) and iOS mobile app testing: static review of the manifest, storage, crypto, network config, WebView and secrets, dynamic instrumentation and traffic interception, with the app backend routed to the web playbooks. Use when scope covers a mobile application package and you need a structured static-and-dynamic method."
+description: "Test an Android or iOS app: static review, instrumentation, traffic interception, its backend. Use when a mobile app is in scope."
 ---
 
 # Mobile Security

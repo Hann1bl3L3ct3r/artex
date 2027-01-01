@@ -1,6 +1,6 @@
 ---
 name: c2-operations
-description: "Discipline and planning for authorized command-and-control in an ARTEX engagement; use when an external or approved C2 framework will run against in-scope hosts, to confirm infrastructure, keep tasking inside scope and the impact budget, ledger every command, and clean up. ARTEX native C2 is planned and not in this build, so C2 runs outside the proof path."
+description: "Command and control with a C2 server the operator runs (none ships here): scope, tasking, ledger, cleanup. Use when a C2 is in play."
 ---
 
 # C2 Operations (Authorized)

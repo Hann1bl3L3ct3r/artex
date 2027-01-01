@@ -1,6 +1,6 @@
 ---
 name: decoy-honeypot-detection
-description: "OPSEC against decoys, honeypots, canaries and agent-trapping targets during authorized testing; use before running, loading, importing or parsing anything pulled from a target. A target can be built to make the agent execute code in its own container (malicious pickle, marked .pyc, hostile .git/config, git hooks, hidden form decoders). Route suspect artifacts through decoy_check, which flags traps without executing them."
+description: "Spot honeypots, canaries and files built to run code in your container. Use before opening or running anything taken from a target."
 ---
 
 # Decoy and Honeypot Detection (Agent OPSEC)

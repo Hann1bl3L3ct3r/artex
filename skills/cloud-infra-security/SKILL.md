@@ -1,6 +1,6 @@
 ---
 name: cloud-infra-security
-description: "Authorized cloud (AWS, Azure, GCP) and host infrastructure testing: inventory identities, storage, endpoints and metadata services, then assess least privilege, IAM and host privilege escalation. Use when the engagement scope covers a cloud account or the hosts running in it and you need a structured outside-in to authenticated path."
+description: "Test a cloud account and its hosts: inventory, least privilege, IAM and host privilege escalation. Use when a cloud account is in scope."
 ---
 
 # Cloud and Infrastructure Security
