@@ -161,7 +161,68 @@ when it names a program the image does not hold.
 - The claims in the playbooks are validated in structure. Whether an oracle
   proves such a claim against a real target is the subject of the verifier's
   own tests (`docs/proof-carrying-findings.md`, section 11).
-- Areas the verifier has no oracle for have no playbook: Active Directory and
-  internal networks, cloud identity, mobile applications, AI systems, source
-  review, reverse engineering and post-exploitation. The audit record lists
-  them with the reason.
+- Areas the verifier has no oracle for have no playbook: host privilege
+  escalation and lateral movement, cloud identity, containers, mobile
+  applications, source review, reverse engineering, exploit development and
+  post-exploitation. They have a skill of another kind (section 7), which
+  ends in a finding that says the server could not check it.
+
+## 7. The operational skills
+
+Eighteen more skills are in the `skills` directory. They are not playbooks:
+none ends in a claim of its own, the playbook rules of section 4 do not apply
+to them, and the general checks do (a name, a description within the limit,
+ASCII, no tool this build lacks).
+
+| Skill | What it is for |
+| --- | --- |
+| `end-to-end-pentest` | The phases of a whole engagement and the gate between each. |
+| `pentest-web-methodology` | Coverage and order for a web application, and which playbook proves each class. |
+| `pentest-internal-network` | Discovery and enumeration of an internal network, and which Active Directory playbook proves each class. |
+| `bugbounty-hunter` | Working inside the rules of a bounty program. |
+| `recon-oneliners` | Rate-capped commands for passive and active recon. |
+| `cloud-infra-security` | Cloud inventory, least privilege from the outside in, host privilege escalation. |
+| `container-security` | An image as data, then verification, then escape conditions in a lab. |
+| `mobile-security` | Static and dynamic review of an Android or iOS application and its API. |
+| `code-audit` | Source review from entry point to sink, with a path for every finding. |
+| `reverse-engineering` | Binaries, packages, firmware and protocols. |
+| `exploit-development` | From a confirmed flaw to a minimal, reproducible exploit. |
+| `post-exploitation` | What follows a foothold, inside the rules of engagement. |
+| `ai-redteam` | Testing a model or an agent; the callout case goes to `playbook-prompt-injection`. |
+| `red-team-operations` | Adversary simulation against agreed objectives. |
+| `c2-operations` | Working with a C2 server the operator runs; none ships with this build. |
+| `redirector-operations` | When to ask for a hop, and what a hop does and does not carry (`docs/hop-egress.md`). |
+| `stealth-fingerprint` | What a request gives away, and pacing. |
+| `decoy-honeypot-detection` | Reading a target for traps with `decoy_check` (`docs/decoy-detection.md`). |
+
+**What they have in common.** Each starts from the task's scope and says that a
+refusal by the platform is not a defence of the target and is not worked
+around. Each sends a finding of a class the verifier proves to the playbook
+for that class. For everything else it tells the agent to report through the
+finding workflow and to say in the finding that the server could not check it:
+the evidence is the recorded commands, requests and responses, not a verdict.
+
+**Who sees them.** Nobody, until the operator says so: they are bound to no
+agent. Switch on the ones an engagement needs on the **Skills** page. All
+eighteen do not fit one agent at once. Their descriptions come to 6.4 KB, the
+default skills of the worker and the pentest agent already take about 4 KB,
+and the Skill tool lists 8 KB in full: past that a skill is shown by name only
+and the agent no longer knows when to use it. About ten of them fit beside the
+playbooks.
+
+**Programs that are not in the image.** Several skills name programs this
+image does not ship: `adb`, `frida`, `objection`, `jadx` and `apktool`
+(mobile), `trivy`, `syft`, `grype`, `docker` and `kubectl` (containers),
+`aws`, `az` and `gcloud` (cloud), `radare2`, `gdb`, `binwalk`, `readelf`,
+`nm` and `objdump` (binaries), and a C2 server. A skill first uses such a
+program behind a `command -v` check and says what to do without it. The test
+of `internal/toolinventory` holds only the names in its vocabulary, so it
+does not see these.
+
+**Where they come from.** The topics are those of the skills of
+`JoasASantos/artex-arsenal-kit` that the review first left out
+(`audit/artex-arsenal-kit-audit.md`, section 5). The text was written here:
+compared line by line with the kit at the reviewed commit, the eighteen share
+skill names and four headings with it and no other line.
+
+They were not run by a live model against a target either.
