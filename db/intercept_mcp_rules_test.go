@@ -86,6 +86,44 @@ func TestMCPActRulePatterns(t *testing.T) {
 				"set_user_options",
 			},
 		},
+		{
+			part: "starts a C2 listener",
+			hit: []string{
+				"mcp__sliver__sliver_start_mtls",
+				"mcp__sliver__sliver_start_https",
+				"mcp__sliver__sliver_start_http",
+				"mcp__sliver__sliver_start_dns",
+				"mcp__sliver__sliver_start_wg",
+				"mcp__renamed__sliver_start_mtls",
+			},
+			miss: []string{
+				// Listing listeners and killing one are not starting one.
+				"mcp__sliver__sliver_listeners",
+				"mcp__sliver__sliver_kill_listener",
+				"mcp__sliver__sliver_start",
+				"sliver_start_mtls",
+			},
+		},
+		{
+			part: "tasks an implant on a host",
+			hit: []string{
+				"mcp__sliver__sliver_ls",
+				"mcp__sliver__sliver_pwd",
+				"mcp__sliver__sliver_cd",
+				"mcp__sliver__sliver_mkdir",
+				"mcp__sliver__sliver_rm",
+				"mcp__sliver__sliver_download",
+				"mcp__lab__re__sliver_download",
+			},
+			miss: []string{
+				// upload, execute and shell carry a word the v10 rule reads.
+				"mcp__sliver__sliver_upload",
+				"mcp__sliver__sliver_execute",
+				"mcp__sliver__sliver_ls_extra",
+				"mcp__sliver__ls",
+				"sliver_ls",
+			},
+		},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -109,7 +147,8 @@ func TestMCPActRulePatterns(t *testing.T) {
 			}
 		}
 	}
-	for _, rule := range defaultInterceptRulesV11 {
+	acting := append(append([]interceptSeedRule{}, defaultInterceptRulesV11...), defaultInterceptRulesV12...)
+	for _, rule := range acting {
 		if !seen[rule.name] {
 			t.Errorf("%s has no pattern cases", rule.name)
 		}
@@ -225,5 +264,13 @@ func TestCatalogueToolsThatReadOrAnnotatePass(t *testing.T) {
 	// pinned here so that a change to it is seen.
 	if by := heldBy(rules, "mcp__burp__generate_collaborator_payload"); len(by) != 1 {
 		t.Errorf("generate_collaborator_payload is held by %v; docs/mcp-catalog.md says it is held by one rule", by)
+	}
+	// Same: the v10 rule reads the word implant, so listing Sliver's implant
+	// builds and profiles (both reads) waits for the operator too. Pinned so a
+	// change is seen.
+	for _, name := range []string{"mcp__sliver__sliver_implant_builds", "mcp__sliver__sliver_implant_profiles"} {
+		if by := heldBy(rules, name); len(by) != 1 {
+			t.Errorf("%s is held by %v; docs/mcp-catalog.md says it is held by one rule", name, by)
+		}
 	}
 }

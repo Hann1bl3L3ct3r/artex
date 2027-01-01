@@ -194,7 +194,7 @@ ASCII, no tool this build lacks).
 | `post-exploitation` | What follows a foothold, inside the rules of engagement. |
 | `ai-redteam` | Testing a model or an agent; the callout case goes to `playbook-prompt-injection`. |
 | `red-team-operations` | Adversary simulation against agreed objectives. |
-| `c2-operations` | Working with a C2 server the operator runs; none ships with this build. |
+| `c2-operations` | Working with a C2 server the operator runs; Sliver is offered as an MCP catalogue entry, and none ships in the image. |
 | `redirector-operations` | When to ask for a hop, and what a hop does and does not carry (`docs/hop-egress.md`). |
 | `stealth-fingerprint` | What a request gives away, and pacing. |
 | `decoy-honeypot-detection` | Reading a target for traps with `decoy_check` (`docs/decoy-detection.md`). |
@@ -238,3 +238,32 @@ compared line by line with the kit at the reviewed commit, the eighteen share
 skill names and four headings with it and no other line.
 
 They were not run by a live model against a target either.
+
+## 8. Later additions
+
+Two changes came after the eighteen, on the same terms (scope first, a provable
+sub-finding to its playbook, an honest "no oracle" note where the verifier has
+none):
+
+- **`osint-recon`** is a skill for passive reconnaissance: DNS, certificate
+  transparency, ASN and whois; subdomain and infrastructure mapping from passive
+  sources (`subfinder`, `dnsx`, `theHarvester`); and the network-space search
+  engines (Shodan, Censys, FOFA, ZoomEye, Quake) and breach-exposure sources
+  behind a scope-and-disclosure guard that, like `cve_lookup`, refuses to send a
+  client identifier to a third-party service without the engagement's
+  authorization and prefers the ranges the client owns. Unlike the eighteen it
+  **ships invisible by default**: it is not in `builtinSkillVisibility`, so it
+  adds nothing to either agent's listing, and the operator turns it on per
+  agent. That is deliberate, because its third phase discloses the target to a
+  third party.
+- **`cloud-infra-security`** gains a section of cloud IAM escalation primitives
+  for AWS, Azure and GCP (PassRole and assume-role chains, policy self-grant and
+  credential graft; managed-identity and role-assignment abuse; service-account
+  impersonation and metadata SSH-key addition), each confirmed by exercising it
+  and recorded with its reversal in the cleanup ledger, since none has an
+  oracle. Its one-line description is unchanged, so the default listing is
+  unchanged.
+
+Neither adds a program to the image; both name only tools already in the
+inventory. The Sliver C2 server is offered as an MCP catalogue entry, not as a
+skill (`docs/mcp-catalog.md`).

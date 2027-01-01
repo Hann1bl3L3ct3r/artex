@@ -1,10 +1,11 @@
 # MCP catalogue
 
-Seven entries for the MCP servers of programs an operator uses next to this
+Eight entries for the MCP servers of programs an operator uses next to this
 one: three disassemblers and a decompiler suite, an instrumentation toolkit,
-an intercepting proxy and an exploitation framework. An entry holds what is
-needed to connect such a server (address, transport, headers) and what the
-operator should know before agents are given its tools.
+an intercepting proxy, an exploitation framework and a command-and-control
+server. An entry holds what is needed to connect such a server (address,
+transport, headers) and what the operator should know before agents are given
+its tools.
 
 The idea is taken from the review of a third-party toolkit
 (`audit/artex-arsenal-kit-audit.md`), which shipped twelve presets. Nothing of
@@ -16,7 +17,7 @@ project it names, at the commit the entry records.
 An entry is data in `mcpcatalog/catalog.go`. It is not a server and it is not
 a row in the database.
 
-- Nothing of the seven projects is in the image or in the repository, and
+- Nothing of the eight projects is in the image or in the repository, and
   nothing is fetched at build time or at run time. The operator installs and
   starts each server where its program runs.
 - Listing the catalogue creates nothing. A server exists only after the
@@ -25,9 +26,9 @@ a row in the database.
   it is **visible to no agent** until the operator ticks agents for it.
 
 Every entry is a remote server (`http` or `sse`). The image has no Ghidra, IDA
-Pro, Binary Ninja, Burp Suite or Metasploit, and `image/tool-inventory.txt`
-keeps it that way, so a stdio entry would name a command that does not exist
-here.
+Pro, Binary Ninja, Burp Suite, Metasploit or Sliver, and
+`image/tool-inventory.txt` keeps it that way, so a stdio entry would name a
+command that does not exist here.
 
 ## 2. The entries
 
@@ -40,6 +41,7 @@ here.
 | Frida | `frida` | `dnakov/frida-mcp` `f8003c7de69c`, MIT | `http`, port 8097, `/mcp` (gateway) | bearer token, at the gateway |
 | Burp Suite | `burp` | `PortSwigger/mcp-server` `9ad4384b74cc`, GPL-3.0 | `http`, port 9876, `/mcp` | none; a `Host` header is required |
 | Metasploit Framework | `metasploit` | `GH05TCREW/MetasploitMCP` `afc792d9ee17`, Apache-2.0 | `sse`, port 8085, `/sse` | none |
+| Sliver | `sliver` | `schwarztim/sec-sliver-c2-mcp` `261bccc474ec`, MIT | `http`, port 8086, `/mcp` (gateway) | bearer token, at the gateway |
 
 The licences are those of the projects. They do not reach this tree, which
 holds none of their code.
@@ -55,12 +57,15 @@ What the tools of each can do:
 | Frida | Start, stop and attach to processes and run JavaScript inside them: code execution on the device and, for the local device, on the machine that runs Frida. |
 | Burp Suite | Send requests to any host from the machine that runs Burp, hand out the proxy history with the credentials in it, change Burp's settings and pause its tasks. |
 | Metasploit Framework | Exploit hosts, run commands in the sessions that opens, build payloads and start listeners, all from the machine that runs Metasploit. |
+| Sliver | List sessions and beacons; start and stop mTLS, HTTPS, HTTP, DNS and WireGuard listeners; and task an implant to run commands, open a shell and read, make, delete and move files on the host it is on, all from the machine that runs the Sliver client. |
 
-Two entries need a gateway. The Binary Ninja bridge and `frida-mcp` speak
-stdio only, so their start command puts `mcp-proxy` (`sparfenyuk/mcp-proxy`,
-MIT) in front of them, which serves a stdio server over HTTP and asks for a
-bearer token. Any gateway that does the same will do; the port is the
-operator's choice.
+Three entries need a gateway. The Binary Ninja bridge, `frida-mcp` and the
+Sliver server (`sec-sliver-c2-mcp`) speak stdio only, so their start command
+puts `mcp-proxy` (`sparfenyuk/mcp-proxy`, MIT) in front of them, which serves a
+stdio server over HTTP and asks for a bearer token. Any gateway that does the
+same will do; the port is the operator's choice. The Sliver server reaches the
+Sliver C2 itself with an operator `.cfg` (an mTLS credential) named by
+`--operator-config`; keep that file on the machine that runs the client.
 
 ## 3. Connecting one
 
@@ -118,16 +123,21 @@ approval rules read that name, whatever the server is called.
 Rule set 9 already held any MCP tool whose name has one of the words `exec`,
 `execute`, `run`, `eval`, `shell`, `command`, `cmd`, `spawn`, `inject`,
 `upload`, `kill`, `payload`, `implant`, `beacon`, `stager`, `exploit` or
-`listener` as a whole part. Rule set 10 adds three rules for acting tools of
-these servers that carry none of those words:
+`listener` as a whole part. Two more rule sets add rules for acting tools of
+these servers that carry none of those words: three for the disassembler,
+proxy and framework servers, and two for Sliver's tools whose names give
+nothing away (the listeners name a protocol, not the word "listener", and
+`sliver_download` is not an upload):
 
 | Rule | Tools |
 | --- | --- |
 | MCP tool that sends a request from another machine | `send_http1_request`, `send_http2_request`, `send_to_intruder` |
 | MCP tool that drives a process or ends a session | `attach_to_process`, `create_interactive_session`, `resume_process`, `dbg_start`, `dbg_exit`, `dbg_continue`, `dbg_step_into`, `dbg_step_over`, `dbg_write`, `alloc_memory`, `change_memory_protection`, `terminate_session`, `stop_job` |
 | MCP tool that changes another program's settings | `set_project_options`, `set_user_options`, `set_proxy_intercept_state`, `set_task_execution_engine_state` |
+| MCP tool that starts a C2 listener | `sliver_start_mtls`, `sliver_start_https`, `sliver_start_http`, `sliver_start_dns`, `sliver_start_wg` |
+| MCP tool that tasks an implant on a host | `sliver_ls`, `sliver_pwd`, `sliver_cd`, `sliver_mkdir`, `sliver_rm`, `sliver_download` |
 
-All three ask the operator, at priority 70 like the rule of set 9. They are
+All of them ask the operator, at priority 70 like the rule of set 9. They are
 seeded once, on the first start after the upgrade, and an operator who
 disables or edits one keeps that choice.
 
@@ -144,31 +154,38 @@ under the entry's name and under any other.
 | Frida | `attach_to_process`, `spawn_process`, `resume_process`, `kill_process`, `create_interactive_session`, `execute_in_session` |
 | Burp Suite | `send_http1_request`, `send_http2_request`, `send_to_intruder`, `set_project_options`, `set_user_options`, `set_proxy_intercept_state`, `set_task_execution_engine_state` |
 | Metasploit Framework | `run_exploit`, `run_post_module`, `run_auxiliary_module`, `generate_payload`, `send_session_command`, `start_listener`, `stop_job`, `terminate_session` |
+| Sliver | `sliver_start_mtls`, `sliver_start_https`, `sliver_start_http`, `sliver_start_dns`, `sliver_start_wg`, `sliver_kill_listener`, `sliver_kill_session`, `sliver_ls`, `sliver_pwd`, `sliver_cd`, `sliver_mkdir`, `sliver_rm`, `sliver_download`, `sliver_upload`, `sliver_execute`, `sliver_shell` |
 
 Not held, on purpose: the tools that read, and the tools that write to an
 analysis (rename, retype, comment, patch). Holding those would make the
 servers useless and teach the operator to approve without reading.
 
-One tool is held that only reads: Burp's `generate_collaborator_payload`,
-because the rule of set 9 reads the word `payload` in its name. It asks Burp
-for a Collaborator address and changes nothing. The test pins this so that a
-change to it is seen.
+Three tools are held that only read: Burp's `generate_collaborator_payload`,
+because the rule of set 9 reads the word `payload` in its name (it asks Burp
+for a Collaborator address and changes nothing), and Sliver's
+`sliver_implant_builds` and `sliver_implant_profiles`, because the same rule
+reads the word `implant` (both only list what the C2 server holds). The tests
+pin these so that a change to them is seen.
 
 ## 5. Limits
 
 - **Scope.** The scope rules of a task bind the requests the server itself
-  sends. A tool of Burp or Metasploit sends from another machine to whatever
-  the call names. What stands between an agent and a host outside the scope
-  is the approval prompt and the operator who reads it.
-- **Traffic.** A request sent through Burp or a module run by Metasploit is
-  not in the task's traffic record, is not paced with the task and cannot
-  back a claim (`docs/proof-carrying-findings.md`). A finding reached that
-  way has to be shown again with a recorded request before the server can
-  prove it.
+  sends. A tool of Burp or Metasploit, or an implant tasked through Sliver,
+  sends from another machine to whatever the call names. What stands between
+  an agent and a host outside the scope is the approval prompt and the
+  operator who reads it.
+- **Traffic.** A request sent through Burp, a module run by Metasploit or an
+  implant tasked through Sliver is not in the task's traffic record, is not
+  paced with the task and cannot back a claim
+  (`docs/proof-carrying-findings.md`). A finding reached that way has to be
+  shown again with a recorded request before the server can prove it.
 - **Authentication.** Ghidra, IDA Pro, Burp and Metasploit serve without a
-  credential. The address they listen on is their only protection.
+  credential. The address they listen on is their only protection. Sliver's
+  gateway asks for a bearer token, and the server reaches the C2 with an
+  operator `.cfg`, an mTLS credential that stays on the machine that runs the
+  client, not here.
 - **Other projects.** The rules of section 4 are written against the tool
-  names of these seven projects. Another MCP server for the same program has
+  names of these eight projects. Another MCP server for the same program has
   other names; the rule of set 9 still reads its words, the three new rules
   may not match. Read its tool list before agents are given it.
 - **Changes upstream.** An entry describes its project at the commit it
@@ -194,7 +211,7 @@ The other five presets are not here:
 | Preset | Why |
 | --- | --- |
 | `neurosploit`, `rea` | Each names a command to be installed in the image (`neurosploit-mcp`, `/usr/local/bin/rea-task mcp`). The kit holds neither program and names no source for them, so there was nothing to review. |
-| `c2-adapters` | Command and control is planned on its own, Sliver only, with approval on every tasking call (the audit's plan). |
+| `c2-adapters` | The Sliver MCP server is now a catalogue entry (`sliver`), operator-run and off-proxy, with an approval on every listener, session-kill and implant tasking. A native adapter that records and paces the C2 channel itself is still planned (the audit's plan). |
 | `redirector`, `redirector-relay` | The redirector was not taken (findings A-1 to A-4 and A-6 of the audit). Egress through a hop is planned as a forwarder without remote command execution. |
 
 ## 7. Adding an entry
@@ -219,22 +236,25 @@ seeded again.
 
 ## 8. Verification
 
-Tests: `mcpcatalog/catalog_test.go` (the rules above, on the seven entries and
+Tests: `mcpcatalog/catalog_test.go` (the rules above, on the eight entries and
 on entries broken one field at a time), `db/intercept_mcp_rules_test.go` (what
-each rule matches and lets pass, and the catalogue against the rules),
-`server/mcp_catalog_test.go` (the choice of address, the connection check
-against a real listener, the API through the server's own routes).
+each rule matches and lets pass, and the catalogue against the rules, the
+Sliver rules included), `server/mcp_catalog_test.go` (the choice of address,
+the connection check against a real listener, the API through the server's own
+routes).
 
 The picker was also used in a browser: the binary was built with the console,
-started on a database of its own, and driven in headless Chromium. Seven
-buttons are offered; an entry fills in the name, address and headers and shows
-its notes, risk and held tools; a bearer entry is not saved without its token;
-a server saved from an entry is off, is visible to no agent and is marked as
-added afterwards; and switching it on with nothing at its address reports the
-failed connection at once.
+started on a database of its own, and driven in headless Chromium, with the
+seven entries of that release. The entries are offered as buttons; an entry
+fills in the name, address and headers and shows its notes, risk and held
+tools; a bearer entry is not saved without its token; a server saved from an
+entry is off, is visible to no agent and is marked as added afterwards; and
+switching it on with nothing at its address reports the failed connection at
+once.
 
-Not verified: a connection to any of the seven servers. The entries were
+Not verified: a connection to any of the eight servers. The entries were
 written from the source of each project; none of the servers was installed or
-run. The first connection an operator makes is the test of an entry, which is
+run. The Sliver entry was added after the browser run above and is covered by
+the tests only. The first connection an operator makes is the test of an entry, which is
 one reason a server is added switched off and asked for its tools as it is
 switched on.

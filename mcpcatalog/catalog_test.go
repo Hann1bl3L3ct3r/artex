@@ -12,15 +12,15 @@ func TestTheCatalogueFollowsItsRules(t *testing.T) {
 	}
 }
 
-// The seven programs the review of the toolkit settled on, and no entry that
-// was left out of it on purpose.
-func TestTheCatalogueHoldsTheSevenPrograms(t *testing.T) {
+// The seven programs the review of the toolkit settled on, plus sliver, added
+// for authorized command and control; and no entry that was left out on purpose.
+func TestTheCatalogueHoldsTheEightPrograms(t *testing.T) {
 	var ids []string
 	for _, e := range Entries() {
 		ids = append(ids, e.ID)
 	}
 	sort.Strings(ids)
-	want := "binary-ninja,burp,frida,ghidra,ida,metasploit,radare2"
+	want := "binary-ninja,burp,frida,ghidra,ida,metasploit,radare2,sliver"
 	if got := strings.Join(ids, ","); got != want {
 		t.Fatalf("entries = %s, want %s", got, want)
 	}
