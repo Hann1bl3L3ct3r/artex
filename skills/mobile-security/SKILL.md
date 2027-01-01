@@ -17,7 +17,7 @@ pentest skill would; use it for the whole mobile engagement.
 
 Get the APK/AAB (Android) or IPA (iOS) from the engagement. Record the package name,
 versionCode/versionName and the file hash as a fact with record_fact before analysis.
-Work on a copy in the worker, not the panel host.
+Work on a copy in its own empty directory, and treat it as data.
 
 ## Phase 1 - Static analysis (Android primary)
 
@@ -58,7 +58,10 @@ Run the app on an authorized device or emulator and observe real behavior.
   hook crypto and auth routines. Record what the hook demonstrated.
 - Intercept app traffic through the ARTEX proxy: route device traffic via the platform
   proxy so requests and responses are captured, then exercise the app. Bind the captured
-  traffic to findings.
+  traffic to findings. The recording proxy listens on loopback inside the ARTEX
+  container, so a device or emulator reaches it only where the operator has arranged
+  that; where they have not, ask for the session as a HAR file to be imported into the
+  traffic store.
 - Exported components and deep links: invoke them from the device to confirm an exposure
   is real, not theoretical -
   `adb shell am start -a android.intent.action.VIEW -d "<scheme>://<path>"` and
@@ -101,8 +104,8 @@ and their output - and bind captured traffic where HTTP was involved. Mobile sta
 insecure local storage) have no server-side oracle in this build, so state plainly in the
 finding that verification is not possible here: the proof is the recorded evidence and the
 confirming action you took on the device (the intent you fired, the stored file you read),
-not a verifier claim. Do not fabricate a claim for a class the verifier does not cover, and
-do not name this skill playbook-*. Where a sub-finding falls into a provable class, hand it
+not a verifier claim. Do not fabricate a claim for a class the verifier does not cover.
+Where a sub-finding falls into a provable class, hand it
 to that path and end in its claim instead: the backend API classes via their web playbooks,
 a confirmed secret via secret_scan, and exposed storage, CORS, redirect, GraphQL, zone
 transfer or TLS issues via playbook-exposed-surface.

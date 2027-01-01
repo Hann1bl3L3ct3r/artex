@@ -27,7 +27,7 @@ and other skills can reach them.
   - `command -v gcloud && gcloud auth list` and `gcloud config list`
 - Reachable surface: resolve and probe the documented endpoints.
   - `dig +short <name>` / `nslookup <name>`, `httpx -silent -title -status-code -tech-detect -u https://<host>`
-  - `nmap -sS -Pn -p- --min-rate 1000 <host>` then targeted `-sV` on open ports (scope-permitting)
+  - `nmap -sS -Pn -p- --max-rate 1000 <host>` then targeted `-sV` on open ports (scope-permitting)
 - Storage and services: list what the identity can see.
   - `aws s3 ls`, `aws ec2 describe-instances`, `aws iam list-roles` (scope and rate permitting)
   - `az storage account list -o table`, `az resource list -o table`
@@ -97,7 +97,7 @@ escalation have no server-side oracle in this build, so state plainly in the fin
 that verification is not possible here: the proof is the recorded commands and the
 confirming action you took (the role you assumed, the root file you read, the shell
 you spawned), not a verifier claim. Do not fabricate a claim for a class the verifier
-does not cover, and do not name this skill playbook-*. Where a sub-finding falls into
+does not cover. Where a sub-finding falls into
 a provable class, hand it to that path and end in its claim instead: public
 bucket/CORS/redirect/GraphQL/zone-transfer/TLS via playbook-exposed-surface, SSRF to a
 metadata endpoint via playbook-ssrf-xxe, a known CVE on an EOL service via

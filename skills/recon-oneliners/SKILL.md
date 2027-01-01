@@ -12,7 +12,7 @@ This skill produces recon, not findings. Everything below yields leads - hosts, 
 ## Defaults
 - Keep rates low and bounded; internal and bounty programs alike punish floods. Every scanning command here carries an explicit cap - do not remove it.
 - Third-party data sources (subfinder, dnsx over public resolvers) query services outside the target and are gated; confirm they are permitted before use.
-- Reaching a segmented or internal target goes through a scope-limited ARTEX hop; all traffic still crosses the recording proxy.
+- Reaching a segmented or internal target goes through a scope-limited ARTEX hop; what goes through the proxy is still recorded while capture is on. A hop carries only TCP that speaks through a proxy: the SYN scans in section 3, anything over UDP and a tool's own DNS lookups leave from the installation's address instead (see redirector-operations).
 - Record every resolved host, live service and endpoint as a fact or asset: record_fact for observations, insert_assets for structured host/port/service rows.
 
 ## 1. Subdomain and DNS
@@ -29,9 +29,9 @@ This skill produces recon, not findings. Everything below yields leads - hosts, 
 - `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://<host>/<path>` - status and redirect target for one request.
 
 ## 3. Port scanning
-- `nmap -Pn -n -sS --top-ports 1000 --min-rate 1000 -oA ports_<host> <host>` - fast top-ports TCP.
+- `nmap -Pn -n -sS --top-ports 1000 --max-rate 1000 -oA ports_<host> <host>` - top-ports TCP, capped at 1000 packets a second. `--max-rate` is the cap; `--min-rate` is a floor and caps nothing.
 - `nmap -Pn -n -sV -sC -p <ports> -oA svc_<host> <host>` - version and default scripts on the open ports.
-- For a very wide scope, a rate-capped nmap sweep `nmap -Pn -n -sS --top-ports 100 --min-rate 1000 -oA wide_sweep <CIDR>`, then feed the open ports back to the version scan above. Never uncapped.
+- For a very wide scope, a rate-capped nmap sweep `nmap -Pn -n -sS --top-ports 100 --max-rate 1000 -oA wide_sweep <CIDR>`, then feed the open ports back to the version scan above. Never uncapped.
 
 ## 4. URL and JS collection
 - `curl -sS https://<host>/ | rg -oi 'href="[^"]+"|src="[^"]+"'` - pull links and script sources from a page.
@@ -51,7 +51,7 @@ This skill produces recon, not findings. Everything below yields leads - hosts, 
 - `echo | openssl s_client -connect <host>:443 -servername <host> 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName` - cert subject, issuer, validity and SANs (SANs often reveal more in-scope hostnames).
 
 ## 7. Cloud storage and surface checks
-- Use surface_check to test candidate cloud-storage names, exposed admin surfaces and dangerous defaults against the target's known patterns; feed it names derived from the org and from cert SANs.
+- Use surface_check with `bucket_listing` to test candidate cloud-storage names derived from the org and from cert SANs; a listing comes back with a claim ready to report. Its other checks are cors, open_redirect, graphql_introspection, subdomain_takeover, zone_transfer and tls. Admin panels and default pages are not among them: find those with httpx and nuclei-scan.
 - If a cloud CLI is needed to confirm an open bucket, guard it: `command -v aws` before any `aws s3 ls s3://<bucket> --no-sign-request`. An externally listable bucket is a finding class with an oracle - route it to playbook-exposed-surface.
 
 ## 8. Screenshots

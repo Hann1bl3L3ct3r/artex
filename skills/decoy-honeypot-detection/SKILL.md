@@ -56,15 +56,18 @@ A finding that arrives too cleanly deserves more scrutiny, not less.
 ARTEX provides decoy_check, which flags these traps WITHOUT executing, loading or
 parsing them:
 
-- Pass it a path in a working directory to inspect a file you retrieved, or let it read
-  the recorded responses for the traffic in question.
+- Give it the host the artifact came from, and either a path in your working directory
+  (a file or directory you retrieved) or the content itself: a banner, command output,
+  or a response body you pulled with traffic_get or traffic_blob. It does not read the
+  traffic store on its own.
 - It identifies pickles, marked/sourceless .pyc, hostile git config and hooks, and
   hidden decoders, without running them.
 - Run decoy_check BEFORE any tool that would open the artifact natively. If it flags a
   trap, do not open the artifact to "confirm" - the flag is the confirmation.
 
-surface_check can corroborate how a suspect endpoint is behaving; decoy_check is the
-one that inspects the artifact safely.
+The signs of a honeypot host (default banners, canary tokens in what it returned) come
+from decoy_check as well. surface_check runs exposure checks and does not look for
+traps.
 
 ## 4. Safe handling workflow
 

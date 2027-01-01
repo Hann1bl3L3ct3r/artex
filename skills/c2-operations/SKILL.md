@@ -48,7 +48,7 @@ If any item is blank, C2 does not start.
 - Separate infrastructure per engagement. Do not reuse a teamserver, domain or cert
   across clients.
 - Where ARTEX egress applies, route operator-initiated traffic through an ARTEX hop
-  so it originates near the target and still passes the recording proxy; see
+  so it originates near the target and is still recorded while capture is on; see
   redirector-operations. The C2 channel itself, run by external tooling, will not be
   on that proxy in this build - record it by hand (see the ledger).
 

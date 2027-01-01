@@ -24,7 +24,9 @@ and traffic shape.
   Accept-Encoding, or with a scanner-shaped Accept, is itself a tell. Send a header
   set that matches the client you claim to be.
 - Do not add custom marker headers (no X-Scan-Id, no engagement tags) to traffic you
-  want to look ordinary. Keep those facts in the ledger, not on the wire.
+  want to look ordinary. Keep those facts in the ledger, not on the wire. The
+  exception is a header the rules of engagement or a bounty program require for
+  identifying the tester: a required header always goes on the wire.
 
 ## 2. Pacing and noise control
 
@@ -70,8 +72,8 @@ Do not guess what you look like - read it back:
   what you intended.
 - Use traffic_blob to pull a full request/response when you need to check a header you
   cannot see in the summary.
-- Optionally run decoy_check / surface_check as part of reading how the target is
-  responding to you, but treat fingerprint verification as a traffic-store task.
+- Optionally run decoy_check on what the target sent back as part of reading how it
+  is responding to you, but treat fingerprint verification as a traffic-store task.
 - If a tool leaked its default UA or a marker header despite your config, fix the
   config and re-verify before continuing.
 

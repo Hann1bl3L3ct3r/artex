@@ -1,6 +1,6 @@
 ---
 name: container-security
-description: "Authorized container and image security review: scan images for vulnerabilities, SBOM, secrets and misconfiguration in the worker, verify findings against the running image, and assess escape conditions in a dedicated lab. Use when scope covers a container image, registry or runtime and you need a safe static-then-dynamic method."
+description: "Authorized container and image security review: scan images for vulnerabilities, SBOM, secrets and misconfiguration as data, verify findings against the running image, and assess escape conditions in a dedicated lab. Use when scope covers a container image, registry or runtime and you need a safe static-then-dynamic method."
 ---
 
 # Container Security
@@ -17,11 +17,13 @@ explicit authorization and a cleanup ledger recording each mutation and its reve
 - Obtain the image reference or archive from the engagement, not by guessing tags.
 - Record the image digest (sha256) as a fact with record_fact before you analyze it, so
   every finding is pinned to an exact image, not a moving tag.
-- NEVER pull an untrusted image on the panel host. Pulling runs registry-controlled
-  metadata and, if you run it, attacker-controlled layers. Do all pull, unpack and scan
-  work in the authorized worker or lab, never on the orchestration host.
+- NEVER run an untrusted image where your shell runs. In this build your shell is
+  inside the ARTEX container itself, as root, next to the server and its data: there
+  is no separate worker host. Work on an exported archive as data, unpacked into its
+  own empty directory, and leave anything that starts a container from the image to
+  the dedicated lab.
 
-## Phase 1 - Static analysis (in the worker)
+## Phase 1 - Static analysis (the image as data)
 
 Load the image as data and inspect it without running it. Prefer analyzing an exported
 archive (`docker save`/tarball) or an unpacked rootfs over a live container.
@@ -90,7 +92,7 @@ escape and runtime/image misconfiguration have no server-side oracle in this bui
 state plainly in the finding that verification is not possible here: the proof is the
 recorded commands and the confirming action you took (the host container you listed, the
 host file you read), not a verifier claim. Do not fabricate a claim for a class the
-verifier does not cover, and do not name this skill playbook-*. Where a sub-finding falls
+verifier does not cover. Where a sub-finding falls
 into a provable class, hand it to that path and end in its claim instead: an image CVE on
 a reachable package via cve_lookup plus playbook-known-cve, a confirmed shipped secret via
 secret_scan, and an exposed public bucket, CORS, redirect, GraphQL, zone transfer or TLS
