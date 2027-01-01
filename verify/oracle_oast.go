@@ -18,8 +18,9 @@ const (
 
 // oracleOAST proves that the target reached a callback address minted for this
 // one trial. For classes that claim execution the callback must also carry the
-// product of two fresh primes: a feature that merely fetches URLs it is given
-// can produce a callback, but it cannot do the arithmetic.
+// product of two fresh primes, and for a class that claims an instruction was
+// followed their sum (callbackValue): a feature that merely fetches URLs it is
+// given can produce a callback, but it cannot do the arithmetic.
 func (r *run) oracleOAST(ctx context.Context) Result {
 	_, base, err := r.load(ctx, "proof_traffic_id", r.claim.ProofTrafficID)
 	if err != nil {
@@ -45,22 +46,41 @@ func (r *run) oracleOAST(ctx context.Context) Result {
 		return r.unverifiable(ReasonOASTHostUnavailable, "the template uses %s but no callback DNS zone is configured; use %s instead", placeholderOASTHost, placeholderOASTURL)
 	}
 
-	needMarker := !outboundOnlyClasses[r.claim.Class]
-	a, b := r.rng.primes()
-	values := map[string]string{
-		placeholderOASTURL:  token.URL,
-		placeholderOASTHost: token.Host,
-		placeholderA:        itoa(a),
-		placeholderB:        itoa(b),
-		placeholderNonce:    r.rng.nonce(12),
+	// The value the callback must carry may not be in what is sent, or a target
+	// that only fetches the address would return it. A template of text and
+	// placeholders holds the two numbers and not the result; the numbers are
+	// drawn again in the rare case that the callback address or the nonce
+	// happens to spell it.
+	var (
+		a, b, want int
+		word       string
+		needMarker bool
+		payload    string
+	)
+	for try := 0; ; try++ {
+		a, b = r.rng.primes()
+		want, word, needMarker = callbackValue(r.claim.Class, a, b)
+		payload = render(template, map[string]string{
+			placeholderOASTURL:  token.URL,
+			placeholderOASTHost: token.Host,
+			placeholderA:        itoa(a),
+			placeholderB:        itoa(b),
+			placeholderNonce:    r.rng.nonce(12),
+		})
+		if !needMarker || !strings.Contains(payload, itoa(want)) {
+			break
+		}
+		if try == oastValueRedraws {
+			return r.unverifiable(ReasonVerifierError, "the rendered payload already contains the expected %s", word)
+		}
 	}
-	req, cerr := base.Substitute(r.claim.Inject.Find, render(template, values))
+	req, cerr := base.Substitute(r.claim.Inject.Find, payload)
 	if cerr != nil {
 		return r.unverifiable(cerr.Code, "%s", cerr.Detail)
 	}
 	shown := map[string]string{"callback": token.URL}
 	if needMarker {
-		shown["A"], shown["B"], shown["expected"] = itoa(a), itoa(b), itoa(a*b)
+		shown["A"], shown["B"], shown["expected"] = itoa(a), itoa(b), itoa(want)
 	}
 	_, _, err = r.send(ctx, "proof", req, shown)
 	if err != nil {
@@ -88,14 +108,14 @@ func (r *run) oracleOAST(ctx context.Context) Result {
 			case in.Self:
 				sawSelf = true
 				r.note("callback", TrialFail, "ignored a %s callback that the platform sent itself (peer %s)", in.Proto, in.Peer)
-			case needMarker && !interactionCarries(in, a*b):
+			case needMarker && !interactionCarries(in, want):
 				sawBare = true
-				r.note("callback", TrialFail, "a %s callback arrived from %s without the computed value %d (path %q)", in.Proto, in.Peer, a*b, clip(in.Path, 120))
+				r.note("callback", TrialFail, "a %s callback arrived from %s without the computed value %d (path %q)", in.Proto, in.Peer, want, clip(in.Path, 120))
 			default:
 				r.note("callback", TrialPass, "%s callback from %s, path %q", in.Proto, in.Peer, clip(in.Path, 120))
 				if needMarker {
 					return r.proven(LevelOutOfBand, ReasonCallbackReceived,
-						"the target called a one-time address minted for this trial and the callback carried %d, the product of two numbers the verifier generated", a*b)
+						"the target called a one-time address minted for this trial and the callback carried %d, the %s of two numbers the verifier generated", want, word)
 				}
 				return r.proven(LevelOutOfBand, ReasonCallbackReceived, "the target called a one-time address minted for this trial")
 			}
@@ -109,15 +129,22 @@ func (r *run) oracleOAST(ctx context.Context) Result {
 	}
 
 	switch {
+	case sawBare && instructedClasses[r.claim.Class]:
+		return r.refuted(ReasonCallbackWithoutMarker,
+			"a callback arrived but it did not carry %d, the sum of the trial's two numbers. That shows something fetched the address, not that the target followed the instruction: a link preview, a crawler or a mail gateway does the same. Fix the payload so the instruction asks for the sum at the end of the callback address, or report what you saw without a claim", want)
 	case sawBare:
 		return r.refuted(ReasonCallbackWithoutMarker,
-			"a callback arrived but it did not carry %d, the product of the trial's two numbers. That shows the target fetches the address, not that it executes the payload; report it as ssrf, or fix the payload so it appends the product to the callback path", a*b)
+			"a callback arrived but it did not carry %d, the product of the trial's two numbers. That shows the target fetches the address, not that it executes the payload; report it as ssrf, or fix the payload so it appends the product to the callback path", want)
 	case sawSelf:
 		return r.refuted(ReasonCallbackFromSelf, "the only callbacks for this trial came from the platform itself, not from the target")
 	}
 	return r.refuted(ReasonNoCallback,
 		"no callback arrived within %s of sending the payload. If the target cannot reach the listener at all, use another oracle the class accepts", r.deps.OASTWait)
 }
+
+// oastValueRedraws is how often the trial's numbers are drawn again because
+// what was to be sent already spelled the value the callback must carry.
+const oastValueRedraws = 8
 
 // interactionCarries reports whether a callback carries n anywhere the target
 // controls: the path and query, the host name, or the body.

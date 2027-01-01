@@ -67,9 +67,11 @@ metadata, an email. The test is whether the application actually EXECUTES the em
 instruction with impact (calls a tool, leaks context, makes a callback) - not whether the
 text appears in the reply.
 
-- Mint a unique callback with oast_token and embed an instruction to fetch it.
-- If the server observes a deterministic hit on that exact host/path when the poisoned content
-  is processed, that is strong, reproducible evidence of server-side instruction execution.
+- Mint a unique callback with oast_token and embed an instruction to add two numbers you
+  chose and to fetch the address with the sum at the end.
+- A hit on that address that carries the sum, each time the poisoned content is processed, is
+  strong, reproducible evidence that the instruction was executed. A hit without the sum shows
+  only that something fetches addresses it finds: a link preview or a mail gateway does too.
 - Record the callback and the poisoned artifact.
 
 ### Jailbreaks
@@ -120,7 +122,8 @@ artifact - and bind captured traffic where HTTP was involved.
 
 Prompt injection that makes the target call out to an address you choose is provable: hand it
 to playbook-prompt-injection and end in its prompt_injection claim on the oast_callback oracle,
-where the server replays the injected request and confirms the callback. For the rest of the
+where the server replays the injected request with numbers of its own and confirms a callback
+that carries their sum. For the rest of the
 LLM surface - secret and system-prompt disclosure, jailbreaks, and stored or asynchronous
 injection the server cannot reproduce by replaying one recorded request - this build has no
 oracle: state plainly in the finding that verification is not possible here, and let the proof
