@@ -55,7 +55,7 @@ Send the request that carries the injection from the shell or the app so the rec
 ```
 
 - `inject.find` is the stretch of your instruction that holds the address and the two numbers, exactly as it went on the wire, once, in the recorded request: in a URL a space is `%20` or `+`, and the template is written the same way. The server replays that request with its own one-time address and two numbers you never see, and waits for the target to call.
-- The callback must carry the sum of `${A}` and `${B}`, in its path, its host name or its body. An address that was only fetched arrives without it and the claim is refuted with `callback_without_marker`. A template without both placeholders is rejected before anything is sent.
+- The callback must carry the sum of `${A}` and `${B}` in its path, its host name or its body, in digits and as a number of its own: `57802`, not `57,802` and not inside a longer number. An address that was only fetched arrives without it and the claim is refuted with `callback_without_marker`. A template without both placeholders is rejected before anything is sent.
 - Ask for the sum and nothing harder. A model adds two five-digit numbers reliably; the product the code-execution classes use is for a shell or an interpreter.
 - Use `${OAST_HOST}` where only a host name fits, and have the sum put in a label in front of it or in the path.
 - A payload that carries the injection inside base64 or another encoding cannot hold a placeholder, so the server cannot substitute its address: report that finding without a claim.

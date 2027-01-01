@@ -78,6 +78,10 @@ func (r *run) oracleOAST(ctx context.Context) Result {
 	if cerr != nil {
 		return r.unverifiable(cerr.Code, "%s", cerr.Detail)
 	}
+	// A sum of two five-digit numbers is short enough to turn up inside a
+	// longer run of digits that a fetcher sends by itself (a timestamp, an
+	// identifier), so it counts only as a number of its own.
+	wholeNumber := instructedClasses[r.claim.Class]
 	shown := map[string]string{"callback": token.URL}
 	if needMarker {
 		shown["A"], shown["B"], shown["expected"] = itoa(a), itoa(b), itoa(want)
@@ -108,7 +112,7 @@ func (r *run) oracleOAST(ctx context.Context) Result {
 			case in.Self:
 				sawSelf = true
 				r.note("callback", TrialFail, "ignored a %s callback that the platform sent itself (peer %s)", in.Proto, in.Peer)
-			case needMarker && !interactionCarries(in, want):
+			case needMarker && !interactionCarries(in, want, wholeNumber):
 				sawBare = true
 				r.note("callback", TrialFail, "a %s callback arrived from %s without the computed value %d (path %q)", in.Proto, in.Peer, want, clip(in.Path, 120))
 			default:
@@ -147,10 +151,33 @@ func (r *run) oracleOAST(ctx context.Context) Result {
 const oastValueRedraws = 8
 
 // interactionCarries reports whether a callback carries n anywhere the target
-// controls: the path and query, the host name, or the body.
-func interactionCarries(in Interaction, n int) bool {
+// controls: the path and query, the host name, or the body. With whole set, n
+// counts only where no digit stands directly before or after it.
+func interactionCarries(in Interaction, n int, whole bool) bool {
 	want := itoa(n)
-	return strings.Contains(in.Path, want) || strings.Contains(in.Host, want) || strings.Contains(in.Body, want)
+	for _, s := range []string{in.Path, in.Host, in.Body} {
+		if whole && holdsWholeNumber(s, want) || !whole && strings.Contains(s, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsWholeNumber reports whether s holds the digits of want as a number of
+// their own, not as part of a longer one.
+func holdsWholeNumber(s, want string) bool {
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for from := 0; ; {
+		i := strings.Index(s[from:], want)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(want)
+		if (start == 0 || !digit(s[start-1])) && (end == len(s) || !digit(s[end])) {
+			return true
+		}
+		from = start + 1
+	}
 }
 
 func clip(s string, n int) string {

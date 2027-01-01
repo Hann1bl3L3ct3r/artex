@@ -755,6 +755,23 @@ func TestOASTCallback(t *testing.T) {
 		expect(t, Run(context.Background(), inj, f.deps), Refuted, ReasonCallbackWithoutMarker)
 	})
 
+	t.Run("the sum inside a longer number a fetcher sends is not the sum", func(t *testing.T) {
+		// A webhook that fetches the address and posts a body of its own: the
+		// digits of the sum occur in it, inside an identifier.
+		f, _ := oastFixture(t, func(o *fakeOAST, v string) {
+			m := instructedFetch.FindStringSubmatch(v)
+			if m == nil {
+				return
+			}
+			a, _ := strconv.Atoi(m[2])
+			b, _ := strconv.Atoi(m[3])
+			token, _, _ := strings.Cut(strings.TrimPrefix(m[1], fakeCallbackBase), "/")
+			o.hit(token, Interaction{Path: "/t/" + token + "/", Peer: "10.0.0.5",
+				Body: `{"event":"fetch","id":17` + strconv.Itoa(a+b) + `04}`})
+		})
+		expect(t, Run(context.Background(), inj, f.deps), Refuted, ReasonCallbackWithoutMarker)
+	})
+
 	t.Run("a prompt injection claim without the two numbers is not accepted", func(t *testing.T) {
 		bare := inj
 		bare.Inject = &Inject{Find: inj.Inject.Find, Template: "${OAST_URL}"}
