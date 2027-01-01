@@ -1,6 +1,6 @@
 ---
 name: container-security
-description: "Authorized container and image security review: scan images for vulnerabilities, SBOM, secrets and misconfiguration as data, verify findings against the running image, and assess escape conditions in a dedicated lab. Use when scope covers a container image, registry or runtime and you need a safe static-then-dynamic method."
+description: "Review a container image or runtime: CVEs, secrets, misconfiguration, escape conditions. Use when an image or cluster is in scope."
 ---
 
 # Container Security

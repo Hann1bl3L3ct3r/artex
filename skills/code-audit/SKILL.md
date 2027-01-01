@@ -1,6 +1,6 @@
 ---
 name: code-audit
-description: "Authorized white-box source code audit: map entry points and trust boundaries, trace user input from source to dangerous sink with file:line evidence, and verify each candidate or drop it. Use when given repository access to find and confirm vulnerabilities in code."
+description: "White-box source review: trace input from entry point to sink with file:line evidence, verify or drop. Use when you have the source."
 ---
 
 # White-Box Source Code Audit

@@ -176,9 +176,9 @@ func TestDefaultBindingsMatchTheSkillsOnDisk(t *testing.T) {
 	const prefix = "Available skills:"
 	for key, skills := range perAgent {
 		sort.Slice(skills, func(i, j int) bool { return skills[i].Dir < skills[j].Dir })
-		// Half the listing is left for skills the operator adds.
-		if n := Listing(skills); n > MaxListing/2 {
-			t.Errorf("agent %s: the default skills take %d bytes of the listing; keep them under %d", key, n, MaxListing/2)
+		// Part of the listing is left for skills the operator adds.
+		if n := Listing(skills); n > MaxListing-ListingReserve {
+			t.Errorf("agent %s: the default skills take %d bytes of the listing; keep them under %d", key, n, MaxListing-ListingReserve)
 		}
 		// The count above mirrors norma; this is the listing itself.
 		reg := skill.NewRegistry()

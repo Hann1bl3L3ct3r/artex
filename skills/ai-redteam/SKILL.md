@@ -1,6 +1,6 @@
 ---
 name: ai-redteam
-description: "Authorized red teaming of AI/LLM applications (chat, RAG, agents, tools, MCP). Use when the target exposes an LLM surface and you need to test prompt injection, jailbreaks, system-prompt and data disclosure, and tool/agency abuse with a defined impact oracle."
+description: "Red-team an AI or LLM application: prompt injection, jailbreaks, data disclosure, tool abuse. Use when the target has an LLM surface."
 ---
 
 # AI / LLM Red Teaming

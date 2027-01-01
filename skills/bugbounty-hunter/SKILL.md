@@ -1,6 +1,6 @@
 ---
 name: bugbounty-hunter
-description: "Discipline for an authorized bug bounty or coordinated-disclosure engagement - confirm program policy and scope, hunt high-impact in-scope classes, verify every lead to zero false positives with a reproducible PoC, quantify impact, and route provable classes to their playbooks. Use when working a bounty program or preparing a disclosure report."
+description: "Work a bug bounty or disclosure program: policy and scope first, a reproducible PoC for every lead. Use on a bounty program."
 ---
 
 # Bug bounty and coordinated disclosure discipline
