@@ -1,6 +1,6 @@
 ---
 name: playbook-exposed-surface
-description: Check what a target exposes by configuration - CORS with credentials, open redirects, GraphQL introspection, listable storage buckets, dangling DNS aliases, zone transfers, old TLS versions, files left in the web root - using surface_check and by hand. Each ends in a claim the server proves. Use early on a new host, API or domain.
+description: Check what a target exposes by configuration - CORS with credentials, open redirects, GraphQL introspection, listable buckets, dangling DNS aliases, zone transfers, old TLS - using surface_check and by hand, each ending in a claim the server proves. Use early on a new host or API.
 ---
 
 # Exposed surface and misconfiguration

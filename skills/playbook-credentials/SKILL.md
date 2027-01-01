@@ -1,6 +1,6 @@
 ---
 name: playbook-credentials
-description: Test logins for default, weak and reused credentials - SSH, FTP, databases, Redis, HTTP Basic, admin panels and web forms - within the lockout policy, and prove a working login with an auth_check claim. Use when a service or a page asks for a user name and a password.
+description: Test logins for default, weak and reused credentials - SSH, FTP, databases, Redis, HTTP Basic, admin panels, web forms - within the lockout policy, and prove a login with an auth_check claim. Use when a service or page asks for a user name and password.
 ---
 
 # Default, weak and reused credentials

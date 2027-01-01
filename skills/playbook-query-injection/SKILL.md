@@ -1,6 +1,6 @@
 ---
 name: playbook-query-injection
-description: Test for injection into a query language - SQL (error, union, boolean, time), NoSQL operators, XPath and LDAP filters - and prove it with a computed_marker, boolean_differential or timing_differential claim. Use when a parameter filters, sorts, looks up or authenticates against a data store.
+description: Test for injection into a query language - SQL (error, union, boolean, time), NoSQL operators, XPath and LDAP filters - and prove it with a computed_marker, boolean_differential or timing_differential claim. Use when a parameter reaches a data store.
 ---
 
 # Query injection

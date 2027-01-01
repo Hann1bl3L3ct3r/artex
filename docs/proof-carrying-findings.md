@@ -251,6 +251,7 @@ request target is sent byte for byte as recorded. Redirects are never followed.
 | `rce`, `command_injection`, `code_injection`, `ssti` | `computed_marker`, `oast_callback` |
 | `sqli`, `nosqli`, `ldap_injection`, `xpath_injection` | `computed_marker`, `boolean_differential`, `timing_differential`, `oast_callback` |
 | `ssrf`, `xxe` | `oast_callback`, `content_match` |
+| `prompt_injection` | `oast_callback` |
 | `path_traversal`, `lfi`, `file_read` | `content_match` |
 | `open_redirect` | `redirect_target` |
 | `bola`, `idor`, `broken_access_control` | `identity_diff` |
@@ -282,10 +283,20 @@ and the template cannot contain it.
 
 - For `ssrf` and `xxe` the claim is "the target can be made to send a
   request", so any callback for the token proves it.
+- For `prompt_injection` the claim is that the target did what text in its
+  input told it to do. Whatever fetches the addresses it finds in content (a
+  link preview, a crawler, a mail gateway that opens every link) produces the
+  same callback, so the template must contain `${A}` and `${B}` and the
+  callback must carry their sum, as a number of its own: five digits also
+  occur inside a timestamp or an identifier that a fetcher sends by itself,
+  and there they do not count. It is the sum and not the product because
+  what computes it is a language model, which adds two five-digit numbers
+  reliably and multiplies them unreliably.
 - For every other class the claim is execution, and a URL fetcher would
   produce the same callback. The template must therefore also contain `${A}`
   and `${B}`, and the callback must carry their product in its path, host or
-  body. A bare callback is `refuted` with reason `callback_without_marker`.
+  body. A bare callback is `refuted` with reason `callback_without_marker`,
+  for `prompt_injection` as well.
 - A callback the platform caused itself is `refuted` (`callback_from_self`).
   The listener sits behind the operator's tunnel and sees the tunnel as the
   peer of every callback, so the peer address cannot tell the target from the
