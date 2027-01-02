@@ -1,6 +1,6 @@
 ---
 name: cloud-infra-security
-description: "Test a cloud account and its hosts: inventory, least privilege, IAM and host privilege escalation. Use when a cloud account is in scope."
+description: "Test a cloud account and its hosts: inventory, IAM, escalation. Use when a cloud account is in scope."
 ---
 
 # Cloud and Infrastructure Security

@@ -253,11 +253,11 @@ none):
   engines (Shodan, Censys, FOFA, ZoomEye, Quake) and breach-exposure sources
   behind a scope-and-disclosure guard that, like `cve_lookup`, refuses to send a
   client identifier to a third-party service without the engagement's
-  authorization and prefers the ranges the client owns. Unlike the eighteen it
-  **ships invisible by default**: it is not in `builtinSkillVisibility`, so it
-  adds nothing to either agent's listing, and the operator turns it on per
-  agent. That is deliberate, because its third phase discloses the target to a
-  third party.
+  authorization and prefers the ranges the client owns. It is bound to the
+  worker and the pentest agent by default, like the eighteen; its third phase
+  discloses the target to a third party, which the scope-and-disclosure guard
+  refuses without authorization, so visibility only puts it in the default
+  listing. The operator can switch it off per agent on the Skills page.
 - **`cloud-infra-security`** gains a section of cloud IAM escalation primitives
   for AWS, Azure and GCP (PassRole and assume-role chains, policy self-grant and
   credential graft; managed-identity and role-assignment abuse; service-account

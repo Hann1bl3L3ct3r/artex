@@ -429,6 +429,9 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // The eighteen operational skills (section 7 of the same document) go to the
 // same two agents. end-to-end-pentest plans a whole engagement, which a worker
 // that executes one intent does not do, so only the solo pentest agent has it.
+// osint-recon is bound to both as well: its third phase can disclose the target
+// to third parties, which its own scope-and-disclosure guard refuses without
+// authorization, so visibility only puts it in the default listing.
 // What an agent is bound to by default must fit the Skill tool's listing with
 // room left for the operator's own skills; internal/skillcheck holds that.
 var builtinSkillVisibility = map[string][]string{
@@ -459,6 +462,7 @@ var builtinSkillVisibility = map[string][]string{
 	"end-to-end-pentest":       {"pentest"},
 	"exploit-development":      {"pentest", "worker"},
 	"mobile-security":          {"pentest", "worker"},
+	"osint-recon":              {"pentest", "worker"},
 	"pentest-internal-network": {"pentest", "worker"},
 	"pentest-web-methodology":  {"pentest", "worker"},
 	"post-exploitation":        {"pentest", "worker"},

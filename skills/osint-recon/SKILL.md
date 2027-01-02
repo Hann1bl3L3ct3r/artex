@@ -1,6 +1,6 @@
 ---
 name: osint-recon
-description: "Passive OSINT and footprinting for an in-scope target: DNS, certificate transparency, ASN and whois, subdomain and infrastructure mapping, and network-space search engines, all behind a scope-and-disclosure guard. Use for passive intelligence before active testing."
+description: "Passive OSINT and footprinting within scope, behind a scope-and-disclosure guard. Use before active testing."
 ---
 
 # OSINT and Passive Reconnaissance (Authorized)
