@@ -55,6 +55,7 @@ export default function SystemSettingsPage() {
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(true);
   const [findingProof, setFindingProof] = React.useState(true);
   const [findingProofEnforce, setFindingProofEnforce] = React.useState(false);
+  const [cloudChecks, setCloudChecks] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
   const [braveKeySet, setBraveKeySet] = React.useState(false);
@@ -146,6 +147,7 @@ export default function SystemSettingsPage() {
     setAgentTrafficBinding(s.agent_traffic_binding !== false);
     setFindingProof(s.finding_proof_mode !== "off");
     setFindingProofEnforce(s.finding_proof_mode === "enforce");
+    setCloudChecks(s.allow_cloud_credential_checks === true);
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
     setBraveKeySet(!!s.brave_key_set);
@@ -424,6 +426,22 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => {
         setFindingProofEnforce(!v);
+        toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const toggleCloudChecks = (v: boolean) => {
+    setCloudChecks(v);
+    setSaving(true);
+    api
+      .setSettings({ allow_cloud_credential_checks: v })
+      .then((s) => {
+        apply(s);
+        toast.success(v ? t("settings.cloudChecksEnabled") : t("settings.cloudChecksDisabled"));
+      })
+      .catch((e) => {
+        setCloudChecks(!v);
         toast.error(t("settings.saveFailed", { message: localizedError(e, t) }));
       })
       .finally(() => setSaving(false));
@@ -958,6 +976,26 @@ export default function SystemSettingsPage() {
                   checked={findingProof && findingProofEnforce}
                   disabled={!loaded || saving || !findingProof}
                   onCheckedChange={toggleFindingProofEnforce}
+                />
+              </CardContent>
+              <CardContent className="flex items-start justify-between gap-4 border-t pt-4">
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="cloud-credential-checks" className="text-sm">
+                    {t("settings.cloudChecks")}
+                  </Label>
+                  <p id="cloud-credential-checks-description" className="text-muted-foreground text-sm">
+                    {t("settings.cloudChecksHelp")}
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    {findingProof && cloudChecks ? t("settings.cloudChecksOn") : t("settings.cloudChecksOff")}
+                  </p>
+                </div>
+                <Switch
+                  id="cloud-credential-checks"
+                  aria-describedby="cloud-credential-checks-description"
+                  checked={findingProof && cloudChecks}
+                  disabled={!loaded || saving || !findingProof}
+                  onCheckedChange={toggleCloudChecks}
                 />
               </CardContent>
             </Card>

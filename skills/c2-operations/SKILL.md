@@ -12,11 +12,15 @@ platform authorization denial is never worked around with another spelling, alia
 redirector, proxy or entry point. When a destination is refused, stop and resolve
 authorization out of band.
 
-IMPORTANT: ARTEX's own C2 adapter is PLANNED (Sliver only) and is NOT shipped in
-this build. Until it ships, C2 is operated with external tooling, outside ARTEX's
-recording and proof path, so every C2-derived finding carries the verification note
-at the end of this skill. This skill is the discipline and the pre-flight for that
-external work, not a launcher.
+IMPORTANT: Sliver can be connected through the MCP catalogue (the `sliver` entry):
+the operator runs the Sliver client and its MCP server on another machine and
+switches it on - off by default, invisible until bound to an agent, and with every
+listener, session-kill and implant tasking gated by an operator approval. That path
+still runs outside ARTEX's recording and proof path - its traffic is not captured,
+not paced with the task and cannot back a claim - so every C2-derived finding still
+carries the verification note at the end of this skill. A native C2 adapter that
+would record and pace the channel itself is PLANNED (Sliver first) and is NOT
+shipped. This skill is the discipline and the pre-flight for C2 work, not a launcher.
 
 ## 1. Pre-flight: confirm before anything runs
 

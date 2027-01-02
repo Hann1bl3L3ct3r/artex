@@ -35,6 +35,7 @@ const (
 	OracleBucketListing       = "bucket_listing"
 	OracleZoneTransfer        = "zone_transfer"
 	OracleTLSHandshake        = "tls_handshake"
+	OracleCloudAPIAssert      = "cloud_api_assert"
 )
 
 // Reason codes shared by more than one oracle. Oracle-specific codes live next
@@ -118,6 +119,11 @@ type Claim struct {
 
 	// tls_handshake
 	Protocol string `json:"protocol,omitempty"`
+
+	// cloud_api_assert
+	Provider   string          `json:"provider,omitempty"`
+	Credential json.RawMessage `json:"credential,omitempty"`
+	Principal  string          `json:"principal,omitempty"`
 }
 
 // ClaimError is a claim the verifier cannot act on. Code is a stable reason
@@ -178,6 +184,8 @@ var classes = map[string]classInfo{
 	"dns_zone_transfer":     {"CWE-200", []string{OracleZoneTransfer}},
 	"deprecated_tls":        {"CWE-326", []string{OracleTLSHandshake}},
 
+	"exposed_cloud_credentials": {"CWE-522", []string{OracleCloudAPIAssert}},
+
 	"prompt_injection": {"CWE-1427", []string{OracleOASTCallback}},
 }
 
@@ -227,6 +235,7 @@ var builtOracles = map[string]bool{
 	OracleBucketListing:       true,
 	OracleZoneTransfer:        true,
 	OracleTLSHandshake:        true,
+	OracleCloudAPIAssert:      true,
 }
 
 // Classes returns every class the policy knows, sorted.
@@ -330,6 +339,8 @@ func ParseClaim(raw json.RawMessage) (Claim, error) {
 	c.NTHash = normalizeName(c.NTHash)
 	c.Zone = strings.TrimSuffix(normalizeName(c.Zone), ".")
 	c.Protocol = normalizeName(c.Protocol)
+	c.Provider = normalizeName(c.Provider)
+	c.Principal = strings.TrimSpace(c.Principal)
 	return c, nil
 }
 
@@ -420,6 +431,9 @@ func (c Claim) Validate() error {
 	if c.Protocol != "" && c.Oracle != OracleTLSHandshake {
 		return claimErr(ReasonInvalidClaim, "protocol belongs to tls_handshake only")
 	}
+	if (c.Provider != "" || len(c.Credential) != 0 || c.Principal != "") && c.Oracle != OracleCloudAPIAssert {
+		return claimErr(ReasonInvalidClaim, "provider, credential and principal belong to cloud_api_assert only")
+	}
 
 	var err *ClaimError
 	switch c.Oracle {
@@ -433,10 +447,12 @@ func (c Claim) Validate() error {
 		err = c.validateZone()
 	case OracleTLSHandshake:
 		err = c.validateTLS()
+	case OracleCloudAPIAssert:
+		err = c.validateCloud()
 	default:
 		err = c.validateInjected()
 	}
-	if err == nil && c.Oracle != OracleAuthCheck && c.Oracle != OracleBrowserExec {
+	if err == nil && c.Oracle != OracleAuthCheck && c.Oracle != OracleBrowserExec && c.Oracle != OracleCloudAPIAssert {
 		err = c.foreignFields()
 	}
 	if err != nil {
@@ -668,6 +684,10 @@ func Schema() map[string]any {
 	for _, p := range TLSProtocols() {
 		protocolList = append(protocolList, p)
 	}
+	providerList := make([]any, 0, len(CloudProviders()))
+	for _, p := range CloudProviders() {
+		providerList = append(providerList, p)
+	}
 	return map[string]any{
 		"type": "object",
 		"description": "How the server can reproduce this finding without trusting you. It replays the recorded request with values you never see and decides in code. " +
@@ -675,7 +695,7 @@ func Schema() map[string]any {
 		"properties": map[string]any{
 			"class":            map[string]any{"type": "string", "enum": classList, "description": "vulnerability class; it decides which oracles are accepted"},
 			"oracle":           map[string]any{"type": "string", "enum": oracleList, "description": "the check to run; must be one the class accepts"},
-			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff, zone_transfer, tls_handshake and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
+			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff, zone_transfer, tls_handshake, cloud_api_assert and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
 			"inject": map[string]any{
 				"type":        "object",
 				"description": "where the payload sits in the recorded request and what replaces it",
@@ -708,6 +728,14 @@ func Schema() map[string]any {
 			"nt_hash":          str("auth_check on smb: the NT hash to prove by pass-the-hash instead of a password, as 32 hex digits or the LM:NT form; the server also rejects a random hash for the same account"),
 			"zone":             str("zone_transfer: the DNS zone the name server hands out, for example corp.example.com; target is the name server"),
 			"protocol":         map[string]any{"type": "string", "enum": protocolList, "description": "tls_handshake: the retired protocol version the service still accepts; target is host or host:port, 443 when omitted"},
+			"provider":         map[string]any{"type": "string", "enum": providerList, "description": "cloud_api_assert: the cloud the recovered credential belongs to"},
+			"credential": map[string]any{
+				"type": "object",
+				"description": "cloud_api_assert: the recovered secret material, stored with the finding. " +
+					"aws: {access_key_id, secret_access_key, session_token?, region? when the place you found the key names one}; azure: {tenant_id, client_id, client_secret}; gcp: the service-account key JSON object. " +
+					"The verifier authenticates it at the provider's own endpoint and turns away a minted secret for the same principal; it never takes an endpoint address from you",
+			},
+			"principal": str("cloud_api_assert: the identity the credential should authenticate as, checked against what the provider returns (aws ARN, account id, user id or the name at the end of the ARN; azure application id or object id; gcp service-account email). Omit to record whoever it turns out to be"),
 		},
 		"required": []any{"class", "oracle"},
 	}

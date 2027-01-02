@@ -16,6 +16,14 @@ import (
 // SettingFindingProofMode is the settings key of the global mode.
 const SettingFindingProofMode = "finding_proof_mode"
 
+// SettingAllowCloudCredentialChecks is the settings key of the operator's
+// consent for cloud_api_assert. It is off unless explicitly turned on, because
+// that oracle sends a recovered credential to the cloud provider's own global
+// endpoint, which no task scope lists. Off, the oracle reports such a finding
+// as unverified for operator review. It is set through PUT /api/settings, by
+// the switch under finding verification on the console's settings page.
+const SettingAllowCloudCredentialChecks = "allow_cloud_credential_checks"
+
 // Proof modes.
 const (
 	ProofModeOff      = "off"      // global only: nothing is verified
@@ -139,6 +147,23 @@ func (d *DB) GlobalProofMode() string {
 		return ProofModeEnforce
 	}
 	return ProofModeAnnotate
+}
+
+// AllowCloudCredentialChecks reports whether the operator has turned on
+// cloud_api_assert. It is off unless the stored value is an explicit yes.
+func (d *DB) AllowCloudCredentialChecks() bool {
+	if d == nil {
+		return false
+	}
+	v, ok, err := d.GetSetting(SettingAllowCloudCredentialChecks)
+	if err != nil || !ok {
+		return false
+	}
+	switch strings.TrimSpace(strings.ToLower(v)) {
+	case "on", "true", "1", "yes", "enabled":
+		return true
+	}
+	return false
 }
 
 // insertTaskProofOptionsTx gives a new task its proof policy. An empty mode

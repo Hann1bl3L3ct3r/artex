@@ -1,6 +1,6 @@
 ---
 name: reverse-engineering
-description: "Reverse-engineer binaries, mobile packages, JS bundles, firmware and protocols in a lab. Use to understand a closed artifact or diff a patch."
+description: "Reverse-engineer binaries, firmware and protocols in a lab. Use to understand a closed artifact or diff a patch."
 ---
 
 # Reverse Engineering and Binary Analysis

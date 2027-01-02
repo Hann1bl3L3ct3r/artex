@@ -1,6 +1,9 @@
 package server
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -510,5 +514,139 @@ func TestVisitProxyAdmitsOnlyTheTarget(t *testing.T) {
 	}
 	if gate.blocked.Load() != 4 {
 		t.Fatalf("the gate counted %d refusals, want 4", gate.blocked.Load())
+	}
+}
+
+// The identity endpoint of a cloud provider is asked and not tested: its gate
+// reads the block rules, the local-address guard and the state of the task,
+// and no allow list.
+func TestAskedGateReadsTheBlockRulesAndTheTaskButNoAllowList(t *testing.T) {
+	t.Setenv(repeaterAllowLocalEnv, "")
+	ctx := t.Context()
+	allowOnly := scopeRules{allow: []db.AssetInterceptRule{{Enabled: true, Kind: "fuzzy_domain", Pattern: "app.example.com"}}}
+	if err := askedGate(allowOnly, nil)(ctx, "sts.amazonaws.com", 443); err != nil {
+		t.Fatalf("the allow list was asked about a provider endpoint: %v", err)
+	}
+	blocked := scopeRules{block: []db.AssetInterceptRule{{Enabled: true, Kind: "fuzzy_domain", Pattern: "amazonaws.com"}}}
+	if err := askedGate(blocked, nil)(ctx, "sts.amazonaws.com", 443); err == nil {
+		t.Fatal("a host the operator blocked passed")
+	}
+	if err := askedGate(blocked, nil)(ctx, "oauth2.googleapis.com", 443); err != nil {
+		t.Fatalf("a block rule for another host refused this one: %v", err)
+	}
+	if err := askedGate(scopeRules{}, func() bool { return false })(ctx, "sts.amazonaws.com", 443); err == nil || !strings.Contains(err.Error(), "paused or stopped") {
+		t.Fatalf("a task that may no longer send passed the gate: %v", err)
+	}
+	if err := askedGate(scopeRules{}, func() bool { return true })(ctx, "login.microsoftonline.com", 443); err != nil {
+		t.Fatalf("a running task was refused: %v", err)
+	}
+	if err := askedGate(scopeRules{}, nil)(ctx, "127.0.0.1", 443); err == nil {
+		t.Fatal("a local address passed")
+	}
+	if err := askedGate(scopeRules{err: errors.New("store down")}, nil)(ctx, "sts.amazonaws.com", 443); err == nil {
+		t.Fatal("unreadable rules let a request through")
+	}
+}
+
+// Cloud checks are off until an operator turns them on through the settings
+// API, and a cloud claim sends nothing while they are off or once its task may
+// no longer send.
+func TestCloudCredentialChecksFollowTheSettingAndTheTask(t *testing.T) {
+	s, taskID, _, request := proofServer(t)
+	t.Cleanup(func() { _ = s.m.pg.SetBool(db.SettingAllowCloudCredentialChecks, false) })
+	if err := s.m.pg.SetBool(db.SettingAllowCloudCredentialChecks, false); err != nil {
+		t.Fatal(err)
+	}
+	shown := func() bool {
+		t.Helper()
+		res := request("GET", "/api/settings", "")
+		if res.Code != http.StatusOK {
+			t.Fatalf("settings: %d %s", res.Code, res.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		on, ok := out[db.SettingAllowCloudCredentialChecks].(bool)
+		if !ok {
+			t.Fatalf("the settings do not show %s: %s", db.SettingAllowCloudCredentialChecks, res.Body.String())
+		}
+		return on
+	}
+	if shown() {
+		t.Fatal("cloud checks are shown as on before anyone turned them on")
+	}
+
+	claim := json.RawMessage(`{"class":"exposed_cloud_credentials","oracle":"cloud_api_assert","provider":"aws","credential":{"access_key_id":"AKIAIOSFODNN7EXAMPLE","secret_access_key":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}}`)
+	v := s.findingProofs()
+	if got := v.execute(t.Context(), taskID, claim, nil); got.Verdict != verify.Unverifiable || got.Reason != verify.ReasonCloudNotEnabled {
+		t.Fatalf("a cloud claim with checks off: %s/%s (%s)", got.Verdict, got.Reason, got.Detail)
+	}
+
+	if res := request("PUT", "/api/settings", `{"allow_cloud_credential_checks":true}`); res.Code != http.StatusOK {
+		t.Fatalf("turning cloud checks on: %d %s", res.Code, res.Body.String())
+	}
+	if !shown() || !s.m.pg.AllowCloudCredentialChecks() {
+		t.Fatal("cloud checks are not on after the operator turned them on")
+	}
+	// On, but the task was paused or stopped: the gate refuses before a
+	// connection is opened, so nothing reaches the provider from this test.
+	got := v.execute(t.Context(), taskID, claim, func() bool { return false })
+	if got.Verdict != verify.Unverifiable || got.Reason != verify.ReasonOutOfScope || !strings.Contains(got.Detail, "paused or stopped") {
+		t.Fatalf("a cloud claim of a stopped task: %s/%s (%s)", got.Verdict, got.Reason, got.Detail)
+	}
+	if len(got.Trials) != 1 || got.Trials[0].Outcome != verify.TrialError {
+		t.Fatalf("trials of a stopped task: %+v", got.Trials)
+	}
+
+	if res := request("PUT", "/api/settings", `{"allow_cloud_credential_checks":false}`); res.Code != http.StatusOK {
+		t.Fatalf("turning cloud checks off: %d %s", res.Code, res.Body.String())
+	}
+	if shown() {
+		t.Fatal("cloud checks are still on after the operator turned them off")
+	}
+	// Another setting in the same request leaves it as it is.
+	if res := request("PUT", "/api/settings", `{"finding_proof_mode":"annotate"}`); res.Code != http.StatusOK || shown() {
+		t.Fatalf("an unrelated change touched cloud checks: %d", res.Code)
+	}
+}
+
+// With capture on, a connection of the verifier normally leaves through the
+// recording proxy, which answers TLS with its own certificate. A cloud check
+// must see the provider's certificate and must not be recorded with the secret
+// in it, so its connections go around the proxy.
+func TestCloudChecksGoAroundTheRecordingProxy(t *testing.T) {
+	s, taskID, _, _ := proofServer(t)
+	startRecordingProxy(t, s)
+	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer provider.Close()
+	address := strings.TrimPrefix(provider.URL, "https://")
+	v := s.findingProofs()
+	seen := func(dial func(context.Context, string) (net.Conn, error)) *x509.Certificate {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		conn, err := dial(ctx, address)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		// Which certificate is shown is the question; its validity is the
+		// oracle's to check, against the system's roots.
+		client := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, ServerName: "sts.amazonaws.com"})
+		defer client.Close()
+		if err := client.HandshakeContext(ctx); err != nil {
+			t.Fatalf("handshake: %v", err)
+		}
+		return client.ConnectionState().PeerCertificates[0]
+	}
+	if leaf := seen(v.cloudDialer(taskID)); !leaf.Equal(provider.Certificate()) {
+		t.Fatalf("a cloud check was shown a certificate that is not the endpoint's: subject %s, issuer %s", leaf.Subject, leaf.Issuer)
+	}
+	// The premise: the other direct oracles do pass the proxy while capture is
+	// on, and it answers in the endpoint's place.
+	if leaf := seen(v.dialer(taskID, s.verifierProxy)); leaf.Equal(provider.Certificate()) {
+		t.Fatal("the recording proxy no longer answers TLS itself; this test proves nothing")
 	}
 }

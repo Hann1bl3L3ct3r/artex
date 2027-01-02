@@ -1,6 +1,6 @@
 ---
 name: redirector-operations
-description: "Egress through a scoped hop: when to ask for one, what it carries and what it does not. Use when a target must see another source address."
+description: "Egress through a scoped hop: when to ask, what it carries, what it does not. Use to send from another address."
 ---
 
 # Redirector Operations (Scoped Egress Hop)

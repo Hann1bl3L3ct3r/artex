@@ -4133,6 +4133,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"opsec_enabled":                        s.m.pg.GetBool(settingOpsecEnabled, false),
 		"agent_traffic_binding":                s.m.pg.GetBool(settingAgentTrafficBinding, defaultAgentTrafficBinding),
 		settingFindingProofMode:                findingProofMode(s.m.pg),
+		db.SettingAllowCloudCredentialChecks:   s.m.pg.AllowCloudCredentialChecks(),
 		"task_intelligence_enabled":            s.m.pg.GetBool(db.SettingTaskIntelligence, db.DefaultTaskIntelligence),
 		db.SettingTaskAutoTitle:                s.m.pg.GetBool(db.SettingTaskAutoTitle, false),
 		db.SettingChatAutoTitle:                s.m.pg.GetBool(db.SettingChatAutoTitle, false),
@@ -4248,6 +4249,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		LLMRecord           *bool `json:"llm_record"` // LLM recording switch (off by default); takes effect immediately, no agent rebuild needed
 		// Finding verification: "off", "annotate" or "enforce" (see findingProofMode).
 		FindingProofMode *string `json:"finding_proof_mode"`
+		// Lets cloud_api_assert send a recovered cloud credential to its
+		// provider's identity endpoint. Off until an operator turns it on.
+		AllowCloudChecks *bool `json:"allow_cloud_credential_checks"`
 		// CVE lookup. NVDKey is optional: null leaves a stored key untouched, "" clears it.
 		CVELookupEnabled *bool   `json:"cve_lookup_enabled"`
 		NVDKey           *string `json:"nvd_api_key"`
@@ -4474,6 +4478,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		if mode == findingProofOff {
 			// Nothing is verified from here on, so nothing may wait for a verdict.
 			s.releaseAllProofHolds()
+		}
+	}
+	if req.AllowCloudChecks != nil {
+		// Read at every verification, so it holds from the next cloud claim on.
+		if err := s.m.pg.SetBool(db.SettingAllowCloudCredentialChecks, *req.AllowCloudChecks); err != nil {
+			writeErr(w, 500, err.Error())
+			return
 		}
 	}
 	if req.BrowserScreenshot != nil {

@@ -1,6 +1,6 @@
 ---
 name: cloud-infra-security
-description: "Test a cloud account and its hosts: inventory, least privilege, IAM and host privilege escalation. Use when a cloud account is in scope."
+description: "Test a cloud account and its hosts: inventory, IAM, escalation. Use when a cloud account is in scope."
 ---
 
 # Cloud and Infrastructure Security
@@ -58,6 +58,51 @@ Test from least trust to most. Do not assume a permission you have not exercised
    a role you were not meant to reach), not by reading a policy document that merely
    implies it.
 
+## Cloud IAM escalation primitives (confirm by using)
+
+These are the control-plane paths that turn a foothold identity into a stronger one.
+Each is a privilege you must exercise to claim, never infer from a policy. Creating a
+role, key, policy version or resource is a mutation: it needs explicit authorization
+and a ledger entry with its reversal. None of these has a server-side oracle - the
+proof is the recorded API call and the stronger context you reached (the role you
+assumed, the token you minted, the command that ran as the higher principal).
+
+A standalone credential you recover is different from a privilege path: its validity is
+provable on its own. When you find an access key, a service-principal secret or a
+service-account key file (not the identity you were handed), prove it is live and whose
+it is via playbook-cloud-credentials before building on it.
+
+- AWS:
+  - `iam:PassRole` into a service you can invoke (Lambda, EC2, Glue, CloudFormation,
+    SageMaker) - pass a more-privileged role to compute you control, then run as it.
+  - `sts:AssumeRole` chains where a trust policy is too broad; confirm with
+    `aws sts assume-role` and use the returned credentials.
+  - Policy self-grant: `iam:CreatePolicyVersion` / `SetDefaultPolicyVersion`,
+    `iam:AttachUserPolicy` / `PutUserPolicy`, `iam:AddUserToGroup`.
+  - Credential graft: `iam:CreateAccessKey` or `UpdateLoginProfile` on another
+    principal; `iam:UpdateAssumeRolePolicy` to make a role assumable by you.
+  - Run on existing compute: `ssm:SendCommand` / `ec2-instance-connect` to an instance
+    whose role you want.
+- Azure:
+  - Managed identity: from a resource you control (VM, Function, Automation), request a
+    token for its identity and use its role; `az vm run-command invoke` to execute on a
+    VM whose identity is privileged.
+  - Role assignment: Owner or User Access Administrator on a subscription, resource
+    group or resource lets you grant yourself more; confirm by making and using the
+    assignment.
+  - Service principal credential addition (add a secret/cert to an app you can edit),
+    Automation runbooks, and Key Vault access-policy or RBAC grants to reach secrets.
+- GCP:
+  - Service-account impersonation: `iam.serviceAccounts.getAccessToken` /
+    `actAs` / `signJwt`; confirm with
+    `gcloud ... --impersonate-service-account=<sa>` and use the token.
+  - `setIamPolicy` on a project, SA or resource to self-grant; deploy a Function, Cloud
+    Run service or VM that runs as a privileged SA; add an SSH key via instance or
+    project metadata (OS Login / metadata) to land on a VM.
+
+Record each confirmed primitive as a fact with the exact call and its result, and keep
+the cleanup ledger current for every mutation.
+
 ## Phase 3 - Host privilege escalation
 
 On an in-scope host where you already have a foothold, validate escalation with a
@@ -101,4 +146,6 @@ does not cover. Where a sub-finding falls into
 a provable class, hand it to that path and end in its claim instead: public
 bucket/CORS/redirect/GraphQL/zone-transfer/TLS via playbook-exposed-surface, SSRF to a
 metadata endpoint via playbook-ssrf-xxe, a known CVE on an EOL service via
-playbook-known-cve, and exposed secrets via secret_scan.
+playbook-known-cve, a recovered cloud credential (an access key, a service-principal
+secret, a service-account key file) via playbook-cloud-credentials, and exposed secrets
+via secret_scan.

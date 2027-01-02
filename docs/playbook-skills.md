@@ -1,10 +1,11 @@
 # Playbook skills
 
-Fourteen skills that tell an agent how to test for one family of flaws, or one
+Fifteen skills that tell an agent how to test for one family of flaws, or one
 phase of an Active Directory engagement, and how to end the test in a claim the
-server proves (`docs/proof-carrying-findings.md`). They are the curated set
+server proves (`docs/proof-carrying-findings.md`). Fourteen are the curated set
 taken from the review of a third-party toolkit
-(`audit/artex-arsenal-kit-audit.md`); each was written for this tree.
+(`audit/artex-arsenal-kit-audit.md`); the fifteenth, `playbook-cloud-credentials`,
+came with a later oracle (section 8). Each was written for this tree.
 
 A skill is a directory under `skills/` with a `SKILL.md`. An agent that can
 see a skill is shown its name and description on every turn and loads the
@@ -28,6 +29,7 @@ instructions with the `Skill` tool when the work in front of it matches.
 | `playbook-ad-privilege-escalation` | `credential_reuse`, `weak_credentials` | `auth_check` (`smb` with `nt_hash`, `ldap`) |
 | `playbook-exposed-surface` | `cors_misconfiguration`, `open_redirect`, `graphql_introspection`, `public_bucket_listing`, `dns_zone_transfer`, `deprecated_tls` | `cors_grant`, `redirect_target`, `schema_introspection`, `bucket_listing`, `zone_transfer`, `tls_handshake` |
 | `playbook-known-cve` | the class of the flaw a CVE describes | by class |
+| `playbook-cloud-credentials` | `exposed_cloud_credentials` | `cloud_api_assert` |
 
 Together they name every class the verifier knows and show a claim for every
 oracle it has. A test holds that true (section 4), so a class or an oracle
@@ -73,21 +75,22 @@ detail that decides whether a claim is proven. Some examples:
 
 ## 3. Who sees them
 
-The fourteen playbooks are visible to the **worker** and to the **pentest**
+The fifteen playbooks are visible to the **worker** and to the **pentest**
 agent in a new installation, and on an existing one from the first start after
 the upgrade. Other agents do not get them: a planner plans, and an assistant
 has no use for a test method.
 
-The listing of the playbooks costs each of those agents about 4.0 KB of prompt
+The listing of the playbooks costs each of those agents about 4.2 KB of prompt
 on every turn, the earlier `api-recon` entry included. The operational skills
-of section 7 add 2.6 to 2.7 KB, which makes 6.6 KB for the worker and 6.7 KB
-for the pentest agent. The `Skill` tool lists 8 KB in full (`MaxListing`) and
+of sections 7 and 8 add 2.6 to 2.8 KB, which makes 6.8 KB for the worker and
+just under 7.0 KB (6,962 bytes) for the pentest agent. The `Skill` tool lists 8 KB in full (`MaxListing`) and
 shows every skill past that by name only, so that the agent no longer knows
 when to use it. A test therefore holds the default listing of every agent to
 7 KB (`MaxListing` less `ListingReserve`, section 4), which leaves 1 KB, four
-or five skills, for what the operator adds. Adding another default skill for
+or five skills, for what the operator adds. The pentest agent's default
+listing is within 40 bytes of that line, so adding another default skill for
 these agents, or widening a description, means trimming one first. A playbook
-itself is between 5 and 7 KB and is loaded only when the agent asks for it;
+itself is between 4 and 7 KB and is loaded only when the agent asks for it;
 once loaded it stays in the conversation.
 
 To switch one off, open the **Skills** page of the console, select the skill
@@ -194,7 +197,7 @@ ASCII, no tool this build lacks).
 | `post-exploitation` | What follows a foothold, inside the rules of engagement. |
 | `ai-redteam` | Testing a model or an agent; the callout case goes to `playbook-prompt-injection`. |
 | `red-team-operations` | Adversary simulation against agreed objectives. |
-| `c2-operations` | Working with a C2 server the operator runs; none ships with this build. |
+| `c2-operations` | Working with a C2 server the operator runs; Sliver is offered as an MCP catalogue entry, and none ships in the image. |
 | `redirector-operations` | When to ask for a hop, and what a hop does and does not carry (`docs/hop-egress.md`). |
 | `stealth-fingerprint` | What a request gives away, and pacing. |
 | `decoy-honeypot-detection` | Reading a target for traps with `decoy_check` (`docs/decoy-detection.md`). |
@@ -215,10 +218,11 @@ let it plan from a route map, switch `pentest-web-methodology`,
 page; that is left to the operator because it changes how every task is
 planned and no live run stands behind it.
 
-Each description is one short sentence and a trigger, 117 to 141 bytes. It was
-longer as first written, and all eighteen did not fit beside the playbooks:
-the listing is paid for on every turn and now holds thirty-two skills for the
-worker and thirty-three for the pentest agent (section 3). A skill an
+Each description is one short sentence and a trigger, 101 to 133 bytes. It was
+longer as first written, and all eighteen did not fit beside the playbooks;
+four were trimmed again to make room for the additions of section 8. The
+listing is paid for on every turn and now holds thirty-four skills for the
+worker and thirty-five for the pentest agent (section 3). A skill an
 installation has no use for can be switched off for an agent on the same page,
 and stays off.
 
@@ -238,3 +242,55 @@ compared line by line with the kit at the reviewed commit, the eighteen share
 skill names and four headings with it and no other line.
 
 They were not run by a live model against a target either.
+
+## 8. Later additions
+
+Three changes came after the eighteen, on the same terms (scope first, a provable
+sub-finding to its playbook, an honest "no oracle" note where the verifier has
+none):
+
+- **`osint-recon`** is a skill for passive reconnaissance in three phases,
+  ordered by who learns of the target. The first tips no one: DNS through the
+  engagement's resolver and the material already held. The second asks public
+  records at third parties (`subfinder`, certificate transparency through
+  crt.sh, whois, public code and paste sites) and needs the client's agreement
+  to passive enumeration, which is what an operator gives when approving the
+  `subfinder` run the built-in rule holds. The third is the network-space
+  search engines (Shodan, Censys, FOFA, ZoomEye, Quake) and breach-exposure
+  sources, which need the engagement to authorize the service by name: like
+  `cve_lookup`, the skill refuses to send a client identifier to one otherwise
+  and prefers the ranges the client owns. It is bound to the worker and the
+  pentest agent by default, like the eighteen; the guard is text an agent
+  reads, and only the `subfinder` rule enforces any of it, so visibility puts
+  the skill in the default listing and the operator can switch it off per
+  agent on the Skills page. `theHarvester` is named for a copy an operator
+  installed, behind `command -v`; the image does not carry it, and the tool
+  inventory records it as absent.
+- **`cloud-infra-security`** gains a section of cloud IAM escalation primitives
+  for AWS, Azure and GCP (PassRole and assume-role chains, policy self-grant and
+  credential graft; managed-identity and role-assignment abuse; service-account
+  impersonation and metadata SSH-key addition), each confirmed by exercising it
+  and recorded with its reversal in the cleanup ledger, since none has an
+  oracle. A standalone credential recovered along the way is different: its
+  validity is provable, so the skill routes it to `playbook-cloud-credentials`.
+- **`cloud_api_assert`** is a new verifier oracle, with the class
+  `exposed_cloud_credentials` and the fifteenth playbook,
+  `playbook-cloud-credentials`. It proves a recovered AWS, Azure or GCP
+  credential is live by authenticating it at the provider's own endpoint and
+  turning away a secret it mints for the same principal; an endpoint that
+  authenticates the minted one too is refuted. It names no host (the provider
+  maps to one built-in endpoint) and runs only behind the global
+  `allow_cloud_credential_checks`, a switch on the console's settings page,
+  because it carries the recovered secret to a third party. The playbook tells
+  the agent which answers only an operator can change, so that it does not
+  spend the claims of a finding on them. Over-broad IAM permissions still have
+  no oracle. See `docs/proof-carrying-findings.md` for the oracle.
+
+Neither skill adds a program to the image. Apart from `theHarvester`, both
+name only tools already in the inventory. The Sliver C2 server is offered as
+an MCP catalogue entry, not as a skill (`docs/mcp-catalog.md`).
+
+Not verified for these additions: no skill was run by a live model, no real
+cloud credential was accepted by a provider (the three endpoints were asked
+with made-up credentials only, and turned them away), and no Sliver server was
+connected.

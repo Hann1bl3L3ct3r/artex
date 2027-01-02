@@ -359,3 +359,47 @@ func TestRetestVerificationLeavesTheFindingAlone(t *testing.T) {
 		t.Fatalf("an interrupted retest run: %+v", run)
 	}
 }
+
+// Cloud checks are off until the stored value is an explicit yes.
+func TestCloudCredentialChecksAreOffUntilSet(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	old, had, err := d.GetSetting(SettingAllowCloudCredentialChecks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = d.SetSetting(SettingAllowCloudCredentialChecks, old)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, SettingAllowCloudCredentialChecks)
+		}
+	})
+	if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, SettingAllowCloudCredentialChecks); err != nil {
+		t.Fatal(err)
+	}
+	if d.AllowCloudCredentialChecks() {
+		t.Fatal("cloud checks are on with nothing stored")
+	}
+	if (*DB)(nil).AllowCloudCredentialChecks() {
+		t.Fatal("cloud checks are on without a database")
+	}
+	for value, want := range map[string]bool{"true": true, " On ": true, "false": false, "": false, "maybe": false} {
+		if err := d.SetSetting(SettingAllowCloudCredentialChecks, value); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.AllowCloudCredentialChecks(); got != want {
+			t.Errorf("stored %q: %v, want %v", value, got, want)
+		}
+	}
+	// The settings API writes it as a boolean.
+	if err := d.SetBool(SettingAllowCloudCredentialChecks, true); err != nil {
+		t.Fatal(err)
+	}
+	if !d.AllowCloudCredentialChecks() {
+		t.Fatal("a stored boolean true is not read as on")
+	}
+}

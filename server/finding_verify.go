@@ -426,6 +426,15 @@ func (v *findingVerifier) execute(ctx context.Context, taskID int64, spec json.R
 		// The recording proxy answers a TLS handshake itself, with its own
 		// certificate and protocol versions. This oracle goes around it.
 		deps.Dial = v.dialer(taskID, v.s.upstreamProxy)
+	case verify.OracleCloudAPIAssert:
+		// The endpoint is one of a fixed, built-in set (never named by the
+		// agent) and is not what the task tests, so the allow list is not asked.
+		// The state of the task and the block rules are: nothing leaves after
+		// the operator paused or stopped the task, or to a host they blocked.
+		// And only when the operator turned cloud checks on.
+		deps.AllowCloud = v.s.m.pg.AllowCloudCredentialChecks()
+		deps.GateAddr = askedGate(v.loadScope(taskID), live)
+		deps.DialCloud = v.cloudDialer(taskID)
 	}
 	if listener := v.s.m.oast; listener != nil {
 		deps.OAST = &oastCallbacks{listener: listener, store: v.s.m.traffic, taskID: taskID}
@@ -445,6 +454,17 @@ func (v *findingVerifier) dialer(taskID int64, proxy func() *url.URL) func(conte
 		defer cancel()
 		return dialThrough(dialCtx, proxy(), address)
 	}
+}
+
+// cloudDialer opens the connections of cloud_api_assert. Like those of
+// tls_handshake they go around the recording proxy, for two reasons. The proxy
+// answers a TLS handshake in the provider's place with a certificate of its
+// own, which the oracle rightly refuses, so a check through it never reaches a
+// verdict. And a request that did pass it would be stored in the task's
+// traffic with the recovered secret in it, behind a proxy that checks no
+// certificate of the host it forwards to.
+func (v *findingVerifier) cloudDialer(taskID int64) func(context.Context, string) (net.Conn, error) {
+	return v.dialer(taskID, v.s.upstreamProxy)
 }
 
 // pace blocks until the task's next request slot. All verifications of one
@@ -574,6 +594,17 @@ func (v *findingVerifier) gate(taskID int64, live func() bool) func(context.Cont
 // gateAddr is gate for the TCP services auth_check logs in to.
 func (v *findingVerifier) gateAddr(taskID int64, live func() bool) func(context.Context, string, int) error {
 	check := v.scopeCheck(taskID, live)
+	return func(_ context.Context, host string, port int) error {
+		return check(host, "tcp://"+net.JoinHostPort(host, strconv.Itoa(port)))
+	}
+}
+
+// askedGate is the gate of a host that is asked a question and is not what the
+// task tests: the identity endpoint of a cloud provider. Like the name server
+// of a zone transfer it is held to the block rules, the local-address guard
+// and the state of the task (live, when set), and not to the allow list.
+func askedGate(rules scopeRules, live func() bool) func(context.Context, string, int) error {
+	check := rules.check(live, false)
 	return func(_ context.Context, host string, port int) error {
 		return check(host, "tcp://"+net.JoinHostPort(host, strconv.Itoa(port)))
 	}

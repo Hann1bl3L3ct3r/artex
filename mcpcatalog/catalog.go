@@ -1,6 +1,7 @@
 // Package mcpcatalog is a fixed list of MCP servers for programs an assessment
 // uses next to this one: disassemblers, an instrumentation toolkit, an
-// intercepting proxy and an exploitation framework. An entry is what the
+// intercepting proxy, an exploitation framework and a command-and-control
+// server. An entry is what the
 // operator needs to connect one: where the server runs, how it is started so
 // that this host reaches it, the address it then has, and what its tools can
 // do.
@@ -300,6 +301,43 @@ var entries = []Entry{
 			"run_exploit", "run_post_module", "run_auxiliary_module",
 			"generate_payload", "send_session_command", "start_listener",
 			"stop_job", "terminate_session",
+		},
+	},
+	{
+		ID:        "sliver",
+		Name:      "sliver",
+		Title:     "Sliver",
+		Summary:   "Drive a Sliver C2 operator session: list sessions and beacons, start and stop listeners, and task an implant on its host: commands, a shell, files, processes, a screenshot, a pivot listener.",
+		Project:   "schwarztim/sec-sliver-c2-mcp",
+		License:   "MIT",
+		Reviewed:  "261bccc474ec",
+		Transport: "http",
+		Port:      8086,
+		Path:      "/mcp",
+		Headers:   map[string]string{"Authorization": "Bearer "},
+		Auth:      AuthBearer,
+		Runs:      "On the machine that runs the Sliver client, with Node, Python and sliver-py installed, and an operator .cfg for the Sliver server.",
+		Start:     "MCP_PROXY_AUTH_TOKEN=TOKEN mcp-proxy --host ADDRESS --port 8086 --allowed-host host.docker.internal:8086 -- node dist/index.js --operator-config OPERATOR.cfg",
+		Gateway:   true,
+		Notes: []string{
+			"The project speaks stdio only. The command above puts mcp-proxy in front of it, which serves it over HTTP; any gateway that does the same will do, and the port is your choice.",
+			"Write TOKEN after Bearer in the Authorization header here.",
+			"--allowed-host is the name and port this host calls the gateway by. Change it when the address here is not the one shown.",
+			"--operator-config names the Sliver operator .cfg, an mTLS credential for the C2 server; generate it with least privilege and keep it on the machine that runs the client, not here.",
+			"The project ships source only: run npm install and npm run build in its directory first, and start the command from there.",
+			"Every tool acts from the machine that runs the client, and a tasking reaches whatever host the session or beacon is on. That traffic is not in this task's traffic record, is not paced with the task and cannot back a claim.",
+			"Listing the version, operators, sessions, beacons, listeners, builds, profiles, hosts and credentials reads the Sliver server; starting or stopping a listener, killing a session and every implant tasking wait for the operator here.",
+			"sliver_creds hands out the credentials the C2 server has collected, without an approval: it reads the server and changes nothing, and what it returns reaches the model an agent runs on. Leave the server off for an agent that should not see them.",
+		},
+		Risk:     RiskActs,
+		RiskNote: "The tools start and stop C2 listeners, kill sessions, and task an implant to run commands, open a shell, read, write and delete files, list processes, interfaces and connections, take a screenshot and open a pivot listener on the host it is on. One reading tool hands out the credentials the C2 server has collected.",
+		ActTools: []string{
+			"sliver_start_mtls", "sliver_start_https", "sliver_start_http", "sliver_start_dns", "sliver_start_wg",
+			"sliver_kill_listener", "sliver_kill_session",
+			"sliver_ls", "sliver_pwd", "sliver_cd", "sliver_mkdir", "sliver_rm",
+			"sliver_download", "sliver_upload", "sliver_execute", "sliver_shell",
+			"sliver_ps", "sliver_ifconfig", "sliver_netstat", "sliver_screenshot",
+			"sliver_pivot_listeners", "sliver_pivot_start_tcp",
 		},
 	},
 }

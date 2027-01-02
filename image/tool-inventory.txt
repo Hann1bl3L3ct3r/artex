@@ -111,3 +111,4 @@ absent ncat matched by the built-in data exfiltration deny rule; the installed n
 absent aiohttp matched by the built-in deny rule on HTTP DELETE from Python; nothing tells the agent to use it
 absent masscan matched by the built-in rate rule, for a copy installed with operator approval
 absent metasploit named by the MCP catalogue as a program the operator runs on another machine and connects; no agent is told to run it here
+absent theharvester named by the osint-recon skill for a copy an operator installed, behind a command -v check; the skill says the image does not carry it
