@@ -278,11 +278,11 @@ wanted is written again here. Nothing is installed from one.
 
 | Add-on | Reviewed | Record | Taken |
 |---|---|---|---|
-| `JoasASantos/artex-arsenal-kit` | head `413aab2`, 682 files | `audit/artex-arsenal-kit-audit.md` | so far, each rewritten: custom and MCP tools under the approval rules (a prerequisite this tree lacked), trap detection (`docs/decoy-detection.md`, section 3.7) and six approval rules; then the CVE lookup, four offline helpers and seven surface checks with five new verifier oracles (`docs/agent-helper-tools.md`); then nine playbook skills, one for each family of claims the verifier proves (`docs/playbook-skills.md`); then a catalogue of seven MCP servers in place of seven of the kit's twelve presets, with three approval rules (`docs/mcp-catalog.md`); then a domain-login oracle with four Active Directory playbooks, and egress through a hop (`docs/hop-egress.md`); then eighteen operational and methodology skills on the topics of the kit's remaining skills, bound to the worker and the pentest agent, and a fourteenth playbook with a `prompt_injection` class (`docs/playbook-skills.md`, section 7). The record lists what is planned, what is left out and why. |
+| `JoasASantos/artex-arsenal-kit` | head `413aab2`, 682 files | `audit/artex-arsenal-kit-audit.md` | so far, each rewritten: custom and MCP tools under the approval rules (a prerequisite this tree lacked), trap detection (`docs/decoy-detection.md`, section 3.7) and six approval rules; then the CVE lookup, four offline helpers and seven surface checks with five new verifier oracles (`docs/agent-helper-tools.md`); then nine playbook skills, one for each family of claims the verifier proves (`docs/playbook-skills.md`); then a catalogue of seven MCP servers in place of seven of the kit's twelve presets, with three approval rules, and later an eighth for Sliver with two more (`docs/mcp-catalog.md`); then a domain-login oracle with four Active Directory playbooks, and egress through a hop (`docs/hop-egress.md`); then eighteen operational and methodology skills on the topics of the kit's remaining skills, bound to the worker and the pentest agent, and a fourteenth playbook with a `prompt_injection` class (`docs/playbook-skills.md`, section 7). The record lists what is planned, what is left out and why. |
 
 ### Projects the MCP catalogue names
 
-The catalogue (`mcpcatalog/`, `docs/mcp-catalog.md`) says how to connect the MCP server of seven programs. Each entry was written
+The catalogue (`mcpcatalog/`, `docs/mcp-catalog.md`) says how to connect the MCP server of eight programs. Each entry was written
 from a read of the project's source at the commit below. None of the projects is in this tree or in the image, none is a
 dependency, and nothing of them is fetched at build time or at run time: the operator installs and runs them. Their licences
 therefore do not reach this tree.
@@ -296,6 +296,7 @@ therefore do not reach this tree.
 | Frida | `dnakov/frida-mcp` | `f8003c7de69c` | MIT |
 | Burp Suite | `PortSwigger/mcp-server` | `9ad4384b74cc` | GPL-3.0 |
 | Metasploit Framework | `GH05TCREW/MetasploitMCP` | `afc792d9ee17` | Apache-2.0 |
+| Sliver | `schwarztim/sec-sliver-c2-mcp` | `261bccc474ec` | MIT |
 
 Two start commands of the catalogue put `sparfenyuk/mcp-proxy` (MIT) in front of a server that speaks stdio only. It is named,
 not shipped, and any gateway that does the same will do.

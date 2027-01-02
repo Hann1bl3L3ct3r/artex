@@ -48,7 +48,7 @@ var Vocabulary = []string{
 	// Scanners and fuzzers.
 	"nuclei", "nikto", "wpscan", "whatweb", "wafw00f", "gobuster", "dirb",
 	"dirsearch", "feroxbuster", "wfuzz", "masscan", "zmap", "rustscan",
-	"naabu", "katana", "dnsx", "subfinder", "amass", "arjun", "commix",
+	"naabu", "katana", "dnsx", "subfinder", "amass", "theharvester", "arjun", "commix",
 	"dalfox", "xsstrike", "testssl.sh", "sslscan", "sslyze",
 	// Password and credential tools.
 	"medusa", "ncrack", "patator", "hashcat", "kerbrute",

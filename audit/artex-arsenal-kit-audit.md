@@ -149,11 +149,19 @@ The first form of this record left nineteen of the kit's skills out, for three r
 
 Checked for this group: the eighteen files were compared line by line with the kit's nineteen at the reviewed commit and share skill names and four headings with them, and no other line. The kit is under the MIT licence. Every tool and skill a file names exists in this tree; the programs it names that the image lacks are listed in `docs/playbook-skills.md`, section 7. Not verified: no skill was run by a live model against a target.
 
+### Done eighth
+
+| Item | What was written here |
+|---|---|
+| **A connection to Sliver** (in place of the kit's `c2-adapters` preset; none of the kit's adapter code, and not the adapter planned below) | The entry `sliver` of the MCP catalogue (`docs/mcp-catalog.md`), written from a read of `schwarztim/sec-sliver-c2-mcp` at `261bccc474ec` (MIT), a project the kit neither holds nor names. The operator runs the Sliver client and that server on another machine, behind a gateway with a bearer token; nothing of it is shipped, installed or fetched, and the operator `.cfg` stays there. The project defines 31 tools. The 22 that reach a host or change the C2 server are listed as acting and wait for the operator: the word rule of set 10 holds five of them, and two rules of set 12 hold the listeners and the other taskings of an implant. Seven read the C2 server and pass; one of those, `sliver_creds`, hands out the credentials the server has collected, which the entry's notes say. What an implant does is sent from another machine: it is not held to the task's scope by the server, is not in the traffic record, is not paced and cannot back a claim. |
+
+Checked for this record: the tool names were read in `src/index.ts` at the commit, and the tests account for each of the 31 (`db/intercept_mcp_rules_test.go`). Not verified: no Sliver server was installed, run or connected.
+
 ### Planned
 
 | Item | Form |
 |---|---|
-| Command and control | Sliver only, written again: off unless the task opts in, approval on every tasking call, sessions bound to the task's assets. The other three adapters are one generic REST client whose paths could not be matched to either product's API. |
+| Command and control | Sliver only, written again: off unless the task opts in, approval on every tasking call, sessions bound to the task's assets. Until then the catalogue entry of the eighth record connects a Sliver the operator runs, with an approval on every tasking and none of the recording. The other three adapters are one generic REST client whose paths could not be matched to either product's API. |
 
 ### Not taken
 
@@ -166,7 +174,7 @@ Checked for this group: the eighteen files were compared line by line with the k
 | Environment and stealth profiles | Nothing to port (section 4). Per-host pacing and back-off would be worth building at the recording proxy. |
 | The redirector and relay as written | A-1 to A-4 and A-6. |
 | The MCP presets `neurosploit` and `rea` | Each names a command to be installed in the image (`neurosploit-mcp`, `/usr/local/bin/rea-task mcp`). The kit holds neither program and names no source for them, so there was nothing to review. |
-| The MCP presets `c2-adapters`, `redirector` and `redirector-relay` | They connect parts of the kit that are planned or built here in another form, or not taken (A-1 to A-4 and A-6). |
+| The MCP presets `c2-adapters`, `redirector` and `redirector-relay` | They connect parts of the kit that are planned or built here in another form, or not taken (A-1 to A-4 and A-6). In place of `c2-adapters` the catalogue has an entry for another project's Sliver server (eighth record). |
 | The installer and the secrets validator | Excluded by the operator. |
 
 ## 6. Verification

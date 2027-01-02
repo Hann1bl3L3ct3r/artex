@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/evidence"
+	"github.com/Autumn-27/artex/verify"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -479,5 +480,26 @@ func TestEnforcedReportTellsThePlannerWhatCounts(t *testing.T) {
 	text := renderTriggers(ts.ts, []TriggerEvent{{Kind: "proof", NodeID: 7, Summary: "refuted finding", Detail: "the operator set its status to confirmed"}})
 	if !strings.Contains(text, "Proof of finding #7 (refuted finding): the operator set its status to confirmed") {
 		t.Fatalf("proof trigger: %s", text)
+	}
+}
+
+// A reason no change to the claim removes must not send the agent back to
+// submit_proof: a finding accepts a few claims and each would get the same
+// answer.
+func TestOperatorOnlyReasonsDoNotAskForAnotherClaim(t *testing.T) {
+	for _, reason := range []string{verify.ReasonCloudNotEnabled, verify.ReasonCloudNoEgress, verify.ReasonCloudPartition} {
+		next := proofNextStep(ProofOutcome{State: db.ProofUnverifiable, Reason: reason})
+		if !strings.Contains(next, "Do not send the claim again") || strings.Contains(next, "submit_proof") {
+			t.Errorf("%s: %s", reason, next)
+		}
+	}
+	// A reason the agent can act on still points at submit_proof.
+	for _, reason := range []string{verify.ReasonTargetUnreachable, verify.ReasonInvalidClaim, verify.ReasonCloudNoDecision} {
+		if next := proofNextStep(ProofOutcome{State: db.ProofUnverifiable, Reason: reason}); !strings.Contains(next, "submit_proof") {
+			t.Errorf("%s: %s", reason, next)
+		}
+	}
+	if !strings.Contains(findingProofGuidance, "cloud_api_assert") || !strings.Contains(findingProofGuidance, "exposed_cloud_credentials") {
+		t.Error("the guidance does not name the cloud oracle and its class")
 	}
 }

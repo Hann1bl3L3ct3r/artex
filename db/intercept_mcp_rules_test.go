@@ -95,12 +95,17 @@ func TestMCPActRulePatterns(t *testing.T) {
 				"mcp__sliver__sliver_start_dns",
 				"mcp__sliver__sliver_start_wg",
 				"mcp__renamed__sliver_start_mtls",
+				// A pivot listener is opened on a host an implant is on.
+				"mcp__sliver__sliver_pivot_start_tcp",
+				"mcp__lab__re__sliver_pivot_start_tcp",
 			},
 			miss: []string{
 				// Listing listeners and killing one are not starting one.
 				"mcp__sliver__sliver_listeners",
 				"mcp__sliver__sliver_kill_listener",
+				"mcp__sliver__sliver_pivot_listeners",
 				"mcp__sliver__sliver_start",
+				"mcp__sliver__sliver_pivot_start",
 				"sliver_start_mtls",
 			},
 		},
@@ -114,6 +119,14 @@ func TestMCPActRulePatterns(t *testing.T) {
 				"mcp__sliver__sliver_rm",
 				"mcp__sliver__sliver_download",
 				"mcp__lab__re__sliver_download",
+				// What the host is doing, and the pivots of a session: each
+				// is a task for the implant as much as a file listing is.
+				"mcp__sliver__sliver_ps",
+				"mcp__sliver__sliver_ifconfig",
+				"mcp__sliver__sliver_netstat",
+				"mcp__sliver__sliver_screenshot",
+				"mcp__sliver__sliver_pivot_listeners",
+				"mcp__renamed__sliver_screenshot",
 			},
 			miss: []string{
 				// upload, execute and shell carry a word the v10 rule reads.
@@ -122,6 +135,10 @@ func TestMCPActRulePatterns(t *testing.T) {
 				"mcp__sliver__sliver_ls_extra",
 				"mcp__sliver__ls",
 				"sliver_ls",
+				// These read the C2 server and task no implant.
+				"mcp__sliver__sliver_sessions",
+				"mcp__sliver__sliver_hosts",
+				"mcp__sliver__sliver_creds",
 			},
 		},
 	}
@@ -254,6 +271,16 @@ func TestCatalogueToolsThatReadOrAnnotatePass(t *testing.T) {
 		"mcp__metasploit__list_payloads",
 		"mcp__metasploit__list_active_sessions",
 		"mcp__metasploit__list_listeners",
+		// Every tool of the Sliver server that reads the C2 server and tasks
+		// no implant. With the entry's acting tools and the two pinned below
+		// these are all 31 tools the project defines at the recorded commit.
+		"mcp__sliver__sliver_version",
+		"mcp__sliver__sliver_operators",
+		"mcp__sliver__sliver_sessions",
+		"mcp__sliver__sliver_beacons",
+		"mcp__sliver__sliver_listeners",
+		"mcp__sliver__sliver_hosts",
+		"mcp__sliver__sliver_creds",
 	} {
 		if by := heldBy(rules, name); len(by) != 0 {
 			t.Errorf("%s is held by %v", name, by)
@@ -272,5 +299,101 @@ func TestCatalogueToolsThatReadOrAnnotatePass(t *testing.T) {
 		if by := heldBy(rules, name); len(by) != 1 {
 			t.Errorf("%s is held by %v; docs/mcp-catalog.md says it is held by one rule", name, by)
 		}
+	}
+}
+
+// The Sliver entry names every tool of its project that reaches a host. The
+// first form of the entry listed sixteen and let six taskings of an implant
+// pass; the count is pinned so that a tool dropped from the list is seen.
+func TestTheSliverEntryListsEveryToolThatReachesAHost(t *testing.T) {
+	var entry *mcpcatalog.Entry
+	for _, e := range mcpcatalog.Entries() {
+		if e.ID == "sliver" {
+			e := e
+			entry = &e
+		}
+	}
+	if entry == nil {
+		t.Fatal("the catalogue has no sliver entry")
+	}
+	listed := map[string]bool{}
+	for _, tool := range entry.ActTools {
+		listed[tool] = true
+	}
+	for _, tool := range []string{"sliver_ps", "sliver_ifconfig", "sliver_netstat", "sliver_screenshot", "sliver_pivot_listeners", "sliver_pivot_start_tcp"} {
+		if !listed[tool] {
+			t.Errorf("%s tasks an implant and is not listed as acting", tool)
+		}
+	}
+	if len(entry.ActTools) != 22 {
+		t.Errorf("the entry lists %d acting tools, want 22 of the project's 31", len(entry.ActTools))
+	}
+}
+
+// A database that seeded the first form of the two Sliver rules gets the wider
+// patterns, unless the operator changed the rule.
+func TestC2RulesAreWidenedOnADatabaseThatSeededTheirFirstForm(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	listener, tasking := defaultInterceptRulesV12[0], defaultInterceptRulesV12[1]
+	pattern := func(name string) string {
+		t.Helper()
+		var p string
+		if err := d.QueryRow(`SELECT pattern FROM intercept_rules WHERE name=$1`, name).Scan(&p); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return p
+	}
+	set := func(name, p string) {
+		t.Helper()
+		if _, err := d.Exec(`UPDATE intercept_rules SET pattern=$2 WHERE name=$1`, name, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asFirstSeeded := func() {
+		t.Helper()
+		set(listener.name, mcpC2ListenerToolPatternFirst)
+		set(tasking.name, mcpImplantTaskToolPatternFirst)
+		if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, c2RulesWiderFlag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		set(listener.name, listener.pattern)
+		set(tasking.name, tasking.pattern)
+		_ = d.SetSetting(c2RulesWiderFlag, "done")
+	}()
+
+	if pattern(listener.name) != listener.pattern || pattern(tasking.name) != tasking.pattern {
+		t.Fatal("a new database does not hold the current patterns")
+	}
+
+	asFirstSeeded()
+	if err := d.upgradeC2RulesV12(); err != nil {
+		t.Fatal(err)
+	}
+	if pattern(listener.name) != listener.pattern || pattern(tasking.name) != tasking.pattern {
+		t.Fatalf("the first form was not widened: %s, %s", pattern(listener.name), pattern(tasking.name))
+	}
+
+	// A rule the operator edited is left alone, and the step runs once.
+	asFirstSeeded()
+	const edited = `^mcp__lab__sliver_ls$`
+	set(tasking.name, edited)
+	if err := d.upgradeC2RulesV12(); err != nil {
+		t.Fatal(err)
+	}
+	if pattern(tasking.name) != edited {
+		t.Fatalf("an edited rule was overwritten: %s", pattern(tasking.name))
+	}
+	set(listener.name, mcpC2ListenerToolPatternFirst)
+	if err := d.upgradeC2RulesV12(); err != nil {
+		t.Fatal(err)
+	}
+	if pattern(listener.name) != mcpC2ListenerToolPatternFirst {
+		t.Fatal("the upgrade ran a second time")
 	}
 }

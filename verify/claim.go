@@ -695,7 +695,7 @@ func Schema() map[string]any {
 		"properties": map[string]any{
 			"class":            map[string]any{"type": "string", "enum": classList, "description": "vulnerability class; it decides which oracles are accepted"},
 			"oracle":           map[string]any{"type": "string", "enum": oracleList, "description": "the check to run; must be one the class accepts"},
-			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff, zone_transfer, tls_handshake and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
+			"proof_traffic_id": str("ID of the recorded request that showed the behaviour, from traffic_search. Every oracle except identity_diff, zone_transfer, tls_handshake, cloud_api_assert and auth_check on a TCP service. For xss_stored it is the request that stores the payload; for auth_check with service http_basic it is the request that carries the Authorization: Basic header"),
 			"inject": map[string]any{
 				"type":        "object",
 				"description": "where the payload sits in the recorded request and what replaces it",
@@ -732,10 +732,10 @@ func Schema() map[string]any {
 			"credential": map[string]any{
 				"type": "object",
 				"description": "cloud_api_assert: the recovered secret material, stored with the finding. " +
-					"aws: {access_key_id, secret_access_key, session_token?}; azure: {tenant_id, client_id, client_secret}; gcp: the service-account key JSON object. " +
+					"aws: {access_key_id, secret_access_key, session_token?, region? when the place you found the key names one}; azure: {tenant_id, client_id, client_secret}; gcp: the service-account key JSON object. " +
 					"The verifier authenticates it at the provider's own endpoint and turns away a minted secret for the same principal; it never takes an endpoint address from you",
 			},
-			"principal": str("cloud_api_assert: the identity the credential should authenticate as, checked against what the provider returns (aws ARN, account or user id; azure appid or object id; gcp service-account email or unique id). Omit to record whoever it turns out to be"),
+			"principal": str("cloud_api_assert: the identity the credential should authenticate as, checked against what the provider returns (aws ARN, account id, user id or the name at the end of the ARN; azure application id or object id; gcp service-account email). Omit to record whoever it turns out to be"),
 		},
 		"required": []any{"class", "oracle"},
 	}

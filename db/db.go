@@ -343,6 +343,9 @@ WHERE name='browser' AND command='npx'
 	if err := d.seedDefaultInterceptRulesV12(); err != nil {
 		return fmt.Errorf("seed intercept rules v12: %w", err)
 	}
+	if err := d.upgradeC2RulesV12(); err != nil {
+		return fmt.Errorf("upgrade C2 rules: %w", err)
+	}
 	if err := d.upgradeHostProtectionRules(); err != nil {
 		return fmt.Errorf("upgrade host protection rules: %w", err)
 	}

@@ -3469,6 +3469,7 @@ export const settings: Settings = {
   traffic_capture: true,
   agent_traffic_binding: true,
   finding_proof_mode: "annotate",
+  allow_cloud_credential_checks: false,
   llm_record: false,
   web_search_enabled: true,
   web_search_backend: "ddgs",

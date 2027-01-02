@@ -20,7 +20,8 @@ const SettingFindingProofMode = "finding_proof_mode"
 // consent for cloud_api_assert. It is off unless explicitly turned on, because
 // that oracle sends a recovered credential to the cloud provider's own global
 // endpoint, which no task scope lists. Off, the oracle reports such a finding
-// as unverified for operator review.
+// as unverified for operator review. It is set through PUT /api/settings, by
+// the switch under finding verification on the console's settings page.
 const SettingAllowCloudCredentialChecks = "allow_cloud_credential_checks"
 
 // Proof modes.

@@ -154,6 +154,10 @@ type Deps struct {
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 	// GateAddr is Gate for a TCP service: it is called before every connection
 	// those oracles open, and a non-nil error stops the verification.
+	// cloud_api_assert calls it before every request with the host of the
+	// provider's endpoint, which is asked and not tested: the caller gives it a
+	// gate that reads the state of the task and the block rules, and no allow
+	// list.
 	GateAddr func(ctx context.Context, host string, port int) error
 	// GateZone is the gate of zone_transfer: zone is what is being tested,
 	// host and port are the name server it is asked at. GateAddr is used when
@@ -166,8 +170,9 @@ type Deps struct {
 	// of a fixed, built-in set; the agent never names a host.
 	DialCloud func(ctx context.Context, address string) (net.Conn, error)
 	// AllowCloud lets cloud_api_assert reach the provider with the recovered
-	// credential. Off unless the operator turns it on for the task, because the
-	// call leaves to a third party with a secret the engagement recovered.
+	// credential. Off unless the operator turns it on for the installation,
+	// because the call leaves to a third party with a secret the engagement
+	// recovered.
 	AllowCloud bool
 	// CloudEndpoints overrides the built-in provider endpoints. Empty in
 	// production, where the fixed set is used; a test points it at a stand-in.

@@ -19,53 +19,69 @@ Passive does not mean free of consequence. Two lines are never crossed:
   research. Do not pivot to a parent company, a sibling domain, a personal account or
   a supplier just because a record links to it. A link you find is a lead to get
   authorized, not a new target.
-- **Do not disclose the target to a third party without authorization.** Some sources
-  are owned or already public and tip no one: your own DNS resolver, certificate
-  transparency logs, whois, public code. Others are queried *at a third-party service*
-  and that query tells the service who you are interested in - the network-space search
-  engines (Shodan, Censys, FOFA, ZoomEye, Quake), breach-data services, and any paid
-  intelligence API. Sending a client's domain, IP or name to one of those is an
-  external disclosure of the engagement. Treat it exactly as cve_lookup treats a scope
-  term: do not send a client identifier to a third-party service unless the engagement
-  explicitly authorizes that service, and prefer querying ranges and assets the client
-  owns over naming the client. A platform or egress denial for such a service is final;
-  do not reach it through another route.
+- **Do not disclose the target to a third party without authorization.** Very little
+  tips no one: the engagement's own DNS resolver, and material you already hold. Every
+  other source is queried *at a third-party service*, and the query tells that service
+  which name or range you are interested in. That is as true of a public record - a
+  certificate transparency search such as crt.sh, a whois lookup, a search on a code
+  host or a paste site - as of the network-space search engines (Shodan, Censys, FOFA,
+  ZoomEye, Quake), a breach-data service or a paid intelligence API. The data being
+  public does not make the question private. Sending a client's domain, IP or name to
+  any of them is an external disclosure of the engagement, and there are two bars:
+  - Public-record lookups (Phase 2) need the client's agreement to passive enumeration.
+    The platform holds a subfinder run for the operator for this reason; an operator
+    who approves it has given that agreement for the other lookups of Phase 2 too.
+  - Network-space, breach-data and paid services (Phase 3) need the engagement to
+    authorize that service by name. Treat it exactly as cve_lookup treats a scope
+    term: do not send a client identifier to one unless it is authorized, and prefer
+    querying ranges and assets the client owns over naming the client.
+  A platform or egress denial for a service is final; do not reach it through another
+  route.
 
 When a source would cross either line, stop and resolve authorization out of band.
 
-## Phase 1 - Passive footprinting (tips no one)
+## Phase 1 - Footprinting that tips no one
 
-Sources that are owned or already public. Record every domain, host, range, ASN,
-technology and contact you confirm as a fact with record_fact, and push discovered
-hosts, endpoints and ranges through insert_assets.
+What the engagement's own resolver and the material you hold can tell you. Record every
+domain, host, range, ASN, technology and contact you confirm as a fact with
+record_fact, and push discovered hosts, endpoints and ranges through insert_assets.
 
 - DNS: `dig +short <name>`, `dig <name> ANY`, reverse `dig -x <ip>`, and `dnsx` over a
-  name list for resolution, CNAME and record types. Use the engagement's resolver.
-- Certificate transparency: crt.sh and the CT logs for names and subdomains a
-  certificate has been issued for - public by design.
+  name list for resolution, CNAME and record types. Use the engagement's resolver; the
+  answers come from the target's own name servers, which are the subject and not a
+  third party.
+- What the client handed over and what earlier work recorded: scope documents, asset
+  lists, the facts and assets already in this task.
+
+## Phase 2 - Public records and subdomain mapping (asked at third parties)
+
+Passive for the target, but each lookup names it to the service that answers. Run these
+once the client has agreed to passive enumeration (the first bar of the guard), and
+build the surface from them before any active probe.
+
+- Subdomains from passive sources: `subfinder -silent -d <domain>` (it aggregates
+  third-party passive datasets; a built-in rule holds the run for the operator), then
+  resolve the results with `dnsx -silent` to keep the live ones.
+- Certificate transparency: crt.sh for names and subdomains a certificate has been
+  issued for. The log is public by design; the search is still a question put to the
+  service that runs it.
 - Ownership and allocation: `whois <domain>` and `whois <ip>`, ASN and netblock
   allocation, to bound the ranges the client actually owns (and to separate them from
   shared or provider space that is out of scope).
 - Already-public code and documents: public repositories, paste sites and the client's
   own published material for hostnames, endpoints, tokens and emails. Route anything
   that looks like a live secret to secret_scan rather than copying it.
-
-## Phase 2 - Infrastructure and subdomain mapping (passive sources)
-
-Build the surface from passive data before any active probe.
-
-- Subdomains from passive sources: `subfinder -silent -d <domain>` (it aggregates
-  third-party passive datasets; a built-in rule holds the run for the operator), then
-  resolve the results with `dnsx -silent` to keep the live ones.
-- `theHarvester` for emails, names, subdomains and hosts from public search sources.
+- theHarvester gathers emails, names, subdomains and hosts from public search sources,
+  but it is not in the image. Use it only where `command -v theHarvester` finds a copy
+  an operator installed; without one, the sources above cover the same ground.
 - Correlate hosts to ranges and technologies you already recorded; mark anything EOL or
   outdated for later cve_lookup triage. Feed confirmed live hosts and endpoints to
   insert_assets so surface_check and the active skills can reach them.
 
 ## Phase 3 - Network-space and exposure sources (behind the guard)
 
-Only with the authorization the guard requires, and preferring owned ranges over named
-identifiers.
+Only with the second bar of the guard - the engagement authorizes the service by name -
+and preferring owned ranges over named identifiers.
 
 - Network-space search engines (Shodan, Censys, FOFA, ZoomEye, Quake): query confirmed
   in-scope ranges for open services, banners, certificates and historical exposure.

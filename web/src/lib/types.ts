@@ -1193,6 +1193,9 @@ export interface Settings {
   // off: nothing is verified. annotate: claims are verified and the verdict is shown.
   // enforce: as annotate, and tasks created from now on gate goals, reports and notifications on it.
   finding_proof_mode: FindingProofMode;
+  // Lets the verifier send a recovered cloud credential to its provider's identity
+  // endpoint (the cloud_api_assert oracle). Off until an operator turns it on.
+  allow_cloud_credential_checks: boolean;
   llm_record: boolean; // LLM recording toggle (off by default); when off, no LLM calls are recorded
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored
   // (the values are never returned). On PUT, send the corresponding field to set/clear.
