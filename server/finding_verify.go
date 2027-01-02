@@ -426,6 +426,12 @@ func (v *findingVerifier) execute(ctx context.Context, taskID int64, spec json.R
 		// The recording proxy answers a TLS handshake itself, with its own
 		// certificate and protocol versions. This oracle goes around it.
 		deps.Dial = v.dialer(taskID, v.s.upstreamProxy)
+	case verify.OracleCloudAPIAssert:
+		// The endpoint is one of a fixed, built-in set (never named by the
+		// agent), so it is reached through the operator's egress without a task
+		// scope gate, and only when the operator turned cloud checks on.
+		deps.AllowCloud = v.s.m.pg.AllowCloudCredentialChecks()
+		deps.DialCloud = v.dialer(taskID, v.s.verifierProxy)
 	}
 	if listener := v.s.m.oast; listener != nil {
 		deps.OAST = &oastCallbacks{listener: listener, store: v.s.m.traffic, taskID: taskID}

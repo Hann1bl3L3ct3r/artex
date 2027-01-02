@@ -235,6 +235,11 @@ fingerprint dedup. The schema is defined once, in `verify.Schema`.
   (`host` or `host:port`, port 443 when none is given) and `protocol`,
   `tls1.0` or `tls1.1`. Both open a connection of their own; a recorded
   request or a payload in such a claim is rejected.
+- `cloud_api_assert` uses `provider` (`aws`, `azure` or `gcp`), `credential`
+  (the recovered secret material as an object: an AWS access key, an Azure
+  service principal, or a GCP service-account key) and, optionally, `principal`,
+  the identity it should prove to be. It names no host: the provider maps to one
+  built-in endpoint. A recorded request or a payload in such a claim is rejected.
 
 What changes on a replay, besides the substitution: `Content-Length` is
 recomputed; hop-by-hop headers and `Proxy-Authorization` are dropped;
@@ -262,6 +267,7 @@ request target is sent byte for byte as recorded. Redirects are never followed.
 | `public_bucket_listing` | `bucket_listing` |
 | `dns_zone_transfer` | `zone_transfer` |
 | `deprecated_tls` | `tls_handshake` |
+| `exposed_cloud_credentials` | `cloud_api_assert` |
 
 A finding of any other kind is reported without a claim. A class is
 "callback-capable" when `oast_callback` is among its oracles
@@ -496,6 +502,26 @@ version, which is `refuted` with `protocol_refused`; if not, the verdict is
 claimed. SSL 3.0 and the cipher-level findings have no oracle, because the Go
 library cannot offer them; those stay with `testssl.sh` and the operator.
 
+**`cloud_api_assert`** (level 2). No recorded request. The verifier authenticates
+the recovered `credential` at the provider's own identity endpoint -
+`sts.amazonaws.com` (GetCallerIdentity, signed with Signature V4),
+`login.microsoftonline.com` (an OAuth2 client-credentials exchange), or
+`oauth2.googleapis.com` (a service-account JWT it signs and exchanges) - then
+does it again with a secret it minted for the same principal. `proven` with
+`cloud_credential_accepted` when both of the recovered credential's attempts are
+authenticated and the minted one is turned away; the `detail` names the principal
+the provider returned. A credential the provider turns away is `refuted` with
+`cloud_credential_rejected`; an endpoint that authenticates the minted secret too
+is `refuted` with `accepts_any_secret` (a mock or a replaying stand-in proves
+nothing). When a `principal` is claimed and the provider names another, the
+verdict is `refuted` with `principal_mismatch`. The endpoint is one of the fixed
+set above, never named by the agent. Because the call leaves to a third party
+with the recovered secret, the oracle is off unless the operator set
+`allow_cloud_credential_checks`; off, the verdict is `unverifiable` with
+`cloud_check_not_enabled`. Over-broad IAM permissions have no oracle, and stay
+with `cloud-infra-security` and the operator. The exchanges are not stored with
+the verdict; a trial keeps the provider's answer for each attempt.
+
 ## 7. Storage
 
 In `db/schema.sql`:
@@ -526,9 +552,9 @@ Phase 2 adds:
 | `notification_events.held` | The announcement of a new finding is waiting for its verdict. Held events are not fanned out. |
 | `finding_verifications.spec`, `.retest_id` | A retest run: the claim it used when the retest agent replaced a recorded request, and the retest it belongs to. |
 
-An `auth_check` claim stores the password it names in `finding_claims.spec`.
-The credential is the finding and is in its evidence as well; trials never
-record it.
+An `auth_check` claim stores the password it names in `finding_claims.spec`, and
+a `cloud_api_assert` claim the recovered `credential` the same way. The secret is
+the finding and is in its evidence as well; trials never record it.
 
 The claim row and its pending job are inserted inside `RecordFindingTx`, so a
 claim never exists without a job that will decide it. At start
@@ -618,6 +644,12 @@ checks by other means:
   leaves through the operator's egress without the recording: the local
   forwarder when a global proxy or a proxy pool is configured, and a guarded
   direct connection otherwise.
+- **`cloud_api_assert`.** The endpoint is not a target host but one of a fixed,
+  built-in set of provider endpoints, so it does not pass the task's scope gate;
+  the agent never names it, which is what keeps the verifier from being steered
+  elsewhere. The connection is paced and uses the same egress as `auth_check`.
+  The oracle runs only when the global setting `allow_cloud_credential_checks`
+  is on, because it carries the recovered secret to a third party.
 
 ## 9. Consumers
 
@@ -673,11 +705,17 @@ is already running; the task's overview page changes them, at once.
 | `require_oob` | A critical finding in a callback-capable class needs level 3. A replay is then not enough for, say, a critical command injection: it needs a callback. Off by default; the required level is otherwise 2. |
 | `replay_delete` | The verifier may replay a DELETE whose claim declares it safe. Off by default. Works in either mode. |
 
+A separate global setting, `allow_cloud_credential_checks`, turns `cloud_api_assert`
+on. It is off by default, and off it makes every cloud claim `unverifiable`: the
+oracle would carry a recovered secret to a cloud provider's endpoint, which no task
+scope lists, so the operator consents to it once for the deployment.
+
 | Phase | Contents | Done when |
 | --- | --- | --- |
 | 1 (built) | `verify/` with seven oracles; schema; verification inside the tool call; `submit_proof`; `annotate` mode; API and the panel. | Each oracle passes its true-positive test and every false-positive test in section 11. |
 | 2 (built) | `enforce` mode and its gates; `browser_exec`; `auth_check`; oracle-backed retest; per-task options for DELETE and out-of-band proof. | A task whose only finding is refuted cannot complete a goal that requires a finding (`agent.TestEnforcedTaskCannotCloseAGoalWithARefutedFinding`). |
 | Surface oracles (built) | `cors_grant`, `schema_introspection`, `bucket_listing`, `zone_transfer` and `tls_handshake`, for the checks of `surface_check`. | Each passes its true-positive test and the false-positive tests in section 11, and a claim a check produces is proven through a listening recording proxy (`server/probe_test.go`). |
+| `cloud_api_assert` (built) | Authenticates a recovered AWS, Azure or GCP credential at the provider, behind the global `allow_cloud_credential_checks`. | Passes its true-positive test per provider and the false-positive tests in section 11, against in-process provider stand-ins that verify the request's signature. |
 | 3 | Scheduled re-verification; an evaluation runner that scores a task by proven findings against an expected list. | The runner reports proven, refuted and unverifiable counts and tokens per proven finding for a lab target. |
 
 ## 11. Tests
@@ -701,6 +739,7 @@ not (`verify/oracles_test.go`). The second group is the point:
 | `bucket_listing` | A bucket that refuses; one that lists only for its owner; a file that looks like a listing; a listing document under an error status; a page that repeats the prefix; a prefix repeated deeper in the document. |
 | `zone_transfer` | A server that refuses, hangs up, answers with the SOA record alone or with nothing; a server that hands out any name; a zone outside scope; a server that is down. |
 | `tls_handshake` | A service that refuses the version; TLS 1.1 where only 1.0 is on; a service that does not speak TLS; an address outside scope; a service that is down. |
+| `cloud_api_assert` | A wrong secret, for each provider (AWS, Azure, GCP); an endpoint that authenticates a minted secret too; a live credential whose principal is not the claimed one; the oracle with cloud checks off; no egress. |
 
 Also covered: `inject.find` with zero matches, two matches, a match in a
 header and in a multipart body; a substitution that tries to reach the `Host`

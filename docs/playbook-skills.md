@@ -1,10 +1,11 @@
 # Playbook skills
 
-Fourteen skills that tell an agent how to test for one family of flaws, or one
+Fifteen skills that tell an agent how to test for one family of flaws, or one
 phase of an Active Directory engagement, and how to end the test in a claim the
-server proves (`docs/proof-carrying-findings.md`). They are the curated set
+server proves (`docs/proof-carrying-findings.md`). Fourteen are the curated set
 taken from the review of a third-party toolkit
-(`audit/artex-arsenal-kit-audit.md`); each was written for this tree.
+(`audit/artex-arsenal-kit-audit.md`); the fifteenth, `playbook-cloud-credentials`,
+came with a later oracle (section 8). Each was written for this tree.
 
 A skill is a directory under `skills/` with a `SKILL.md`. An agent that can
 see a skill is shown its name and description on every turn and loads the
@@ -28,6 +29,7 @@ instructions with the `Skill` tool when the work in front of it matches.
 | `playbook-ad-privilege-escalation` | `credential_reuse`, `weak_credentials` | `auth_check` (`smb` with `nt_hash`, `ldap`) |
 | `playbook-exposed-surface` | `cors_misconfiguration`, `open_redirect`, `graphql_introspection`, `public_bucket_listing`, `dns_zone_transfer`, `deprecated_tls` | `cors_grant`, `redirect_target`, `schema_introspection`, `bucket_listing`, `zone_transfer`, `tls_handshake` |
 | `playbook-known-cve` | the class of the flaw a CVE describes | by class |
+| `playbook-cloud-credentials` | `exposed_cloud_credentials` | `cloud_api_assert` |
 
 Together they name every class the verifier knows and show a claim for every
 oracle it has. A test holds that true (section 4), so a class or an oracle
@@ -241,7 +243,7 @@ They were not run by a live model against a target either.
 
 ## 8. Later additions
 
-Two changes came after the eighteen, on the same terms (scope first, a provable
+Three changes came after the eighteen, on the same terms (scope first, a provable
 sub-finding to its playbook, an honest "no oracle" note where the verifier has
 none):
 
@@ -261,9 +263,19 @@ none):
   credential graft; managed-identity and role-assignment abuse; service-account
   impersonation and metadata SSH-key addition), each confirmed by exercising it
   and recorded with its reversal in the cleanup ledger, since none has an
-  oracle. Its one-line description is unchanged, so the default listing is
-  unchanged.
+  oracle. A standalone credential recovered along the way is different: its
+  validity is provable, so the skill routes it to `playbook-cloud-credentials`.
+- **`cloud_api_assert`** is a new verifier oracle, with the class
+  `exposed_cloud_credentials` and the fifteenth playbook,
+  `playbook-cloud-credentials`. It proves a recovered AWS, Azure or GCP
+  credential is live by authenticating it at the provider's own endpoint and
+  turning away a secret it mints for the same principal; an endpoint that
+  authenticates the minted one too is refuted. It names no host (the provider
+  maps to one built-in endpoint) and runs only behind the global
+  `allow_cloud_credential_checks`, because it carries the recovered secret to a
+  third party. Over-broad IAM permissions still have no oracle. See
+  `docs/proof-carrying-findings.md` for the oracle.
 
-Neither adds a program to the image; both name only tools already in the
+Neither skill adds a program to the image; both name only tools already in the
 inventory. The Sliver C2 server is offered as an MCP catalogue entry, not as a
 skill (`docs/mcp-catalog.md`).

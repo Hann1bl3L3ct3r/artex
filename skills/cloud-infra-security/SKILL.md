@@ -67,6 +67,11 @@ and a ledger entry with its reversal. None of these has a server-side oracle - t
 proof is the recorded API call and the stronger context you reached (the role you
 assumed, the token you minted, the command that ran as the higher principal).
 
+A standalone credential you recover is different from a privilege path: its validity is
+provable on its own. When you find an access key, a service-principal secret or a
+service-account key file (not the identity you were handed), prove it is live and whose
+it is via playbook-cloud-credentials before building on it.
+
 - AWS:
   - `iam:PassRole` into a service you can invoke (Lambda, EC2, Glue, CloudFormation,
     SageMaker) - pass a more-privileged role to compute you control, then run as it.
@@ -141,4 +146,6 @@ does not cover. Where a sub-finding falls into
 a provable class, hand it to that path and end in its claim instead: public
 bucket/CORS/redirect/GraphQL/zone-transfer/TLS via playbook-exposed-surface, SSRF to a
 metadata endpoint via playbook-ssrf-xxe, a known CVE on an EOL service via
-playbook-known-cve, and exposed secrets via secret_scan.
+playbook-known-cve, a recovered cloud credential (an access key, a service-principal
+secret, a service-account key file) via playbook-cloud-credentials, and exposed secrets
+via secret_scan.

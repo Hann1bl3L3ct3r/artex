@@ -438,6 +438,7 @@ var builtinSkillVisibility = map[string][]string{
 	"playbook-ad-enumeration":          {"pentest", "worker"},
 	"playbook-ad-password-attacks":     {"pentest", "worker"},
 	"playbook-ad-privilege-escalation": {"pentest", "worker"},
+	"playbook-cloud-credentials":       {"pentest", "worker"},
 	"playbook-code-execution":          {"pentest", "worker"},
 	"playbook-credentials":             {"pentest", "worker"},
 	"playbook-exposed-surface":         {"pentest", "worker"},

@@ -160,6 +160,19 @@ type Deps struct {
 	// it is nil.
 	GateZone func(ctx context.Context, zone, host string, port int) error
 
+	// DialCloud opens a connection to a cloud provider's identity endpoint for
+	// cloud_api_assert, through the operator's egress. nil when the caller
+	// offers none; cloud_api_assert is then unverifiable. The endpoint is one
+	// of a fixed, built-in set; the agent never names a host.
+	DialCloud func(ctx context.Context, address string) (net.Conn, error)
+	// AllowCloud lets cloud_api_assert reach the provider with the recovered
+	// credential. Off unless the operator turns it on for the task, because the
+	// call leaves to a third party with a secret the engagement recovered.
+	AllowCloud bool
+	// CloudEndpoints overrides the built-in provider endpoints. Empty in
+	// production, where the fixed set is used; a test points it at a stand-in.
+	CloudEndpoints map[string]string
+
 	MaxRequests int           // per verification; 20 when zero
 	OASTWait    time.Duration // how long to wait for a callback; 30 s when zero
 	OASTPoll    time.Duration // 1 s when zero
@@ -200,6 +213,14 @@ func (d Deps) withDefaults() Deps {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	merged := make(map[string]string, len(defaultCloudEndpoints))
+	for k, v := range defaultCloudEndpoints {
+		merged[k] = v
+	}
+	for k, v := range d.CloudEndpoints {
+		merged[k] = v
+	}
+	d.CloudEndpoints = merged
 	return d
 }
 
@@ -274,6 +295,8 @@ func (r *run) execute(ctx context.Context) Result {
 		return r.oracleZone(ctx)
 	case OracleTLSHandshake:
 		return r.oracleTLS(ctx)
+	case OracleCloudAPIAssert:
+		return r.oracleCloud(ctx)
 	}
 	return Result{Verdict: Unverifiable, Reason: ReasonOracleNotBuilt, Detail: "oracle " + r.claim.Oracle + " is not available in this build"}
 }
